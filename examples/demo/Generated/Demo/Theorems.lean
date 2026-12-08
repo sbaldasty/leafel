@@ -16,6 +16,9 @@ abbrev Predicate.antisymmetric (f : Int → Int → Bool) : Prop :=
 abbrev Predicate.transitive (f : Int → Int → Bool) : Prop :=
   ∀ x : Int, ∀ y : Int, ∀ z : Int, f x y = true ∧ f y z = true → f x z = true
 
+abbrev Predicate.total (f : Int → Int → Bool) : Prop :=
+  ∀ x : Int, ∀ y : Int, f x y = true ∨ f y x = true
+
 /-- `abs` returns a result, and the result satisfies its contract. -/
 def abs.Correct : Prop :=
   ∀ x : Int,
@@ -374,6 +377,10 @@ def nth.decreases : Prop :=
   ¬(i = 0) →
   0 ≤ i ∧ i - 1 < i
 
+/-- What `le` returns, as a function. -/
+abbrev le.Value (a : Int) (b : Int) : Bool :=
+  Leafel.value (Demo.le a b)
+
 /-- `le` returns a result, and the result satisfies its contract. -/
 def le.Correct : Prop :=
   ∀ a b : Int,
@@ -381,8 +388,7 @@ def le.Correct : Prop :=
 
 /-- The code of `le` satisfies its laws. -/
 def le.Lawful : Prop :=
-  ∃ le : Int → Int → Bool, (∀ a b : Int, Demo.le a b = pure (le a b)) ∧
-  Predicate.reflexive le ∧ Predicate.antisymmetric le ∧ Predicate.transitive le
+  Predicate.reflexive Demo.le.Value ∧ Predicate.antisymmetric Demo.le.Value ∧ Predicate.transitive Demo.le.Value ∧ Predicate.total Demo.le.Value
 
 /-- `le` satisfies `reflexive: reflexive le` -/
 def le.reflexive : Prop :=
@@ -402,6 +408,16 @@ def le.transitive : Prop :=
   (∀ a b : Int, le a b = decide (a ≤ b)) →
   Predicate.transitive le
 
+/-- `le` satisfies `total: total le` -/
+def le.total : Prop :=
+  ∀ le : Int → Int → Bool,
+  (∀ a b : Int, le a b = decide (a ≤ b)) →
+  Predicate.total le
+
+/-- What `lt` returns, as a function. -/
+abbrev lt.Value (a : Int) (b : Int) : Bool :=
+  Leafel.value (Demo.lt a b)
+
 /-- `lt` returns a result, and the result satisfies its contract. -/
 def lt.Correct : Prop :=
   ∀ a b : Int,
@@ -409,9 +425,7 @@ def lt.Correct : Prop :=
 
 /-- The code of `lt` satisfies its laws. -/
 def lt.Lawful : Prop :=
-  ∃ le : Int → Int → Bool, (∀ a b : Int, Demo.le a b = pure (le a b)) ∧
-  ∃ lt : Int → Int → Bool, (∀ a b : Int, Demo.lt a b = pure (lt a b)) ∧
-  Predicate.transitive lt ∧ (∀ x : Int, ∀ y : Int, (lt x y = true ↔ ¬(le y x = true)))
+  Predicate.transitive Demo.lt.Value ∧ (∀ x : Int, ∀ y : Int, (Demo.lt.Value x y = true ↔ ¬(Demo.le.Value y x = true)))
 
 /-- `lt` satisfies `transitive: transitive lt` -/
 def lt.transitive : Prop :=
@@ -423,8 +437,126 @@ def lt.transitive : Prop :=
 def lt.opposite_of_le : Prop :=
   ∀ le : Int → Int → Bool,
   (∀ a b : Int, le a b = decide (a ≤ b)) →
+  Predicate.reflexive le →
+  Predicate.antisymmetric le →
+  Predicate.transitive le →
+  Predicate.total le →
   ∀ lt : Int → Int → Bool,
   (∀ a b : Int, lt a b = decide (a < b)) →
   ∀ x : Int, ∀ y : Int, (lt x y = true ↔ ¬(le y x = true))
+
+/-- `greatest` returns a result, and the result satisfies its contract. -/
+def greatest.Correct : Prop :=
+  ∀ xs : List Int,
+  xs ≠ [] →
+  ∃ result, Demo.greatest xs = pure result ∧ result ∈ xs ∧ (∀ x ∈ xs, Demo.le.Value x result = true)
+
+/-- `greatest` ensures `member: result ∈ xs` -/
+def greatest.member : Prop :=
+  ∀ le : Int → Int → Bool,
+  Predicate.reflexive le →
+  Predicate.antisymmetric le →
+  Predicate.transitive le →
+  Predicate.total le →
+  ∀ xs : List Int,
+  xs ≠ [] →
+  (xs = [] →
+    (0 : Int) ∈ xs) ∧
+  (∀ x : Int,
+    ∀ rest : List Int,
+    xs = x :: rest →
+    rest = [] →
+    x ∈ xs) ∧
+  (∀ x : Int,
+    ∀ rest : List Int,
+    xs = x :: rest →
+    ¬(rest = []) →
+    ∀ m : Int,
+    m ∈ rest →
+    (∀ x ∈ rest, le x m = true) →
+    ∀ c : Bool,
+    c = le x m →
+    c = true →
+    m ∈ xs) ∧
+  (∀ x : Int,
+    ∀ rest : List Int,
+    xs = x :: rest →
+    ¬(rest = []) →
+    ∀ m : Int,
+    m ∈ rest →
+    (∀ x ∈ rest, le x m = true) →
+    ∀ c : Bool,
+    c = le x m →
+    ¬(c = true) →
+    x ∈ xs)
+
+/-- `greatest` ensures `upper_bound: ∀ x ∈ xs, le x result` -/
+def greatest.upper_bound : Prop :=
+  ∀ le : Int → Int → Bool,
+  Predicate.reflexive le →
+  Predicate.antisymmetric le →
+  Predicate.transitive le →
+  Predicate.total le →
+  ∀ xs : List Int,
+  xs ≠ [] →
+  (xs = [] →
+    ∀ x ∈ xs, le x 0 = true) ∧
+  (∀ x : Int,
+    ∀ rest : List Int,
+    xs = x :: rest →
+    rest = [] →
+    ∀ x' ∈ xs, le x' x = true) ∧
+  (∀ x : Int,
+    ∀ rest : List Int,
+    xs = x :: rest →
+    ¬(rest = []) →
+    ∀ m : Int,
+    m ∈ rest →
+    (∀ x ∈ rest, le x m = true) →
+    ∀ c : Bool,
+    c = le x m →
+    c = true →
+    ∀ x ∈ xs, le x m = true) ∧
+  (∀ x : Int,
+    ∀ rest : List Int,
+    xs = x :: rest →
+    ¬(rest = []) →
+    ∀ m : Int,
+    m ∈ rest →
+    (∀ x ∈ rest, le x m = true) →
+    ∀ c : Bool,
+    c = le x m →
+    ¬(c = true) →
+    ∀ x' ∈ xs, le x' x = true)
+
+/-- `greatest` calls `greatest`, which requires `nonempty: xs ≠ []` -/
+def greatest.calls_greatest.nonempty : Prop :=
+  ∀ le : Int → Int → Bool,
+  Predicate.reflexive le →
+  Predicate.antisymmetric le →
+  Predicate.transitive le →
+  Predicate.total le →
+  ∀ xs : List Int,
+  xs ≠ [] →
+  ∀ x : Int,
+  ∀ rest : List Int,
+  xs = x :: rest →
+  ¬(rest = []) →
+  rest ≠ []
+
+/-- `greatest` calls itself, so `decreases` must be nonnegative, and smaller for the call -/
+def greatest.decreases : Prop :=
+  ∀ le : Int → Int → Bool,
+  Predicate.reflexive le →
+  Predicate.antisymmetric le →
+  Predicate.transitive le →
+  Predicate.total le →
+  ∀ xs : List Int,
+  xs ≠ [] →
+  ∀ x : Int,
+  ∀ rest : List Int,
+  xs = x :: rest →
+  ¬(rest = []) →
+  0 ≤ (xs.length : Int) ∧ (rest.length : Int) < (xs.length : Int)
 
 end Demo

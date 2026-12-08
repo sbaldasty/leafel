@@ -264,18 +264,17 @@ theorem le.lawful
     (o'reflexive : Demo.le.reflexive)
     (o'antisymmetric : Demo.le.antisymmetric)
     (o'transitive : Demo.le.transitive)
+    (o'total : Demo.le.total)
     (c'le : Demo.le.Correct)
     : Demo.le.Lawful := by
-  obtain ⟨le, y'le⟩ : ∃ f' : Int → Int → Bool, ∀ (a : Int) (b : Int), Leafel.Yields (Demo.le a b) (f' a b) :=
-    ⟨fun a b => Leafel.value (Demo.le a b), fun _ _ => Leafel.Yields.value⟩
-  have e'le : ∀ a b : Int, Demo.le a b = pure (le a b) ∧ True :=
-    fun a b => (y'le a b).returns (c'le a b)
-  have b'le : ∀ a b : Int, le a b = decide (a ≤ b) := by
+  have e'le : ∀ a b : Int, Demo.le a b = pure (Demo.le.Value a b) ∧ True :=
+    fun a b => Leafel.Yields.value.returns (c'le a b)
+  have b'le : ∀ a b : Int, Demo.le.Value a b = decide (a ≤ b) := by
     intro a b
     refine (?_ : Leafel.Yields (Demo.le a b) (decide (a ≤ b))) _ (e'le a b).1
     unfold Demo.le
     exact Leafel.Yields.ret
-  exact ⟨le, fun a b => (e'le a b).1, o'reflexive le b'le, o'antisymmetric le b'le, o'transitive le b'le⟩
+  exact ⟨o'reflexive Demo.le.Value b'le, o'antisymmetric Demo.le.Value b'le, o'transitive Demo.le.Value b'le, o'total Demo.le.Value b'le⟩
 
 theorem lt.sound
     : Demo.lt.Correct := by
@@ -289,25 +288,74 @@ theorem lt.lawful
     (o'opposite_of_le : Demo.lt.opposite_of_le)
     (c'le : Demo.le.Correct)
     (c'lt : Demo.lt.Correct)
+    (l'le : Demo.le.Lawful)
     : Demo.lt.Lawful := by
-  obtain ⟨le, y'le⟩ : ∃ f' : Int → Int → Bool, ∀ (a : Int) (b : Int), Leafel.Yields (Demo.le a b) (f' a b) :=
-    ⟨fun a b => Leafel.value (Demo.le a b), fun _ _ => Leafel.Yields.value⟩
-  have e'le : ∀ a b : Int, Demo.le a b = pure (le a b) ∧ True :=
-    fun a b => (y'le a b).returns (c'le a b)
-  have b'le : ∀ a b : Int, le a b = decide (a ≤ b) := by
+  have e'le : ∀ a b : Int, Demo.le a b = pure (Demo.le.Value a b) ∧ True :=
+    fun a b => Leafel.Yields.value.returns (c'le a b)
+  have b'le : ∀ a b : Int, Demo.le.Value a b = decide (a ≤ b) := by
     intro a b
     refine (?_ : Leafel.Yields (Demo.le a b) (decide (a ≤ b))) _ (e'le a b).1
     unfold Demo.le
     exact Leafel.Yields.ret
-  obtain ⟨lt, y'lt⟩ : ∃ f' : Int → Int → Bool, ∀ (a : Int) (b : Int), Leafel.Yields (Demo.lt a b) (f' a b) :=
-    ⟨fun a b => Leafel.value (Demo.lt a b), fun _ _ => Leafel.Yields.value⟩
-  have e'lt : ∀ a b : Int, Demo.lt a b = pure (lt a b) ∧ True :=
-    fun a b => (y'lt a b).returns (c'lt a b)
-  have b'lt : ∀ a b : Int, lt a b = decide (a < b) := by
+  have ⟨l'le'1'1, l'le'2'1, l'le'3'1, l'le'4'1⟩ := l'le
+  have e'lt : ∀ a b : Int, Demo.lt a b = pure (Demo.lt.Value a b) ∧ True :=
+    fun a b => Leafel.Yields.value.returns (c'lt a b)
+  have b'lt : ∀ a b : Int, Demo.lt.Value a b = decide (a < b) := by
     intro a b
     refine (?_ : Leafel.Yields (Demo.lt a b) (decide (a < b))) _ (e'lt a b).1
     unfold Demo.lt
     exact Leafel.Yields.ret
-  exact ⟨le, fun a b => (e'le a b).1, lt, fun a b => (e'lt a b).1, o'transitive lt b'lt, o'opposite_of_le le b'le lt b'lt⟩
+  exact ⟨o'transitive Demo.lt.Value b'lt, o'opposite_of_le Demo.le.Value b'le l'le'1'1 l'le'2'1 l'le'3'1 l'le'4'1 Demo.lt.Value b'lt⟩
+
+theorem greatest.sound
+    (o'member : Demo.greatest.member)
+    (o'upper_bound : Demo.greatest.upper_bound)
+    (o'calls_greatest'nonempty : Demo.greatest.calls_greatest.nonempty)
+    (o'decreases : Demo.greatest.decreases)
+    (c'le : Demo.le.Correct)
+    (l'le : Demo.le.Lawful)
+    : Demo.greatest.Correct := by
+  have e'le : ∀ a b : Int, Demo.le a b = pure (Demo.le.Value a b) ∧ True :=
+    fun a b => Leafel.Yields.value.returns (c'le a b)
+  have ⟨l'le'1'1, l'le'2'1, l'le'3'1, l'le'4'1⟩ := l'le
+  suffices main' : ∀ k' : Nat, ∀ xs : List Int, ((xs.length : Int) + 1).toNat < k' →
+      xs ≠ [] → Leafel.Returns (Demo.greatest xs) fun result => result ∈ xs ∧ (∀ x ∈ xs, Demo.le.Value x result = true) from
+    fun xs => main' _ xs (Nat.lt_succ_self _)
+  intro k'
+  induction k' with
+  | zero => intro xs k'lt; exact (Nat.not_lt_zero _ k'lt).elim
+  | succ k' ih' =>
+    intro xs k'lt h'1
+    have ⟨o'member'1, o'member'2, o'member'3, o'member'4⟩ := o'member Demo.le.Value l'le'1'1 l'le'2'1 l'le'3'1 l'le'4'1 xs h'1
+    have ⟨o'upper_bound'1, o'upper_bound'2, o'upper_bound'3, o'upper_bound'4⟩ := o'upper_bound Demo.le.Value l'le'1'1 l'le'2'1 l'le'3'1 l'le'4'1 xs h'1
+    have o'calls_greatest'nonempty'1 := o'calls_greatest'nonempty Demo.le.Value l'le'1'1 l'le'2'1 l'le'3'1 l'le'4'1 xs h'1
+    have o'decreases'1 := o'decreases Demo.le.Value l'le'1'1 l'le'2'1 l'le'3'1 l'le'4'1 xs h'1
+    unfold Demo.greatest
+    refine Leafel.Returns.check h'1 ?_
+    refine Leafel.Returns.bind (P := fun result => result ∈ xs ∧ (∀ x ∈ xs, Demo.le.Value x result = true)) ?_ ?_
+    · returns_match
+      · intro h'2
+        refine Leafel.Returns.ret ?_
+        exact ⟨(o'member'1 h'2), (o'upper_bound'1 h'2)⟩
+      · intro x rest h'3
+        refine Leafel.Returns.ite ?_ ?_
+        · intro h'4
+          refine Leafel.Returns.ret ?_
+          exact ⟨(o'member'2 x rest h'3 h'4), (o'upper_bound'2 x rest h'3 h'4)⟩
+        · intro h'5
+          refine Leafel.Returns.bind (ih' rest (Leafel.variant_step (o'decreases'1 x rest h'3 h'5) k'lt) (o'calls_greatest'nonempty'1 x rest h'3 h'5)) ?_
+          intro m ⟨h'6, h'7⟩
+          refine Leafel.Returns.bind (Leafel.Returns.value (c'le x m)) ?_
+          intro c ⟨h'8, _⟩
+          refine Leafel.Returns.ite ?_ ?_
+          · intro h'9
+            refine Leafel.Returns.ret ?_
+            exact ⟨(o'member'3 x rest h'3 h'5 m h'6 h'7 c h'8 h'9), (o'upper_bound'3 x rest h'3 h'5 m h'6 h'7 c h'8 h'9)⟩
+          · intro h'10
+            refine Leafel.Returns.ret ?_
+            exact ⟨(o'member'4 x rest h'3 h'5 m h'6 h'7 c h'8 h'10), (o'upper_bound'4 x rest h'3 h'5 m h'6 h'7 c h'8 h'10)⟩
+    · intro result ⟨q'1, q'2⟩
+      refine Leafel.Returns.check q'1 ?_
+      exact Leafel.Returns.ret ⟨q'1, q'2⟩
 
 end Demo

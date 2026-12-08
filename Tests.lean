@@ -15,7 +15,10 @@ def rejected : List (String × String) := [
   ("routine f (x : Int) : Int := g x", "1:30: unknown routine `g` (routines must be defined before they are used)"),
   ("routine f (x : Int) : Int := f x", "1:1: `f` is recursive, so it needs a `decreases` clause"),
   ("routine f (x y : Int) : Int decreases x := f x", "1:44: `f` takes 2 argument(s), but is given 1"),
-  ("routine f (x : Int) : Int requires a: f x > 0 := x", "1:39: contracts can't call routines such as `f`"),
+  ("routine f (x : Int) : Int requires a: f x > 0 := x", "1:39: contracts can only call routines defined before this one, and `f` isn't"),
+  ("routine f (x : Int) : Int := assert a: f x > 0; x", "1:40: contracts can only call routines defined before this one, and `f` isn't"),
+  ("routine g (x : Int) : Int := x\nroutine f (x : Int) : Bool := ∀ y ∈ [x], g y = y", "2:42: a quantifier can't call routines such as `g`, except in a contract"),
+  ("routine g (x : Int) : Int := x\nroutine f (x : Int) : Int decreases g x := if x > 0 then f 0 else 1", "2:37: `decreases` can't call routines"),
   ("routine f (x : Int) : Int requires a: result > 0 := x", "1:39: `result` can only be used in `ensures`"),
   ("routine f (x : Int) : Int requires a: x := x", "1:39: expected type Bool, but this has type Int"),
   ("routine f (x : Int) : Bool := 0 < x < 5", "1:37: comparisons can't be chained: join them with `∧`"),
@@ -97,9 +100,12 @@ def main : IO UInt32 := do
   discard <| run odd ["prove"]
   let status ← run odd ["status"]
   for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less"] do f.expectPart "status" s!"✗ {r} " status
-  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count"] do
+  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap"] do
     f.expectPart "status" s!"✓ {r} " status
 
+  f.expectPart "callee's body" "✗ lawless (0/1 theorems)" status
+  f.expectPart "calls in contracts" "✗ careful (2/3 theorems)" status
+  f.expectPart "calls in contracts" "unproved: `careful` calls `half`, which requires `x_nonneg: x >= 0`" status
   f.expectPart "guards" "✗ unguarded (0/8 theorems)" status
   f.expectPart "guards" "not automatic: the call to `half` at" ((status.splitOn "unguarded.constant").getLast!)
   f.expectPart "guards" "x ≥ 0 ∧ y ≥ 0 ∧ sameHalf x y = true → sameHalf y x = true"
@@ -132,13 +138,23 @@ def main : IO UInt32 := do
   f.expectPart "changed code" "broken: `abs` ensures `nonnegative: result ≥ 0`" status
   f.expectPart "changed code" "relies on `abs`, which isn't verified" status
   f.expectPart "changed code" "✓ gcd" status
-  -- A law sees the body of every routine it names, and nothing else depends on it.
+  -- A body that breaks its own laws is to blame, and not the routines that rely on them.
   reset
   edit s!"{demo}/src/Demo.leafel" "  := a ≤ b" "  := a < b"
   let status ← run demo ["status"]
-  f.expectPart "changed law" "✗ le (2/3 theorems)" status
+  f.expectPart "changed law" "✗ le (2/4 theorems)" status
   f.expectPart "changed law" "broken: `le` satisfies `reflexive: reflexive le`" status
-  f.expectPart "changed law" "broken: `lt` satisfies `opposite_of_le:" status
+  f.expectPart "changed law" "✗ lt (2/2 theorems)\n      relies on `le`, which isn't verified" status
+  f.expectPart "caller" "✗ greatest (4/4 theorems)\n      relies on `le`, which isn't verified" status
+  -- Without those laws, `le` is fine, but `lt` has a law that sees the body of `le`.
+  for law in ["reflexive", "total"] do edit s!"{demo}/src/Demo.leafel" s!"    {law}: {law} le\n" ""
+  let status ← run demo ["status"]
+  f.expectPart "law that sees a body" "✓ le (2/2 theorems)" status
+  f.expectPart "law that sees a body" "broken: `lt` satisfies `opposite_of_le:" status
+  -- `greatest` needs the laws of `le`, whatever its body says.
+  reset
+  edit s!"{demo}/src/Demo.leafel" "    total: total le\n" ""
+  f.expectPart "missing law" "broken: `greatest` ensures `upper_bound:" (← run demo ["status"])
   reset
   edit proofs "theorem Demo.lt.opposite_of_le.proof : Demo.lt.opposite_of_le := by\n  leafel_auto" "theorem Demo.lt.opposite_of_le.proof : Demo.lt.opposite_of_le := by\n  sorry"
   f.expectPart "law with sorry" "Demo.lt.Lawful isn't proved" (← run demo ["verify"])
@@ -156,7 +172,7 @@ def main : IO UInt32 := do
   edit s!"{demo}/src/Demo.leafel" "  := if b = 0 then a else gcd b" "  := if a = b then a else if b = 0 then a else gcd b"
   edit s!"{demo}/src/Demo.leafel" "    divides_a: a" "    at_least_one: result ≥ 1\n    divides_a: a"
   discard <| run demo ["prove"]
-  f.expectPart "new branch" "all 10 routines are correct" (← run demo ["verify"])
+  f.expectPart "new branch" "all 11 routines are correct" (← run demo ["verify"])
   for dir in [odd, demo] do discard <| IO.Process.run { cmd := "rm", args := #["-rf", dir] }
 
   let n ← f.count.get

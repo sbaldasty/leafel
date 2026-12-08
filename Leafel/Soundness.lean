@@ -24,6 +24,11 @@ theorem imp {m : Run β} {P : β → Prop} (hm : Returns m P) (h : ∀ a, P a �
   obtain ⟨a, rfl, ha⟩ := hm
   exact ret (h a ha)
 
+/-- What `m` returns is its value. -/
+theorem value [Inhabited β] {m : Run β} (hm : Returns m Q) : Returns m fun a => a = value m ∧ Q a := by
+  obtain ⟨a, rfl, ha⟩ := hm
+  exact ret ⟨rfl, ha⟩
+
 /-- For a branch in the middle of an expression: each path through `m` carries
 on into `k` separately. -/
 theorem join {m : Run α} {k : α → Run β}
@@ -59,12 +64,6 @@ theorem mod_returns {x y : Int} (h : y ≠ 0) : Returns (mod x y) fun r => r = x
 
 /-- If `m` produces a value at all, it is `v`. -/
 def Yields {α : Type} (m : Run α) (v : α) : Prop := ∀ result, m = pure result → result = v
-
-/-- The value that `m` produces, if it produces one. -/
-def value {α : Type} [Inhabited α] (m : Run α) : α :=
-  match m.run with
-  | some (.ok a) => a
-  | _ => default
 
 namespace Yields
 variable {α β : Type}

@@ -34,7 +34,7 @@ async function tests() {
   // Opening the file checks it.
   await project.queue
   assert.strictEqual(project.failure, undefined)
-  assert.deepStrictEqual(await lenses(), Array(10).fill('✓ verified'))
+  assert.deepStrictEqual(await lenses(), Array(11).fill('✓ verified'))
   assert.deepStrictEqual(problems(), [])
 
   // Hovering over a clause shows its theorem.

@@ -100,3 +100,18 @@ theorem Demo.lt.transitive.proof : Demo.lt.transitive := by
 
 theorem Demo.lt.opposite_of_le.proof : Demo.lt.opposite_of_le := by
   leafel_auto
+
+theorem Demo.le.total.proof : Demo.le.total := by
+  leafel_auto
+
+theorem Demo.greatest.member.proof : Demo.greatest.member := by
+  leafel_auto
+
+theorem Demo.greatest.upper_bound.proof : Demo.greatest.upper_bound := by
+  leafel_auto
+
+theorem Demo.greatest.calls_greatest.nonempty.proof : Demo.greatest.calls_greatest.nonempty := by
+  leafel_auto
+
+theorem Demo.greatest.decreases.proof : Demo.greatest.decreases := by
+  leafel_auto

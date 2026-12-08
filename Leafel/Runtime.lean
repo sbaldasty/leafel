@@ -21,6 +21,13 @@ def mod (x y : Int) : Run Int := do
   check (y ≠ 0) "division by zero"
   pure (x % y)
 
+/-- The value that `m` produces, if it produces one. Contracts and laws use this to
+speak of a routine as a function. -/
+def value {α : Type} [Inhabited α] (m : Run α) : α :=
+  match m.run with
+  | some (.ok a) => a
+  | _ => default
+
 /-- Print the outcome of a run. The result is the process exit code. -/
 def report {α : Type} [Repr α] (r : Run α) : IO UInt32 := do
   match r.run with

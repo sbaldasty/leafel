@@ -89,17 +89,20 @@ end of `examples/demo/Proofs/Demo.lean`.
   lines or separated by `;`. A name has to be unique only within its own block, except that
   `assert`, `ensures` and `satisfies` share their names.
 - `requires` must be proved at every call, and `ensures` on every path through the body.
-  A caller knows only the contract of what it calls, never the body.
+  A caller knows only the contract and the laws of what it calls, never the body.
+- Contracts may call routines defined earlier, as in `∀ x ∈ xs, le x result`. Those calls
+  must be allowed too, which the `calls_` theorems cover.
 - `decreases` is an `Int` that must be nonnegative at each recursive call, and smaller
   for the call (Eiffel's `variant`).
 - `satisfies` lists laws: statements about the routine and earlier ones as functions, such
   as `∀ x : Int, decode (encode x) = x`. The parameters and `result` aren't in scope.
-- A law sees the body of every routine it names, and only the contracts of the routines
-  those call. Callers can't use laws yet.
+- A law sees the body of every routine it names, and only the contracts and laws of the
+  routines those call.
 - A law assumes a call's `requires` where that is about values the law quantifies over, so
   `∀ x : Int, half x ≤ x` needs no `x ≥ 0 →`. The rest must be proved: in
   `decode (encode x)`, that `decode` allows what `encode` returns, and in `half 3`, that
-  `3 ≥ 0`. The theorem in `Theorems.lean` shows what is assumed.
+  `3 ≥ 0`. The theorem in `Theorems.lean` shows what is assumed. Quantifiers in contracts
+  work the same way.
 - `predicate` names a condition for use in laws and other predicates. Its parameters may be
   functions, written `f : Int → Int → Bool`, and it can't call routines itself.
 - Dividing requires a nonzero divisor. In contracts, `x / 0` is `0` and `x % 0` is `x`,
@@ -109,7 +112,7 @@ end of `examples/demo/Proofs/Demo.lean`.
   `forall`, `exists`.
 
 Contracts are tested at run time, proved or not, except those that quantify over a whole
-type. A violation stops the program with a message. Laws are never tested.
+type or call routines. A violation stops the program with a message. Laws are never tested.
 
 ## VSCode
 
@@ -140,8 +143,8 @@ for `∧`. `npm test` in `editors/vscode` tests the plugin in a VSCode without a
 1. The generated files are exactly what the source generates.
 2. Lean accepts every proof, and together they prove `Correct` for every routine:
    if `requires` holds, the code in `Code.lean` returns a result satisfying `ensures`.
-   For every routine with laws they also prove `Lawful`: the code computes functions that
-   satisfy them.
+   For every routine with laws they also prove `Lawful`: what the code computes satisfies
+   them. In these statements `Demo.le.Value` is what `Demo.le` returns, as a function.
 3. No proof uses `sorry` or any axiom beyond Lean's standard three.
 4. `leanchecker` accepts each compiled file.
 
@@ -156,7 +159,7 @@ a sandbox. `verify` isn't hardened against proof files written to deceive it.
 ## Not supported yet
 
 Type inference for parameters, loops, mutable state, input and output, mutual recursion,
-generic routines, functions as values, contracts that call routines or use predicates, records, imports
+generic routines, functions as values, contracts that use predicates, records, imports
 between source files, and leaving out run-time checks that have been proved redundant.
 
 ## This repository

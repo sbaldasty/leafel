@@ -79,12 +79,15 @@ predicate antisymmetric (f : Int → Int → Bool) :=
 predicate transitive (f : Int → Int → Bool) :=
   ∀ x : Int, ∀ y : Int, ∀ z : Int, f x y ∧ f y z → f x z
 
+predicate total (f : Int → Int → Bool) := ∀ x : Int, ∀ y : Int, f x y ∨ f y x
+
 -- A law can relate several calls, and needs no `ensures` because it sees the body.
 routine le (a b : Int) : Bool
   satisfies
     reflexive: reflexive le
     antisymmetric: antisymmetric le
     transitive: transitive le
+    total: total le
   := a ≤ b
 
 -- A law can also be about earlier routines.
@@ -93,3 +96,18 @@ routine lt (a b : Int) : Bool
     transitive: transitive lt
     opposite_of_le: ∀ x : Int, ∀ y : Int, lt x y = ¬le y x
   := a < b
+
+-- Callers know the laws of `le`, and that is enough here: `le` has no `ensures`.
+routine greatest (xs : List Int) : Int
+  requires
+    nonempty: xs ≠ []
+  ensures
+    member: result ∈ xs
+    upper_bound: ∀ x ∈ xs, le x result
+  decreases length xs
+  := match xs with
+     | [] => 0
+     | x :: rest =>
+       if rest = [] then x else
+       let m := greatest rest
+       if le x m then m else x

@@ -240,11 +240,55 @@ routine twice (less : Int) : Int
     both: ∀ xs : List Int, both less xs → xs = [] ∨ both less []
   := less * 2
 
+-- Contracts can call earlier routines, if they can show that the calls are allowed.
+routine atMostHalf (x limit : Int) : Int
+  requires
+    small: x ≤ half limit
+    nonneg: limit ≥ 0
+  ensures
+    still_small: result ≤ half limit
+    shift: ∀ y : Int, half y = half y ∧ result = x
+  := assert same: half limit = half limit
+     x
+
+-- The contract of `atMostHalf` mentions `half`, so its callers have to know about that.
+routine chain (limit : Int) : Int
+  requires
+    nonneg: limit ≥ 0
+  ensures
+    small: result ≤ half limit
+    double: result + result ≤ limit
+  := atMostHalf (half limit) limit
+
+-- The same call always returns the same thing, and `sameHalf` is symmetric.
+routine swap (x y : Int) : Bool
+  requires
+    nonneg: x ≥ 0 ∧ y ≥ 0
+    same: sameHalf x y
+  ensures
+    swapped: result
+  := sameHalf y x
+
+-- Can't be proved: `double` has no contract or laws, and callers don't see its body.
+routine lawless (x : Int) : Int
+  ensures
+    hidden: result = 2 * x
+  := double x
+
+-- Wrong: nothing shows that these calls are allowed.
+routine careful (x : Int) (xs : List Int) : Int
+  requires
+    before: half x ≥ 0
+  ensures
+    after: half result = half result
+    members: ∀ y ∈ xs, half y = half y
+  := x
+
 -- Names every other routine, so the generated proofs have to follow all their code.
 routine everything (x : Int) : Int
   satisfies
     numbers: ∀ x : Int, careless x x + wrongAbs x + forever x + middle x true + aliased x + halves x = careless x x + wrongAbs x + forever x + middle x true + aliased x + halves x
     flags: ∀ x : Int, ∀ b : Bool, [divides x x, noneOrDivides x x, chained x x, xor b (x > 2), numerals x, sorted x x] = [divides x x, noneOrDivides x x, chained x x, xor b (x > 2), numerals x, sorted x x]
     lists: ∀ xs : List Int, ∀ s : String, upperBound xs + capture 1 xs = capture 1 xs + upperBound xs ∧ concat [[s]] = concat [[s]] ∧ quote s = quote s ∧ evens xs = evens xs
-    rest: ∀ x : Int, shadow x x = 2 * x + 3 ∧ swapped x x false = swapped x x false ∧ everything x = x
+    rest: ∀ x : Int, shadow x x = 2 * x + 3 ∧ swapped x x false = swapped x x false ∧ everything x = x ∧ chain x = chain x ∧ swap x x = swap x x ∧ careful x [] = x
   := x

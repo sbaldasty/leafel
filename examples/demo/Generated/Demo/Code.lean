@@ -118,4 +118,26 @@ def le (a : Int) (b : Int) : Leafel.Run Bool := do
 def lt (a : Int) (b : Int) : Leafel.Run Bool := do
   pure (decide (a < b))
 
+def greatest (xs : List Int) : Leafel.Run Int := do
+  Leafel.check (xs ≠ []) "greatest requires nonempty: xs ≠ []"
+  let result ← (do
+      match xs with
+      | [] => do
+        pure 0
+      | x :: rest => do
+        if rest = [] then do
+          pure x
+        else do
+          let m ← greatest rest
+          let c ← le x m
+          if c = true then do
+            pure m
+          else do
+            pure x
+    : Leafel.Run Int)
+  Leafel.check (result ∈ xs) "greatest ensures member: result ∈ xs"
+  -- Can't be tested at run time: ensures upper_bound: ∀ x ∈ xs, le x result
+  pure result
+partial_fixpoint
+
 end Demo

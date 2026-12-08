@@ -14,7 +14,7 @@ structure SourceError where
 inductive Ty where
   | int | bool | string
   | list (elem : Ty)
-  /-- Functions exist only in predicates and laws, and take no functions themselves. -/
+  /-- Functions exist only in contracts, predicates and laws, and take no functions themselves. -/
   | fn (arg result : Ty)
   deriving Inhabited, BEq, Repr
 
