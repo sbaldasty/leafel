@@ -95,8 +95,11 @@ end of `examples/demo/Proofs/Demo.lean`.
 - `satisfies` lists laws: statements about the routine and earlier ones as functions, such
   as `∀ x : Int, decode (encode x) = x`. The parameters and `result` aren't in scope.
 - A law sees the body of every routine it names, and only the contracts of the routines
-  those call. Where a routine's `requires` doesn't hold, its value is unspecified, so a law
-  may need a condition such as `x ≥ 0 → ...`. Callers can't use laws yet.
+  those call. Callers can't use laws yet.
+- A law assumes a call's `requires` where that is about values the law quantifies over, so
+  `∀ x : Int, half x ≤ x` needs no `x ≥ 0 →`. The rest must be proved: in
+  `decode (encode x)`, that `decode` allows what `encode` returns, and in `half 3`, that
+  `3 ≥ 0`. The theorem in `Theorems.lean` shows what is assumed.
 - `predicate` names a condition for use in laws and other predicates. Its parameters may be
   functions, written `f : Int → Int → Bool`, and it can't call routines itself.
 - Dividing requires a nonzero divisor. In contracts, `x / 0` is `0` and `x % 0` is `x`,

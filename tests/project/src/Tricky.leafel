@@ -154,14 +154,41 @@ routine sameHalf (x y : Int) : Bool
   requires
     nonneg: x ≥ 0 ∧ y ≥ 0
   satisfies
-    symmetric: ∀ x : Int, ∀ y : Int, x ≥ 0 ∧ y ≥ 0 → sameHalf x y → sameHalf y x
-    reflexive: ∀ symmetric : Int, symmetric ≥ 0 → sameHalf symmetric symmetric
+    symmetric: symmetric sameHalf
+    reflexive: ∀ symmetric : Int, sameHalf symmetric symmetric
   := half x = half y
 
--- Wrong: `sameHalf` is unspecified where its `requires` doesn't hold.
+-- A law assumes `requires` for the values it quantifies over, and only next to the call.
+predicate fixes (f : Int → Int) (c : Int) := f c = c
+predicate associative (f : Int → Int → Int) :=
+  ∀ x : Int, ∀ y : Int, ∀ z : Int, f (f x y) z = f x (f y z)
+
+routine add (x y : Int) : Int
+  requires
+    nonneg: x ≥ 0 ∧ y ≥ 0
+  satisfies
+    associative: associative add
+    constant: half 0 = 0 ∧ fixes half 0
+    nested: ∀ x : Int, half (half x) ≤ x
+    guarded: ∀ x : Int, x ≥ 0 → half x ≤ x
+    beside: ∀ x : Int, half x ≤ x ∧ x * 0 = 0
+    branch: ∀ x : Int, (if x ≥ 0 then half x else x) ≤ x
+    operand: ∀ x : Int, ∀ b : Bool, b = (∃ y : Int, half y = half x) → b
+    members: ∀ xs : List Int, ∀ x ∈ xs, half x ≤ x
+    fixed: ∀ x : Int, fixes half x → x = 0
+  := x + y
+
+-- Wrong, every one of them. Assuming too much would make them provable.
 routine unguarded (x : Int) : Int
   satisfies
-    symmetric: symmetric sameHalf
+    constant: half (-1) = -1
+    nested: ∀ x : Int, half (half x - 1) ≤ x
+    beside: ∀ x : Int, half x ≤ x ∧ x ≥ 0
+    branch: ∀ x : Int, (if x ≥ 0 then half x else 7) ≤ x
+    exists_: ∃ x : Int, half x = -5
+    denied: ¬(∀ x : Int, half x ≥ 0)
+    members: ∀ x ∈ [-1, 2], half x ≤ x
+    fixed: fixes half (-1)
   := x
 
 -- Wrong: `<` isn't reflexive.

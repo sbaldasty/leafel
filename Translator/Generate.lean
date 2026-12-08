@@ -55,7 +55,7 @@ partial def Pure.term (prec : Nat := 0) (e : Pure) : String :=
   | .length a => s!"({a.term 1024}.length : Int)"
   | .ite c a b => s!"(if {c.prop} then {a.term} else {b.term} : {a.ty.lean})"
   | .cases xs a h t b => s!"(match {xs.term} with | [] => {a.term} | {h} :: {t} => {b.term} : {a.ty.lean})"
-  | .app f _ args => paren (prec > 1023) (" ".intercalate (f :: args.map (·.term 1024)))
+  | .app f _ args _ => paren (prec > 1023) (" ".intercalate (f :: args.map (·.term 1024)))
   | .bin .cons a b => paren (prec > 67) s!"{a.typed 68} :: {b.term 67}"
   | .bin op a b =>
     if e.ty == .bool then s!"decide ({e.prop})" |> paren (prec > 1023) else
@@ -401,7 +401,8 @@ private def CheckedRoutine.prove (module : String) (r : CheckedRoutine) : Array 
 
 A law treats routines as functions. It is stated for any functions that behave like
 the routines: those it names do what their bodies say, and the routines that those
-call are known only by their contracts. -/
+call are known only by their contracts. Calls that the law doesn't know to be allowed
+are paths of their own in its theorem. -/
 
 private def Callee.value : Callee → List Pure → Pure
   | .div, [a, b] => .bin .div a b
@@ -440,7 +441,7 @@ private def CheckedRoutine.equation (r : CheckedRoutine) : String :=
   s!"{r.sig.app.term 51} = {(r.body.value []).term 51}"
 
 /-- The routines that some laws depend on, in order, and whether the laws name them. -/
-private def lawSubjects (rs : List CheckedRoutine) (laws : List Spec) : List (CheckedRoutine × Bool) :=
+private def lawSubjects (rs : List CheckedRoutine) (laws : List Law) : List (CheckedRoutine × Bool) :=
   let named := laws.flatMap (·.prop.functions)
   let called := (rs.filter (named.contains ·.sig.name)).flatMap (·.body.callees)
   rs.filterMap fun r =>
@@ -451,21 +452,30 @@ private def lawSubjects (rs : List CheckedRoutine) (laws : List Spec) : List (Ch
 def CheckedRoutine.reliesOn (rs : List CheckedRoutine) (r : CheckedRoutine) : List String :=
   (r.callees ++ (lawSubjects rs r.laws).map (·.1.sig.name)).eraseDups.filter (· != r.sig.name)
 
+/-- What a law comes to: that its calls are allowed, and the law itself. -/
+private def Law.paths (law : Law) : List Path :=
+  let duties := law.duties.foldl (init := []) fun out (pos, f, p) =>
+    if out.any (·.goal == p.prop) then out
+    else out ++ [{ pos, note := s!"the call to `{f}`", premises := [], goal := p.prop : Path }]
+  duties ++ [{ pos := law.pos, note := "the law", premises := [], goal := law.prop.prop }]
+
 /-- The theorem for a law. -/
-private def CheckedRoutine.lawObligation (rs : List CheckedRoutine) (r : CheckedRoutine) (law : Spec) : Obligation :=
+private def CheckedRoutine.lawObligation (rs : List CheckedRoutine) (r : CheckedRoutine) (law : Law) : Obligation :=
   let known := (lawSubjects rs [law]).flatMap fun (f, named) =>
     let facts := (if named then [f.equation] else []) ++ f.sig.ensured.map (·.prop)
     Known.var f.sig.name f.sig.ty :: facts.map fun p => .fact "" s!"({f.sig.always p})"
   { routine := r.sig.name, name := s!"{r.sig.name}.{law.name}", kind := .satisfies, pos := law.pos,
     description := s!"`{r.sig.name}` satisfies `{law.text}`", common := premises known,
-    paths := #[{ pos := law.pos, note := "the law", premises := [], goal := law.prop.prop }] }
+    paths := law.paths.toArray }
 
 /-- The code computes functions that obey the laws. -/
 private def CheckedRoutine.lawful (module : String) (rs : List CheckedRoutine) (r : CheckedRoutine) : Array String :=
   let functions := (lawSubjects rs r.laws).filter (·.2) |>.map fun (f, _) =>
     let sig := f.sig
     s!"∃ {sig.name} : {sig.ty.lean}, ({sig.always s!"{applied s!"{module}.{sig.name}" (paramNames sig)} = pure {sig.app.term 1024}"}) ∧"
-  functions.toArray.push (conj (r.laws.map (·.prop.prop 36)))
+  functions.toArray.push <| conj <| r.laws.map fun law => match law.paths with
+    | [_] => law.prop.prop 36
+    | ps => s!"({conj (ps.map (s!"({·.goal})"))})"
 
 /-- Steps that prove `Yields c (c.value σ)`, following the shape of the code. -/
 private partial def Core.yields (σ : List (String × Pure)) : Core → Array String

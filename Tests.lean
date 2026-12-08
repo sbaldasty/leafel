@@ -97,8 +97,15 @@ def main : IO UInt32 := do
   discard <| run odd ["prove"]
   let status ← run odd ["status"]
   for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less"] do f.expectPart "status" s!"✗ {r} " status
-  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "count"] do
+  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count"] do
     f.expectPart "status" s!"✓ {r} " status
+
+  f.expectPart "guards" "✗ unguarded (0/8 theorems)" status
+  f.expectPart "guards" "not automatic: the call to `half` at" ((status.splitOn "unguarded.constant").getLast!)
+  f.expectPart "guards" "x ≥ 0 ∧ y ≥ 0 ∧ sameHalf x y = true → sameHalf y x = true"
+    (← IO.FS.readFile s!"{odd}/Generated/Tricky/Theorems.lean")
+  -- A disallowed `x` must not count as a witness.
+  f.expectPart "guards" "∃ x : Int, x ≥ 0 ∧ half x = -5" (← IO.FS.readFile s!"{odd}/Generated/Tricky/Theorems.lean")
 
   -- Only the third call to `half` is to blame.
   f.expectPart "blame" "Tricky.halves.calls_half.x_nonneg\n        not automatic: the call to `half` at 137:30\n  ✓" status
