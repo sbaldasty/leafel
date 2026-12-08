@@ -5,6 +5,6 @@
   "surroundingPairs": [["(", ")"], ["[", "]"], ["\"", "\""]],
   "wordPattern": "[A-Za-z_][A-Za-z0-9_]*|[0-9]+",
   "onEnterRules": [
-    { "beforeText": "^\\s*(requires|ensures)\\s*$", "action": { "indent": "indent" } }
+    { "beforeText": "^\\s*(requires|ensures|satisfies)\\s*$", "action": { "indent": "indent" } }
   ]
 }

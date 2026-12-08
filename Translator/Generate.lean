@@ -5,7 +5,7 @@ import Translator.Check
 * `Generated/Demo/Code.lean`: the program. It contains no proofs.
 * `Generated/Demo/Theorems.lean`: the statements to be proved, and nothing else.
 * `Generated/Demo/Soundness.lean`: proofs that the small theorems about each
-  routine add up to the correctness of its code. Lean checks these, so a mistake
+  routine add up to the correctness of its code, and that its laws hold of the code. Lean checks these, so a mistake
   in how this file chooses the theorems can't make a wrong program look verified.
 
 The output depends only on the source text and never on line numbers, so that
@@ -54,12 +54,14 @@ partial def Pure.term (prec : Nat := 0) (e : Pure) : String :=
   | .value a => a.term prec
   | .length a => s!"({a.term 1024}.length : Int)"
   | .ite c a b => s!"(if {c.prop} then {a.term} else {b.term} : {a.ty.lean})"
+  | .cases xs a h t b => s!"(match {xs.term} with | [] => {a.term} | {h} :: {t} => {b.term} : {a.ty.lean})"
+  | .app f _ args => paren (prec > 1023) (" ".intercalate (f :: args.map (·.term 1024)))
   | .bin .cons a b => paren (prec > 67) s!"{a.typed 68} :: {b.term 67}"
   | .bin op a b =>
     if e.ty == .bool then s!"decide ({e.prop})" |> paren (prec > 1023) else
     let (p, l, r) := op.prec
     paren (prec > p) s!"{a.term l} {op.lean} {b.term r}"
-  | .not _ | .quant .. => paren (prec > 1023) s!"decide ({e.prop})"
+  | .not _ | .quant .. | .holds .. => paren (prec > 1023) s!"decide ({e.prop})"
 
 /-- Print a value where Lean can't tell its type from the context. -/
 partial def Pure.typed (prec : Nat) (e : Pure) : String :=
@@ -70,6 +72,8 @@ partial def Pure.prop (prec : Nat := 0) (e : Pure) : String :=
   match e with
   | .bool b => if b then "True" else "False"
   | .not a => paren (prec > 1023) s!"¬{a.prop 1024}"
+  -- Predicates have a namespace of their own, because a law may share a predicate's name.
+  | .holds p args => paren (prec > 1023) (" ".intercalate (s!"Predicate.{p}" :: args.map (·.term 1024)))
   | .quant all x over body =>
     let range := match over with
       | .inl t => s!" : {t.lean}"
@@ -90,16 +94,6 @@ partial def Pure.prop (prec : Nat := 0) (e : Pure) : String :=
   | e => paren (prec > 50) s!"{e.term 51} = true"
 
 end
-
-/-- Can this contract be tested at run time? -/
-private partial def Pure.testable : Pure → Bool
-  | .var .. | .int _ | .bool _ | .string _ => true
-  | .list _ es => es.all testable
-  | .bin _ a b => a.testable && b.testable
-  | .not a | .neg a | .length a | .value a => a.testable
-  | .ite c a b => c.testable && a.testable && b.testable
-  | .quant _ _ (.inl _) _ => false
-  | .quant _ _ (.inr xs) body => xs.testable && body.testable
 
 private def binders (xs : List (String × Ty)) : String :=
   " ".intercalate (xs.map fun (x, t) => s!"({x} : {t.lean})")
@@ -160,11 +154,11 @@ private def CheckedRoutine.code (r : CheckedRoutine) : Array String :=
 /-! ## Theorems -/
 
 inductive Kind where
-  | requires | ensures | decreases | assert
+  | requires | ensures | satisfies | decreases | assert
   deriving BEq
 
 def Kind.show : Kind → String
-  | .requires => "requires" | .ensures => "ensures" | .decreases => "decreases" | .assert => "assert"
+  | .requires => "requires" | .ensures => "ensures" | .satisfies => "satisfies" | .decreases => "decreases" | .assert => "assert"
 
 /-- One way for a program to reach something that must hold there. -/
 structure Path where
@@ -341,6 +335,10 @@ structure Output where
   theorems : String
   soundness : String
   obligations : Array Obligation
+  /-- Combines all the proofs into proofs of `goals`. -/
+  combined : String
+  /-- What has to be proved in the end, without the module. -/
+  goals : List String
 
 private partial def Core.callees : Core → List String
   | .ret .. => []
@@ -399,29 +397,175 @@ private def CheckedRoutine.prove (module : String) (r : CheckedRoutine) : Array 
   (os, #[s!"theorem {sig.name}.sound"] ++ indent (indent hyps) ++ #[s!"    : {self}.Correct := by"] ++
     indent proof)
 
+/-! ## Laws
+
+A law treats routines as functions. It is stated for any functions that behave like
+the routines: those it names do what their bodies say, and the routines that those
+call are known only by their contracts. -/
+
+private def Callee.value : Callee → List Pure → Pure
+  | .div, [a, b] => .bin .div a b
+  | .mod, [a, b] => .bin .mod a b
+  | .routine sig, args => .app sig.name sig.result args
+  | _, _ => .int 0
+
+/-- A routine's result as a function of its parameters. Calls become applications, so
+the same call always has the same value. (With a variable for each call, known only by
+a contract, this could contradict itself.) `σ` has the values of the local variables. -/
+private partial def Core.value (σ : List (String × Pure)) : Core → Pure
+  | .ret _ p => p.subst σ
+  | .call _ x f args k => k.value ((x, f.value (args.map (·.subst σ))) :: σ)
+  | .letIn x p k => k.value ((x, p.subst σ) :: σ)
+  | .assert _ k => k.value σ
+  | .ite c a b => .ite (c.subst σ) (a.value σ) (b.value σ)
+  | .cases xs a h t b => .cases (xs.subst σ) (a.value σ) h t (b.value σ)
+  | .join x _ m k => k.value ((x, m.value σ) :: σ)
+
+private def paramNames (sig : Signature) : List String := sig.params.map (·.1)
+
+/-- The routine, applied to its parameters as a function. -/
+private def Signature.app (sig : Signature) : Pure :=
+  .app sig.name sig.result (sig.params.map fun (x, t) => .var x t)
+
+/-- `∀ params, requires → p`, on one line. -/
+private def Signature.always (sig : Signature) (p : String) : String :=
+  " ".intercalate (premises (sig.params.map (fun (x, t) => .var x t) ++
+    sig.requires.map fun q => .fact "" (q.prop.prop 26)) ++ [p])
+
+/-- What a routine ensures, as a function. -/
+private def Signature.ensured (sig : Signature) : List Pure :=
+  sig.ensures.map (·.prop.subst [("result", sig.app)])
+
+private def CheckedRoutine.equation (r : CheckedRoutine) : String :=
+  s!"{r.sig.app.term 51} = {(r.body.value []).term 51}"
+
+/-- The routines that some laws depend on, in order, and whether the laws name them. -/
+private def lawSubjects (rs : List CheckedRoutine) (laws : List Spec) : List (CheckedRoutine × Bool) :=
+  let named := laws.flatMap (·.prop.functions)
+  let called := (rs.filter (named.contains ·.sig.name)).flatMap (·.body.callees)
+  rs.filterMap fun r =>
+    if named.contains r.sig.name then some (r, true)
+    else if called.contains r.sig.name then some (r, false) else none
+
+/-- The other routines that must be correct for `r` to be correct and obey its laws. -/
+def CheckedRoutine.reliesOn (rs : List CheckedRoutine) (r : CheckedRoutine) : List String :=
+  (r.callees ++ (lawSubjects rs r.laws).map (·.1.sig.name)).eraseDups.filter (· != r.sig.name)
+
+/-- The theorem for a law. -/
+private def CheckedRoutine.lawObligation (rs : List CheckedRoutine) (r : CheckedRoutine) (law : Spec) : Obligation :=
+  let known := (lawSubjects rs [law]).flatMap fun (f, named) =>
+    let facts := (if named then [f.equation] else []) ++ f.sig.ensured.map (·.prop)
+    Known.var f.sig.name f.sig.ty :: facts.map fun p => .fact "" s!"({f.sig.always p})"
+  { routine := r.sig.name, name := s!"{r.sig.name}.{law.name}", kind := .satisfies, pos := law.pos,
+    description := s!"`{r.sig.name}` satisfies `{law.text}`", common := premises known,
+    paths := #[{ pos := law.pos, note := "the law", premises := [], goal := law.prop.prop }] }
+
+/-- The code computes functions that obey the laws. -/
+private def CheckedRoutine.lawful (module : String) (rs : List CheckedRoutine) (r : CheckedRoutine) : Array String :=
+  let functions := (lawSubjects rs r.laws).filter (·.2) |>.map fun (f, _) =>
+    let sig := f.sig
+    s!"∃ {sig.name} : {sig.ty.lean}, ({sig.always s!"{applied s!"{module}.{sig.name}" (paramNames sig)} = pure {sig.app.term 1024}"}) ∧"
+  functions.toArray.push (conj (r.laws.map (·.prop.prop 36)))
+
+/-- Steps that prove `Yields c (c.value σ)`, following the shape of the code. -/
+private partial def Core.yields (σ : List (String × Pure)) : Core → Array String
+  | .ret .. => #["exact Leafel.Yields.ret"]
+  | .call _ x f args k =>
+    let call := match f with
+      | .routine sig => s!"({applied s!"y'{sig.name}" (args.map fun _ => "_")})"
+      | .div => "Leafel.Yields.div"
+      | .mod => "Leafel.Yields.mod"
+    if k.returns x then #[s!"exact {call}"]
+    else #[s!"refine Leafel.Yields.bind {call} ?_"] ++ k.yields ((x, f.value (args.map (·.subst σ))) :: σ)
+  | .letIn x p k => #["yields_let"] ++ k.yields ((x, p.subst σ) :: σ)
+  | .assert p k => (if p.prop.testable then #["refine Leafel.Yields.check ?_"] else #[]) ++ k.yields σ
+  | .ite _ a b => #["refine Leafel.Yields.ite ?_ ?_"] ++ bullet (a.yields σ) ++ bullet (b.yields σ)
+  | .cases _ a h t b =>
+    #["yields_match"] ++ bullet (a.yields σ) ++ bullet (#[s!"intro {h} {t}"] ++ b.yields σ)
+  | .join x _ m k =>
+    let v := m.value σ
+    #[s!"refine Leafel.Yields.bind (a := {v.term}) ?_ ?_"] ++ bullet (m.yields σ) ++ bullet (k.yields ((x, v) :: σ))
+
+/-- The proof that the theorems for a routine's laws make them true of the code.
+For each routine `f` involved, `y'f` says that the code computes the function `f`,
+`e'f` that it meets its contract, and `b'f` that it does what its body says. -/
+private def CheckedRoutine.proveLawful (module : String) (rs : List CheckedRoutine) (r : CheckedRoutine) : Array String :=
+  let subjects := lawSubjects rs r.laws
+  let given (f : Signature) := paramNames f ++ (f.requires.zipIdx 1).map fun (_, i) => s!"h'{i}"
+  let lambda (f : Signature) (body : String) := s!"fun {" ".intercalate (given f)} => {body}"
+  let facts := subjects.toArray.flatMap fun (f, named) =>
+    let sig := f.sig
+    let self := applied s!"{module}.{sig.name}" (paramNames sig)
+    let binders := s!"∀ {binders sig.params},"
+    let testable (ps : List Spec) := (ps.filter (·.prop.testable)).toArray.map fun _ => "refine Leafel.Yields.check ?_"
+    let value := (f.body.value []).term
+    let post := testable sig.ensures
+    let body := f.body.yields []
+    let body := if post.isEmpty then body else
+      #[s!"refine Leafel.Yields.bind (a := {value}) ?_ ?_"] ++ bullet body ++ bullet (post.push "exact Leafel.Yields.ret")
+    #[s!"obtain ⟨{sig.name}, y'{sig.name}⟩ : ∃ f' : {sig.ty.lean}, {binders} Leafel.Yields ({self}) ({applied "f'" (paramNames sig)}) :=",
+      s!"  ⟨fun {" ".intercalate (paramNames sig)} => Leafel.value ({self}), fun {" ".intercalate (sig.params.map fun _ => "_")} => Leafel.Yields.value⟩",
+      s!"have e'{sig.name} : {sig.always s!"{self} = pure {sig.app.term 1024} ∧ {conj (sig.ensured.map (·.prop 36))}"} :=",
+      s!"  {lambda sig s!"({applied s!"y'{sig.name}" (paramNames sig)}).returns ({applied s!"c'{sig.name}" (given sig)})"}"] ++
+    if !named then #[] else
+      #[s!"have b'{sig.name} : {sig.always f.equation} := by",
+        s!"  {applied "intro" (given sig)}",
+        s!"  refine (?_ : Leafel.Yields ({self}) {(f.body.value []).term 1024}) _ ({applied s!"e'{sig.name}" (given sig)}).1",
+        s!"  unfold {module}.{sig.name}"] ++ indent (testable sig.requires ++ body)
+  let functions := subjects.filter (·.2) |>.flatMap fun (f, _) =>
+    [f.sig.name, lambda f.sig s!"({applied s!"e'{f.sig.name}" (given f.sig)}).1"]
+  let laws := r.laws.map fun law =>
+    applied (r.lawObligation rs law).hyp <| (lawSubjects rs [law]).flatMap fun (f, named) =>
+      let qs := (f.sig.ensures.zipIdx 1).map fun (_, i) => s!"q'{i}"
+      f.sig.name :: (if named then [s!"b'{f.sig.name}"] else []) ++ qs.map fun q =>
+        s!"({lambda f.sig s!"have {tuple qs} := ({applied s!"e'{f.sig.name}" (given f.sig)}).2; {q}"})"
+  let hyps := r.laws.map (fun law => s!"({(r.lawObligation rs law).hyp} : {module}.{r.sig.name}.{law.name})") ++
+    subjects.map fun (f, _) => s!"(c'{f.sig.name} : {module}.{f.sig.name}.Correct)"
+  #[s!"theorem {r.sig.name}.lawful"] ++ indent (indent hyps.toArray) ++
+    #[s!"    : {module}.{r.sig.name}.Lawful := by"] ++ indent (facts.push s!"exact {tuple (functions ++ laws)}")
+
 private def lines (ls : Array String) : String := "\n".intercalate ls.toList
 
 private def statement (doc name : String) (body : Array String) : String :=
   -- Source text quoted in the comment must not be able to end it.
   lines <| #[s!"/-- {doc.replace "-/" "- /"} -/", s!"def {name} : Prop :="] ++ indent body
 
-def generate (module : String) (rs : List CheckedRoutine) : Output := Id.run do
+private def CheckedPredicate.lean (p : CheckedPredicate) : String :=
+  lines #[s!"abbrev Predicate.{p.name} {binders p.params} : Prop :=", s!"  {p.body.prop}"]
+
+def generate (module : String) (source : CheckedFile) : Output := Id.run do
+  let rs := source.routines
   let file (what : String) (imports : List String) (body : List String) : String :=
     "\n\n".intercalate <|
       [s!"-- {what}\n-- Generated by `leafel gen` from src/{module}.leafel. Do not edit.",
        "\n".intercalate (imports.map ("import " ++ ·)), s!"namespace {module}",
        "set_option linter.unusedVariables false"] ++ body ++ [s!"end {module}\n"]
   let proved := rs.map fun r => (r, r.prove module)
+  let laws (r : CheckedRoutine) : List Obligation := r.laws.map (r.lawObligation rs)
+  let combine (r : CheckedRoutine) (goal how : String) (os : List Obligation) (correct : List String) : String :=
+    let self := s!"{module}.{r.sig.name}"
+    s!"theorem {self}.{goal}.proof : {self}.{goal} :=\n  " ++ applied s!"{self}.{how}"
+      (os.map (s!"{module}.{·.name}.proof") ++ correct.map (s!"{module}.{·}.Correct.proof")) ++ "\n"
   return {
     code := file "The program." ["Leafel.Runtime"] (rs.map fun r => lines r.code)
-    theorems := file "What has to be proved. `Correct` is the goal for each routine; the rest are steps toward it."
-      [s!"Generated.{module}.Code"] <| proved.flatMap fun (r, os, _) =>
+    theorems := file "What has to be proved. `Correct` is the goal for each routine, and `Lawful` if it has laws; the rest are steps toward them."
+      [s!"Generated.{module}.Code"] <| source.predicates.map (·.lean) ++ proved.flatMap fun (r, os, _) =>
         statement s!"`{r.sig.name}` returns a result, and the result satisfies its contract."
           s!"{r.sig.name}.Correct" (r.correct module) ::
-        (os.map fun o => statement o.description o.name o.statement).toList
+        (os.map fun o => statement o.description o.name o.statement).toList ++
+        (if r.laws.isEmpty then [] else
+          [statement s!"The code of `{r.sig.name}` satisfies its laws." s!"{r.sig.name}.Lawful" (r.lawful module rs)]) ++
+        (laws r).map fun o => statement o.description o.name o.statement
     soundness := file "Proofs that the theorems about each routine make its code correct."
-      [s!"Generated.{module}.Theorems", "Leafel.Soundness"] (proved.map fun (_, _, p) => lines p)
-    obligations := (proved.map fun (_, os, _) => os).toArray.flatten }
+      [s!"Generated.{module}.Theorems", "Leafel.Soundness"] <| proved.flatMap fun (r, _, p) =>
+        lines p :: if r.laws.isEmpty then [] else [lines (r.proveLawful module rs)]
+    obligations := (proved.map fun (r, os, _) => os ++ (laws r).toArray).toArray.flatten
+    combined := String.join <| proved.flatMap fun (r, os, _) =>
+      combine r "Correct" "sound" os.toList r.callees ::
+      if r.laws.isEmpty then [] else
+        [combine r "Lawful" "lawful" (laws r) ((lawSubjects rs r.laws).map (·.1.sig.name))]
+    goals := rs.flatMap fun r =>
+      s!"{r.sig.name}.Correct" :: if r.laws.isEmpty then [] else [s!"{r.sig.name}.Lawful"] }
 
 /-- A program that evaluates one expression. -/
 def generateEval (module : String) (e : Core) (t : Ty) : String :=

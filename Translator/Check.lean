@@ -20,12 +20,19 @@ inductive Pure where
   /-- A `Bool` value put in place of a variable. It is printed the way Lean sees it. -/
   | value (a : Pure)
   | quant (all : Bool) (x : String) (over : Ty ⊕ Pure) (body : Pure)
+  | cases (xs ifNil : Pure) (head tail : String) (ifCons : Pure)
+  /-- The value of a function. In a law, every routine is a function. -/
+  | app (f : String) (result : Ty) (args : List Pure)
+  /-- A predicate. An argument that is a function is a `var`. -/
+  | holds (predicate : String) (args : List Pure)
   deriving Inhabited
 
 partial def Pure.ty : Pure → Ty
   | var _ t => t
   | int _ | neg _ | length _ => .int
-  | bool _ | not _ | quant .. | value _ => .bool
+  | bool _ | not _ | quant .. | value _ | holds .. => .bool
+  | app _ t _ => t
+  | cases _ a _ _ _ => a.ty
   | string _ => .string
   | list t _ => .list t
   | ite _ a _ => a.ty
@@ -44,6 +51,32 @@ partial def Pure.mentions (x : String) : Pure → Bool
   | ite c a b => c.mentions x || a.mentions x || b.mentions x
   | quant _ y over body =>
     (match over with | .inl _ => false | .inr xs => xs.mentions x) || (x != y && body.mentions x)
+  | cases xs a h t b => xs.mentions x || a.mentions x || (x != h && x != t && b.mentions x)
+  | app f _ args => x == f || args.any (mentions x)
+  | holds _ args => args.any (mentions x)
+
+/-- Can this be tested at run time? -/
+partial def Pure.testable : Pure → Bool
+  | .var .. | .int _ | .bool _ | .string _ => true
+  | .list _ es | .app _ _ es => es.all testable
+  | .bin _ a b => a.testable && b.testable
+  | .not a | .neg a | .length a | .value a => a.testable
+  | .ite c a b => c.testable && a.testable && b.testable
+  | .cases xs a _ _ b => xs.testable && a.testable && b.testable
+  | .quant _ _ (.inl _) _ | .holds .. => false
+  | .quant _ _ (.inr xs) body => xs.testable && body.testable
+
+/-- The functions that are mentioned, whether or not they are applied. -/
+partial def Pure.functions : Pure → List String
+  | var f (.fn ..) => [f]
+  | var .. | int _ | bool _ | string _ => []
+  | list _ es | holds _ es => es.flatMap functions
+  | app f _ args => f :: args.flatMap functions
+  | bin _ a b => a.functions ++ b.functions
+  | not a | neg a | length a | value a => a.functions
+  | ite c a b => c.functions ++ a.functions ++ b.functions
+  | cases xs a _ _ b => xs.functions ++ a.functions ++ b.functions
+  | quant _ _ over body => (match over with | .inl _ => [] | .inr xs => xs.functions) ++ body.functions
 
 /-- Replace variables, renaming bound variables that would capture. -/
 partial def Pure.subst (σ : List (String × Pure)) : Pure → Pure
@@ -58,16 +91,27 @@ partial def Pure.subst (σ : List (String × Pure)) : Pure → Pure
   | neg a => neg (a.subst σ)
   | length a => length (a.subst σ)
   | ite c a b => ite (c.subst σ) (a.subst σ) (b.subst σ)
+  | app f t args => app f t (args.map (subst σ))
+  | holds p args => holds p (args.map (subst σ))
+  | cases xs a h t b =>
+    let elemTy := match xs.ty with | .list t => t | t => t
+    let h' := fresh [h, t] [] b h
+    let t' := fresh [h, t] [h'] b t
+    cases (xs.subst σ) (a.subst σ) h' t' (b.subst ((t, var t' xs.ty) :: (h, var h' elemTy) :: σ))
   | quant all x over body =>
     let elemTy := match over with
       | .inl t => t
       | .inr xs => match xs.ty with | .list t => t | t => t
-    let rec fresh (y : String) : String :=
-      if σ.any (·.2.mentions y) || (y != x && body.mentions y) then fresh (y ++ "'") else y
-    let y := fresh x
+    let y := fresh [x] [] body x
     let over := match over with | .inl t => .inl t | .inr xs => .inr (xs.subst σ)
     quant all y over (body.subst ((x, var y elemTy) :: σ))
   | e => e
+where
+  /-- A name based on `y` for a variable bound in `body`, where the variables in `bound`
+  are being renamed and the names in `taken` can't be used. -/
+  fresh (bound taken : List String) (body : Pure) (y : String) : String :=
+    if taken.contains y || σ.any (·.2.mentions y) || (!bound.contains y && body.mentions y)
+    then fresh bound taken body (y ++ "'") else y
 
 /-- A checked contract clause. -/
 structure Spec where
@@ -84,6 +128,15 @@ structure Signature where
   requires : List Spec
   ensures : List Spec
   decreases : Option Pure
+  deriving Inhabited
+
+/-- The type of a routine as a function. -/
+def Signature.ty (sig : Signature) : Ty := sig.params.foldr (fun p t => .fn p.2 t) sig.result
+
+structure CheckedPredicate where
+  name : String
+  params : List (String × Ty)
+  body : Pure
   deriving Inhabited
 
 inductive Callee where
@@ -108,15 +161,22 @@ structure CheckedRoutine where
   pos : Pos
   decreasesPos : Pos
   recursive : Bool
+  /-- Closed statements about this routine and earlier ones, as functions. -/
+  laws : List Spec
   body : Core
   deriving Inhabited
+
+structure CheckedFile where
+  predicates : List CheckedPredicate := []
+  routines : List CheckedRoutine := []
 
 /-! ## The checker -/
 
 private structure State where
   sigs : List Signature
+  predicates : List CheckedPredicate := []
   used : List String := []
-  /-- Names of the `ensures` and `assert` clauses so far. Each names a theorem. -/
+  /-- Names of the `ensures`, `satisfies` and `assert` clauses so far. Each names a theorem. -/
   clauses : List String := []
 
 private abbrev M := StateT State (Except SourceError)
@@ -144,7 +204,7 @@ private def checkName (pos : Pos) (x : String) : M Unit := do
 
 /-- Names that Lean or the generated files give to facts about a routine. -/
 private def isTakenByLean (x : String) : Bool :=
-  ["proof", "sound", "eq_def", "eq_unfold", "congr_simp", "induct", "induct_unfolding", "mutual_induct",
+  ["proof", "sound", "lawful", "eq_def", "eq_unfold", "congr_simp", "induct", "induct_unfolding", "mutual_induct",
    "fixpoint_induct", "partial_correctness", "fun_cases", "fun_cases_unfolding"].contains x ||
   ["eq_", "hcongr_", "match_"].any fun p =>
     x.startsWith p && x.length > p.length && (x.drop p.length).all Char.isDigit
@@ -171,6 +231,7 @@ def Ty.show : Ty → String
   | .int => "Int" | .bool => "Bool" | .string => "String"
   | .list (.list t) => s!"List ({(Ty.list t).show})"
   | .list t => s!"List {t.show}"
+  | .fn a b => s!"{a.show} → {b.show}"
 
 private def expectTy (pos : Pos) (wanted : Ty) (e : Pure) : M Unit := do
   unless e.ty == wanted do err pos s!"expected type {wanted.show}, but this has type {e.ty.show}"
@@ -215,13 +276,24 @@ private def hintFrom (op : Op) (other : Ty) (otherIsLeft : Bool) : Option Ty :=
   | .cons, false | .mem, false => match other with | .list t => some t | _ => none
   | _, _ => some other
 
-/-- Check an expression that can't fail. In contracts, division is the total
+/-- Where an expression is. Only `code` runs; a contract may be tested at run time. -/
+private inductive Place where
+  | code | contract | law | predicate
+  deriving BEq
+
+mutual
+
+/-- Check an expression that can't fail. Outside of code, division is the total
 mathematical function and quantifiers may range over a whole type. -/
-private partial def checkPure (contract : Bool) (env : Env) (want : Option Ty) : Expr → M Pure
+private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : Expr → M Pure
   | .ident pos x => do
-    if let some e := env.lookup x then return e
+    if let some e := env.lookup x then
+      if e.ty matches .fn .. then err pos s!"`{x}` is a function and needs arguments"
+      return e
+    if (← get).predicates.any (·.name == x) then err pos s!"`{x}` is a predicate and needs arguments"
     if (← get).sigs.any (·.name == x) then err pos s!"`{x}` is a routine and needs arguments"
     if x == "result" then err pos "`result` can only be used in `ensures`"
+    if place == .law then err pos s!"unknown name `{x}` (a law can't use the parameters, but it can begin with `∀ {x} : ...`)"
     err pos s!"unknown name `{x}`"
   | .int _ n => return .int n
   | .bool _ b => return .bool b
@@ -230,7 +302,7 @@ private partial def checkPure (contract : Bool) (env : Env) (want : Option Ty) :
     let mut elem := match want with | some (.list t) => some t | _ => none
     let mut out := []
     for e in es do
-      let p ← checkPure contract env elem e
+      let p ← checkPure place env elem e
       if let some t := elem then expectTy e.pos t p
       elem := some p.ty
       out := out ++ [p]
@@ -240,51 +312,51 @@ private partial def checkPure (contract : Bool) (env : Env) (want : Option Ty) :
   | .bin pos op a b => do
     let want := match op with | .append | .cons => want | _ => none
     if isEmptyList a then
-      let pb ← checkPure contract env want b
-      let pa ← checkPure contract env (hintFrom op pb.ty false) a
+      let pb ← checkPure place env want b
+      let pa ← checkPure place env (hintFrom op pb.ty false) a
       mkBin pos a.pos b.pos op pa pb
     else
       let wantA := match op, want with
         | .cons, some (.list t) => some t
         | .cons, _ => none
         | _, w => w
-      let pa ← checkPure contract env wantA a
-      let pb ← checkPure contract env (hintFrom op pa.ty true) b
+      let pa ← checkPure place env wantA a
+      let pb ← checkPure place env (hintFrom op pa.ty true) b
       mkBin pos a.pos b.pos op pa pb
   | .not _ a => do
-    let p ← checkPure contract env none a
+    let p ← checkPure place env none a
     expectTy a.pos .bool p
     return .not p
   | .neg _ a => do
-    let p ← checkPure contract env none a
+    let p ← checkPure place env none a
     expectTy a.pos .int p
     return .neg p
   | .call pos f args => do
-    unless f == "length" do err pos s!"contracts can't call routines such as `{f}`"
+    unless f == "length" do return ← checkApp place env pos f args
     let [a] := args | err pos "`length` takes one argument"
-    let p ← checkPure contract env none a
+    let p ← checkPure place env none a
     let .list _ := p.ty | err a.pos s!"`length` needs a list, but this has type {p.ty.show}"
     return .length p
   | .ite _ c a b => do
-    let pc ← checkPure contract env none c
+    let pc ← checkPure place env none c
     expectTy c.pos .bool pc
-    let pa ← checkPure contract env want a
-    let pb ← checkPure contract env (some pa.ty) b
+    let pa ← checkPure place env want a
+    let pb ← checkPure place env (some pa.ty) b
     expectTy b.pos pa.ty pb
     return .ite pc pa pb
   | .quant pos all x over body => do
     checkName pos x
     let (over, t) ← match over with
       | .inl t =>
-        unless contract do err pos "a quantifier over a whole type can only be used in a contract"
+        if place == .code then err pos "a quantifier over a whole type can only be used in a contract"
         pure (Sum.inl t, t)
       | .inr xs => do
-        let p ← checkPure contract env none xs
+        let p ← checkPure place env none xs
         let .list t := p.ty | err xs.pos s!"expected a list, but this has type {p.ty.show}"
         pure (Sum.inr p, t)
     let used := (← get).used
     let y ← fresh x
-    let p ← checkPure contract ((x, .var y t) :: env) none body
+    let p ← checkPure place ((x, .var y t) :: env) none body
     -- `y` is out of scope from here on, so something else may use the name.
     modify fun s => { s with used }
     expectTy body.pos .bool p
@@ -292,23 +364,65 @@ private partial def checkPure (contract : Bool) (env : Env) (want : Option Ty) :
   | .letIn pos .. | .assert pos .. | .cases pos .. =>
     err pos "`let`, `assert` and `match` can't be used in a contract"
 
-private def checkSpec (env : Env) (c : Clause) : M Spec := do
-  let p ← checkPure true env none c.expr
+/-- Check the use of a function or a predicate. -/
+private partial def checkApp (place : Place) (env : Env) (pos : Pos) (f : String) (args : List Expr) : M Pure := do
+  if let some (.var g (.fn a b)) := env.lookup f then
+    let (params, result) := uncurry (.fn a b)
+    return .app g result (← checkArgs params)
+  if let some p := (← get).predicates.find? (·.name == f) then
+    unless place == .law || place == .predicate do
+      err pos s!"`{f}` is a predicate, so it can only be used in `satisfies` and in other predicates"
+    return .holds f (← checkArgs (p.params.map (·.2)))
+  match place with
+  | .code | .contract => err pos s!"contracts can't call routines such as `{f}`"
+  | .predicate =>
+    if (← get).sigs.any (·.name == f) then
+      err pos s!"predicates can't call routines such as `{f}`, but they can have functions as parameters"
+    err pos s!"unknown function or predicate `{f}`"
+  | .law =>
+    let some sig := (← get).sigs.find? (·.name == f)
+      | err pos s!"unknown routine or predicate `{f}` (both must be defined before they are used)"
+    return .app f sig.result (← checkArgs (sig.params.map (·.2)))
+where
+  uncurry : Ty → List Ty × Ty
+    | .fn a b => let (params, result) := uncurry b; (a :: params, result)
+    | t => ([], t)
+  checkArgs (params : List Ty) : M (List Pure) := do
+    unless args.length == params.length do
+      err pos s!"`{f}` takes {params.length} argument(s), but is given {args.length}"
+    (args.zip params).mapM fun (a, t) => do
+      let p ← if t matches .fn .. then function t a else checkPure place env (some t) a
+      expectTy a.pos t p
+      -- Lean needs a value here, and not a proposition.
+      unless p.testable do err a.pos "a condition that can't be tested can't be an argument"
+      return p
+  /-- An argument that has to be a function. -/
+  function (t : Ty) (a : Expr) : M Pure := do
+    if let .ident _ g := a then
+      if let some e := env.lookup g then return e
+      if place == .law then
+        if let some sig := (← get).sigs.find? (·.name == g) then return .var g sig.ty
+    err a.pos s!"expected the name of a function of type {t.show}"
+
+end
+
+private def checkSpec (env : Env) (c : Clause) (place : Place := .contract) : M Spec := do
+  let p ← checkPure place env none c.expr
   expectTy c.expr.pos .bool p
   return { pos := c.pos, name := c.name, text := c.text, prop := p }
 
 /-- Check a clause that names a theorem about the routine. -/
-private def checkGoal (env : Env) (c : Clause) : M Spec := do
+private def checkGoal (env : Env) (c : Clause) (place : Place := .contract) : M Spec := do
   checkClauseName c (← get).clauses
   modify fun s => { s with clauses := c.name :: s.clauses }
-  checkSpec env c
+  checkSpec env c place
 
 mutual
 
 /-- Lower `e`, then carry on with its value. `name` is what to call the value. -/
 private partial def lower (env : Env) (want : Option Ty) (name : String) (e : Expr)
     (k : Pure → M Core) : M Core := do
-  if isPure e then return ← k (← checkPure false env want e)
+  if isPure e then return ← k (← checkPure .code env want e)
   match e with
   | .list pos es => do
     let elem := match want with | some (.list t) => some t | _ => none
@@ -330,6 +444,8 @@ private partial def lower (env : Env) (want : Option Ty) (name : String) (e : Ex
       return ← lower env none "r" a fun p => do
         let .list _ := p.ty | err a.pos s!"`length` needs a list, but this has type {p.ty.show}"
         k (.length p)
+    if (← get).predicates.any (·.name == f) then
+      err pos s!"`{f}` is a predicate, so it can only be used in `satisfies` and in other predicates"
     let some sig := (← get).sigs.find? (·.name == f)
       | err pos s!"unknown routine `{f}` (routines must be defined before they are used)"
     unless args.length == sig.params.length do
@@ -417,18 +533,36 @@ private partial def Core.calls (f : String) : Core → Bool
   | .call _ _ _ _ k | .letIn _ _ k | .assert _ k => k.calls f
   | .ite _ a b | .cases _ a _ _ b | .join _ _ a b => a.calls f || b.calls f
 
-private def checkRoutine (sigs : List Signature) (r : Routine) : Except SourceError CheckedRoutine := do
+private def checkNewName (pos : Pos) (x : String) : M Unit := do
+  checkName pos x
+  let s ← get
+  if s.sigs.any (·.name == x) || s.predicates.any (·.name == x) then err pos s!"`{x}` is already defined"
+
+private def checkParams (pos : Pos) (f : String) (ps : List (Pos × String × Ty)) : M (List (String × Ty)) := do
+  if ps.isEmpty then err pos s!"`{f}` needs at least one parameter"
+  let mut params := []
+  for (pos, x, t) in ps do
+    checkName pos x
+    if params.any (fun (y, _) => y == x) then err pos s!"`{x}` is already a parameter"
+    params := params ++ [(x, t)]
+  return params
+
+private def checkPredicate (p : Predicate) : M CheckedPredicate := do
+  checkNewName p.pos p.name
+  let params ← checkParams p.pos p.name p.params
+  modify fun s => { s with used := params.map (·.1) }
+  let body ← checkPure .predicate (params.map fun (x, t) => (x, .var x t)) none p.body
+  expectTy p.body.pos .bool body
+  return { name := p.name, params, body }
+
+private def checkRoutine (sigs : List Signature) (predicates : List CheckedPredicate) (r : Routine) :
+    Except SourceError CheckedRoutine := do
   let go : M CheckedRoutine := do
-    checkName r.pos r.name
-    if sigs.any (·.name == r.name) then err r.pos s!"`{r.name}` is already defined"
+    checkNewName r.pos r.name
     -- The routine's own name is off limits for variables: the code has to refer to it.
     modify fun s => { s with used := ["result", r.name] ++ sigs.map (·.name) }
-    if r.params.isEmpty then err r.pos s!"`{r.name}` needs at least one parameter"
-    let mut params := []
-    for (pos, x, t) in r.params do
-      checkName pos x
-      if params.any (fun (y, _) => y == x) then err pos s!"`{x}` is already a parameter"
-      params := params ++ [(x, t)]
+    let outside := (← get).used
+    let params ← checkParams r.pos r.name r.params
     let mut renamed := []
     for (x, t) in params do renamed := renamed ++ [(x, ← fresh x, t)]
     let env : Env := renamed.map fun (x, y, t) => (x, .var y t)
@@ -436,24 +570,36 @@ private def checkRoutine (sigs : List Signature) (r : Routine) : Except SourceEr
     let requires ← r.requires.mapM (checkSpec env)
     let ensures ← r.ensures.mapM (checkGoal (("result", .var "result" r.result) :: env))
     let decreases ← r.decreases.mapM fun c => do
-      let p ← checkPure true env none c.expr
+      let p ← checkPure .contract env none c.expr
       expectTy c.expr.pos .int p
       return p
     let sig : Signature := { name := r.name, params := renamed.map (·.2), result := r.result,
                              requires, ensures, decreases }
     modify fun s => { s with sigs := sigs ++ [sig] }
+    -- The parameters aren't in scope in the laws, which may use their names.
+    let used := (← get).used
+    modify fun s => { s with used := outside }
+    let laws ← r.satisfies.mapM (checkGoal [] · .law)
+    modify fun s => { s with used }
     let body ← lowerTail env (some r.result) r.body
     let recursive := body.calls r.name
     if recursive && decreases.isNone then
       err r.pos s!"`{r.name}` is recursive, so it needs a `decreases` clause"
     if !recursive && decreases.isSome then
       err r.pos s!"`{r.name}` isn't recursive, so it can't have a `decreases` clause"
-    return { sig, pos := r.pos, decreasesPos := (r.decreases.map (·.pos)).getD r.pos, recursive, body }
-  (·.1) <$> go.run { sigs }
+    return { sig, pos := r.pos, decreasesPos := (r.decreases.map (·.pos)).getD r.pos, recursive,
+             laws, body }
+  (·.1) <$> go.run { sigs, predicates }
 
-def checkFile (rs : List Routine) : Except SourceError (List CheckedRoutine) := do
-  let mut out : List CheckedRoutine := []
-  for r in rs do out := out ++ [← checkRoutine (out.map (·.sig)) r]
+def checkFile (ds : List Decl) : Except SourceError CheckedFile := do
+  let mut out : CheckedFile := {}
+  for d in ds do
+    let sigs := out.routines.map (·.sig)
+    match d with
+    | .routine r => out := { out with routines := out.routines ++ [← checkRoutine sigs out.predicates r] }
+    | .predicate p =>
+      let (p, _) ← (checkPredicate p).run { sigs, predicates := out.predicates }
+      out := { out with predicates := out.predicates ++ [p] }
   return out
 
 /-- Check an expression to be evaluated on its own. -/

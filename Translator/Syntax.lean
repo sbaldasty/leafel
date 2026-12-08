@@ -14,6 +14,8 @@ structure SourceError where
 inductive Ty where
   | int | bool | string
   | list (elem : Ty)
+  /-- Functions exist only in predicates and laws, and take no functions themselves. -/
+  | fn (arg result : Ty)
   deriving Inhabited, BEq, Repr
 
 inductive Op where
@@ -65,8 +67,23 @@ structure Routine where
   result : Ty
   requires : List Clause
   ensures : List Clause
+  /-- The routine's laws. -/
+  satisfies : List Clause
   decreases : Option Clause
   body : Expr
+  deriving Inhabited
+
+/-- A named condition for use in laws. It never runs. -/
+structure Predicate where
+  pos : Pos
+  name : String
+  params : List (Pos × String × Ty)
+  body : Expr
+  deriving Inhabited
+
+inductive Decl where
+  | routine (r : Routine)
+  | predicate (p : Predicate)
   deriving Inhabited
 
 /-! ## Tokens -/
@@ -84,8 +101,8 @@ structure Token where
   stop : Nat
   deriving Inhabited
 
-private def keywords := ["routine", "requires", "ensures", "decreases", "if", "then", "else", "let",
-  "assert", "match", "with", "true", "false", "and", "or", "not", "in", "forall", "exists"]
+private def keywords := ["routine", "predicate", "requires", "ensures", "satisfies", "decreases", "if", "then",
+  "else", "let", "assert", "match", "with", "true", "false", "and", "or", "not", "in", "forall", "exists"]
 
 /-- Longest first. Each ASCII spelling is turned into its Unicode equivalent. -/
 private def symbols : List (String × String) := [
@@ -206,6 +223,11 @@ private partial def type : P Ty := do
   | .ident "String" => advance; return .string
   | .ident "List" => advance; return .list (← type)
   | _ => failHere "a type (`Int`, `Bool`, `String` or `List ...`)"
+
+/-- The type of a predicate's parameter, which may be a function. -/
+private partial def paramType : P Ty := do
+  let t ← type
+  if ← accept "→" then return .fn t (← paramType) else return t
 
 /-- Binary operators: precedence, and whether they group to the right. -/
 private def binary : String → Option (Op × Nat × Bool)
@@ -339,7 +361,7 @@ private partial def namedClause : P Clause := do
 
 end
 
-/-- `requires` or `ensures`, and the clauses under it. -/
+/-- `requires`, `ensures` or `satisfies`, and the clauses under it. -/
 private def block (keyword : String) : P (List Clause) := do
   unless ← accept keyword do return []
   let mut clauses := [← namedClause]
@@ -349,10 +371,7 @@ private def block (keyword : String) : P (List Clause) := do
     discard <| accept ";"
   return clauses
 
-private def routine : P Routine := do
-  let pos := (← peek).pos
-  expect "routine"
-  let (_, name) ← ident "a routine name"
+private def parameters (type : P Ty) : P (List (Pos × String × Ty)) := do
   let mut params := []
   while ← accept "(" do
     let mut names := [← ident "a parameter name"]
@@ -361,27 +380,45 @@ private def routine : P Routine := do
     let t ← type
     expect ")"
     params := params ++ names.map fun (p, x) => (p, x, t)
+  return params
+
+private def predicate : P Predicate := do
+  let pos := (← peek).pos
+  expect "predicate"
+  let (_, name) ← ident "a predicate name"
+  let params ← parameters paramType
+  expect ":="
+  return { pos, name, params, body := ← expr }
+
+private def routine : P Routine := do
+  let pos := (← peek).pos
+  expect "routine"
+  let (_, name) ← ident "a routine name"
+  let params ← parameters type
   expect ":"
   let result ← type
   let requires ← block "requires"
   let ensures ← block "ensures"
+  let satisfies ← block "satisfies"
   let decreases ← if ← accept "decreases" then some <$> clause else pure none
   unless ← accept ":=" do
     -- The likeliest mistake is another clause, without its name.
     let t ← peek
-    if t.first && decreases.isNone && !(requires ++ ensures).isEmpty && !(t.tok matches .sym _ | .eof) then
+    if t.first && decreases.isNone && !(requires ++ ensures ++ satisfies).isEmpty && !(t.tok matches .sym _ | .eof) then
       throw ⟨t.pos, "this needs a name, as in `positive: x > 0`"⟩
-    failHere "`requires`, `ensures`, `decreases` (in that order, and once each) or `:=`"
-  return { pos, name, params, result, requires, ensures, decreases, body := ← expr }
+    failHere "`requires`, `ensures`, `satisfies`, `decreases` (in that order, and once each) or `:=`"
+  return { pos, name, params, result, requires, ensures, satisfies, decreases, body := ← expr }
 
-private partial def routines : P (List Routine) := do
-  if (← peek).tok == .eof then return []
-  let r ← routine
-  return r :: (← routines)
+private partial def decls : P (List Decl) := do
+  match (← peek).tok with
+  | .eof => return []
+  | .sym "predicate" => let p ← predicate; return .predicate p :: (← decls)
+  | .sym "routine" => let r ← routine; return .routine r :: (← decls)
+  | _ => failHere "`routine` or `predicate`"
 
-def parseFile (src : String) : Except SourceError (List Routine) := do
+def parseFile (src : String) : Except SourceError (List Decl) := do
   let src := src.toList.toArray
-  (·.1) <$> (routines.run { src, toks := ← tokenize src }).run 0
+  (·.1) <$> (decls.run { src, toks := ← tokenize src }).run 0
 
 def parseExpr (src : String) : Except SourceError Expr := do
   let src := src.toList.toArray

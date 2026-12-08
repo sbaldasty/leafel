@@ -142,3 +142,82 @@ routine sorted (x half : Int) : Bool
   ensures sorted: result; x: x > 0; halves: half > x; calls_abs: true
   := assert half: half > 0
      numerals x
+
+-- Laws. A predicate may share its name with a law, a variable or a clause.
+predicate symmetric (f : Int -> Int -> Bool) := forall x : Int, forall y : Int, f x y ==> f y x
+predicate agree (f g : Int → Int) (from_ : Int) := ∀ x : Int, x ≥ from_ → f x = g x
+predicate both (f : Int → Int → Bool) (xs : List Int) := symmetric f ∧ ∀ x ∈ xs, f x x
+
+-- The contract of `half` doesn't say what it returns, but the same call always
+-- returns the same thing.
+routine sameHalf (x y : Int) : Bool
+  requires
+    nonneg: x ≥ 0 ∧ y ≥ 0
+  satisfies
+    symmetric: ∀ x : Int, ∀ y : Int, x ≥ 0 ∧ y ≥ 0 → sameHalf x y → sameHalf y x
+    reflexive: ∀ symmetric : Int, symmetric ≥ 0 → sameHalf symmetric symmetric
+  := half x = half y
+
+-- Wrong: `sameHalf` is unspecified where its `requires` doesn't hold.
+routine unguarded (x : Int) : Int
+  satisfies
+    symmetric: symmetric sameHalf
+  := x
+
+-- Wrong: `<` isn't reflexive.
+routine less (a b : Int) : Bool
+  satisfies
+    reflexive: ∀ x : Int, less x x
+    irreflexive: ∀ x : Int, ¬less x x
+  := a < b
+
+-- Every kind of step, in a body that a law has to see through.
+routine winding (x : Int) (ys : List Int) (b : Bool) : Int
+  requires
+    nonneg: x ≥ 0
+    squares: ∀ z : Int, z * z ≥ 0
+  ensures
+    anything: ∃ z : Int, z = result
+    self: result = result
+  satisfies
+    on_empty: ∀ x : Int, x ≥ 0 ∧ (∀ z : Int, z * z ≥ 0) → winding x [] true = half x + 2 * x + 1
+    on_flag: ∀ b : Bool, (∀ z : Int, z * z ≥ 0) → winding 0 [7] b = winding 0 [7] (b ∧ true)
+  := let r := (if b then half x else let y := x / (x + 1); assert same: y = y; assert all: ∀ z : Int, z = z; y)
+     let first := (match ys with | [] => 1 | y :: _ => if y > x then y % (x + 1) else 0)
+     let big := x > 3 and (∀ y ∈ ys, y < x)
+     let twice := (if big then x + x else 2 * x)
+     match ys with
+     | [] => r + twice + first
+     | y :: rest => match rest with
+       | [] => if b or big then r + first else first + r
+       | y :: _ => half (y * y)
+
+-- Recursive routines can have laws too.
+routine count (xs : List Int) : Int
+  ensures
+    nonneg: result ≥ 0
+  satisfies
+    one: ∀ x : Int, count [x] = 1
+    agrees: ∀ x : Int, ∀ xs : List Int, count (x :: xs) = 1 + count xs
+  decreases length xs
+  := match xs with
+     | [] => 0
+     | _ :: rest => 1 + count rest
+
+routine double (x : Int) : Int := x + x
+
+-- `less` and `x` are parameters here, and a routine and a variable elsewhere.
+routine twice (less : Int) : Int
+  satisfies
+    agrees: agree twice double 0 ∧ ¬(∃ x : Int, twice x ≠ 2 * x)
+    both: ∀ xs : List Int, both less xs → xs = [] ∨ both less []
+  := less * 2
+
+-- Names every other routine, so the generated proofs have to follow all their code.
+routine everything (x : Int) : Int
+  satisfies
+    numbers: ∀ x : Int, careless x x + wrongAbs x + forever x + middle x true + aliased x + halves x = careless x x + wrongAbs x + forever x + middle x true + aliased x + halves x
+    flags: ∀ x : Int, ∀ b : Bool, [divides x x, noneOrDivides x x, chained x x, xor b (x > 2), numerals x, sorted x x] = [divides x x, noneOrDivides x x, chained x x, xor b (x > 2), numerals x, sorted x x]
+    lists: ∀ xs : List Int, ∀ s : String, upperBound xs + capture 1 xs = capture 1 xs + upperBound xs ∧ concat [[s]] = concat [[s]] ∧ quote s = quote s ∧ evens xs = evens xs
+    rest: ∀ x : Int, shadow x x = 2 * x + 3 ∧ swapped x x false = swapped x x false ∧ everything x = x
+  := x

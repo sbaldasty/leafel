@@ -37,8 +37,8 @@ def moduleNames : IO (List String) := do
 def loadModule (name : String) : IO (Except SourceError Module) := do
   let text ← IO.FS.readFile s!"src/{name}.leafel"
   return do
-    let routines ← parseFile text >>= checkFile
-    return { name, routines, output := generate name routines }
+    let file ← parseFile text >>= checkFile
+    return { name, routines := file.routines, output := generate name file }
 
 def loadModules : IO (List Module) := do
   (← moduleNames).mapM fun name => do orFail s!"src/{name}.leafel" (← loadModule name)
@@ -138,12 +138,15 @@ where
   distinct (ps : Array Path) : Array Path :=
     ps.foldl (init := #[]) fun out p => if out.any (·.pos == p.pos) then out else out.push p
 
-/-- A routine is verified when its theorems are proved and the routines it calls
+/-- The other routines that `r` and its laws depend on. -/
+def Module.reliesOn (m : Module) (r : CheckedRoutine) : List String := r.reliesOn m.routines
+
+/-- A routine is verified when its theorems are proved and the routines it relies on
 are verified. -/
 def verifiedRoutines (m : Module) (ts : Array TheoremStatus) : List String :=
   m.routines.foldl (init := []) fun done r =>
     let own := ts.all fun t => t.theorem_.routine != r.sig.name || t.proved
-    if own && r.callees.all done.contains then done ++ [r.sig.name] else done
+    if own && (m.reliesOn r).all done.contains then done ++ [r.sig.name] else done
 
 /-- Try the automation on everything that has no proof yet. -/
 def prove (ms : List Module) : IO Unit := do
@@ -176,7 +179,7 @@ def printStatus (ms : List Module) : IO Unit := do
           IO.println s!"      {m.source}:{o.pos.line}:{o.pos.col}: {t.status}: {o.description}"
           IO.println s!"        {m.name}.{o.name}"
           for p in t.suspects do IO.println s!"        not automatic: {p.note} at {p.pos.line}:{p.pos.col}"
-      for f in r.callees do
+      for f in m.reliesOn r do
         unless verified.contains f do IO.println s!"      relies on `{f}`, which isn't verified"
     for e in errors do IO.println s!"  {m.proofs}:{e.line}:{e.col}: {e.message}"
 
@@ -203,7 +206,7 @@ def printStatusJson : IO Unit := do
         ("proofErrors", jsonList errors fun e => ("message", .str e.message) :: position ⟨e.line, e.col⟩),
         ("routines", jsonList m.routines fun r =>
           [("name", .str r.sig.name), ("verified", .bool (verified.contains r.sig.name)),
-           ("unverifiedCallees", .arr ((r.callees.filter (!verified.contains ·)).map Lean.Json.str).toArray)] ++
+           ("unverifiedCallees", .arr (((m.reliesOn r).filter (!verified.contains ·)).map Lean.Json.str).toArray)] ++
           position r.pos),
         ("theorems", jsonList ts.toList fun t =>
           let o := t.theorem_
@@ -224,20 +227,13 @@ def verify (ms : List Module) : IO Unit := do
   build #["Generated", "Proofs"]
   IO.println "✓ Lean accepts every file"
   for m in ms do
-    -- Combine the proofs into a proof of `Correct` for each routine.
-    let combined := m.routines.map fun r =>
-      let own := m.output.obligations.filter (·.routine == r.sig.name)
-      let proofs := (own.map (s!"{m.name}.{·.name}.proof")).toList ++
-        r.callees.map (s!"{m.name}.{·}.Correct.proof")
-      s!"theorem {m.name}.{r.sig.name}.Correct.proof : {m.name}.{r.sig.name}.Correct :=\n  " ++
-        " ".intercalate (s!"{m.name}.{r.sig.name}.sound" :: proofs) ++ "\n"
-    let names := m.routines.map (s!"{·.sig.name}.Correct")
+    let names := m.output.goals
     let (found, _) ← statuses m
-      (s!"import Generated.{m.name}.Soundness\nimport Proofs.{m.name}\n" ++ String.join combined) names.toArray
+      (s!"import Generated.{m.name}.Soundness\nimport Proofs.{m.name}\n" ++ m.output.combined) names.toArray
     for n in names do
       unless found.lookup n == some "proved" do
         fail s!"{m.name}.{n} isn't proved (see `leafel status`)"
-    IO.println s!"✓ {m.source}: all {names.length} routines are correct"
+    IO.println s!"✓ {m.source}: all {m.routines.length} routines are correct"
   let modules := ms.flatMap fun m =>
     ["Code", "Theorems", "Soundness"].map (s!"Generated.{m.name}.{·}") ++ [s!"Proofs.{m.name}"]
   -- One at a time: leanchecker 4.36 can crash when given several modules.

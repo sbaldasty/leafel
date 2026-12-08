@@ -17,6 +17,18 @@ routine gcd (a b : Int) : Int
   := if b = 0 then a else gcd b (a % b)
 ```
 
+A routine can also have laws, which relate several calls:
+
+```
+predicate transitive (f : Int → Int → Bool) :=
+  ∀ x : Int, ∀ y : Int, ∀ z : Int, f x y ∧ f y z → f x z
+
+routine le (a b : Int) : Bool
+  satisfies
+    transitive: transitive le
+  := a ≤ b
+```
+
 ## A project
 
 `examples/demo` is one. All of this belongs in its repository:
@@ -55,6 +67,7 @@ Every clause has a name, and the theorems take their names from the clauses:
 | `Demo.gcd.divides_a` | `gcd` ensures `divides_a`, whichever branch it takes |
 | `Demo.gcd.calls_gcd.nonnegative` | every call to `gcd` inside `gcd` meets its `nonnegative` |
 | `Demo.gcd.calls_mod.nonzero` | every `%` inside `gcd` has a nonzero divisor (`calls_div` for `/`) |
+| `Demo.le.transitive` | `le` satisfies its law `transitive` |
 | `Demo.gcd.decreases` | every recursive call makes `decreases` smaller |
 
 One theorem covers every path through the routine, so adding a branch or a call doesn't
@@ -72,13 +85,20 @@ end of `examples/demo/Proofs/Demo.lean`.
   natural numbers, only `requires n ≥ 0`.
 - Expressions: `if`, `let x := e`, `match xs with | [] => a | x :: rest => b`,
   `assert name: p`, and calls such as `gcd a (b - 1)`. A call's arguments stay on its line.
-- `requires` and `ensures` each take one or more `name: condition` clauses, on separate
+- `requires`, `ensures` and `satisfies` each take one or more `name: condition` clauses, on separate
   lines or separated by `;`. A name has to be unique only within its own block, except that
-  `assert` and `ensures` share their names.
+  `assert`, `ensures` and `satisfies` share their names.
 - `requires` must be proved at every call, and `ensures` on every path through the body.
   A caller knows only the contract of what it calls, never the body.
 - `decreases` is an `Int` that must be nonnegative at each recursive call, and smaller
   for the call (Eiffel's `variant`).
+- `satisfies` lists laws: statements about the routine and earlier ones as functions, such
+  as `∀ x : Int, decode (encode x) = x`. The parameters and `result` aren't in scope.
+- A law sees the body of every routine it names, and only the contracts of the routines
+  those call. Where a routine's `requires` doesn't hold, its value is unspecified, so a law
+  may need a condition such as `x ≥ 0 → ...`. Callers can't use laws yet.
+- `predicate` names a condition for use in laws and other predicates. Its parameters may be
+  functions, written `f : Int → Int → Bool`, and it can't call routines itself.
 - Dividing requires a nonzero divisor. In contracts, `x / 0` is `0` and `x % 0` is `x`,
   as in Lean.
 - Contracts may also use `∀ x ∈ xs, p` and `∀ x : Int, p` (and `∃`).
@@ -86,7 +106,7 @@ end of `examples/demo/Proofs/Demo.lean`.
   `forall`, `exists`.
 
 Contracts are tested at run time, proved or not, except those that quantify over a whole
-type. A violation stops the program with a message.
+type. A violation stops the program with a message. Laws are never tested.
 
 ## VSCode
 
@@ -117,6 +137,8 @@ for `∧`. `npm test` in `editors/vscode` tests the plugin in a VSCode without a
 1. The generated files are exactly what the source generates.
 2. Lean accepts every proof, and together they prove `Correct` for every routine:
    if `requires` holds, the code in `Code.lean` returns a result satisfying `ensures`.
+   For every routine with laws they also prove `Lawful`: the code computes functions that
+   satisfy them.
 3. No proof uses `sorry` or any axiom beyond Lean's standard three.
 4. `leanchecker` accepts each compiled file.
 
@@ -131,7 +153,7 @@ a sandbox. `verify` isn't hardened against proof files written to deceive it.
 ## Not supported yet
 
 Type inference for parameters, loops, mutable state, input and output, mutual recursion,
-generic routines, functions as values, contracts that call routines, records, imports
+generic routines, functions as values, contracts that call routines or use predicates, records, imports
 between source files, and leaving out run-time checks that have been proved redundant.
 
 ## This repository

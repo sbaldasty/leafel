@@ -26,7 +26,24 @@ def rejected : List (String × String) := [
   ("routine f (x : Int) : Int requires a: x > 0; a: x > 1 := x", "1:46: there is already a clause named `a`"),
   ("routine f (x : Int) : Int ensures a: x = x := assert a: x = x; x", "1:54: there is already a clause named `a`"),
   ("routine f (x : Int) : Int ensures eq_1: x = x := x", "1:35: `eq_1` is reserved: choose another name"),
-  ("routine f (x : Int) : Int requires a: x > 0 requires b: x > 1 := x", "1:45: expected `requires`, `ensures`, `decreases` (in that order, and once each) or `:=`, found `requires`"),
+  ("routine f (x : Int) : Int requires a: x > 0 requires b: x > 1 := x", "1:45: expected `requires`, `ensures`, `satisfies`, `decreases` (in that order, and once each) or `:=`, found `requires`"),
+  ("routine f (x : Int) : Int satisfies a: f x = x := x", "1:42: unknown name `x` (a law can't use the parameters, but it can begin with `∀ x : ...`)"),
+  ("routine f (x : Int) : Int satisfies a: ∀ y : Int, f y := x", "1:51: expected type Bool, but this has type Int"),
+  ("routine f (x : Int) : Int ensures a: x = x satisfies a: f 1 = 1 := x", "1:54: there is already a clause named `a`"),
+  ("routine f (x : Int) : Int satisfies a: g 1 = 1 := x", "1:40: unknown routine or predicate `g` (both must be defined before they are used)"),
+  ("routine f (x : Int) : Int satisfies a: f = f := x", "1:40: `f` is a routine and needs arguments"),
+  ("routine f (x : Bool) : Bool satisfies a: f (∀ y : Int, y = y) := x", "1:45: a condition that can't be tested can't be an argument"),
+  ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine f (x : Int) : Int satisfies a: p f := x", "2:42: expected type Int → Bool, but this has type Int → Int"),
+  ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine f (x : Int) : Bool satisfies a: p 3 := true", "2:43: expected the name of a function of type Int → Bool"),
+  ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine f (x : Int) : Bool satisfies a: p f f := true", "2:41: `p` takes 1 argument(s), but is given 2"),
+  ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine f (x : Int) : Bool ensures a: p f := true", "2:39: `p` is a predicate, so it can only be used in `satisfies` and in other predicates"),
+  ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine f (x : Int) : Bool := p f", "2:31: `p` is a predicate, so it can only be used in `satisfies` and in other predicates"),
+  ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine p (x : Int) : Int := x", "2:1: `p` is already defined"),
+  ("routine g (x : Int) : Int := x\npredicate p (x : Int) := g x = x", "2:26: predicates can't call routines such as `g`, but they can have functions as parameters"),
+  ("predicate p (f g : Int → Int) := f = g", "1:34: `f` is a function and needs arguments"),
+  ("predicate p (x : Int) := x", "1:26: expected type Bool, but this has type Int"),
+  ("predicate p (x : Int) := p x", "1:26: unknown function or predicate `p`"),
+  ("routine f (g : Int → Int) : Int := 1", "1:20: expected `)`, found `→`"),
   ("routine f (at : Int) : Int := 1", "1:12: `at` is reserved: choose another name"),
   ("routine f (x : Int) : Int := (x", "1:32: expected `)`, found the end of the file")]
 
@@ -79,8 +96,9 @@ def main : IO UInt32 := do
     f.expect e value ((out.splitOn "\n").getLast!)
   discard <| run odd ["prove"]
   let status ← run odd ["status"]
-  for r in ["careless", "wrongAbs", "forever", "middle", "halves"] do f.expectPart "status" s!"✗ {r} " status
-  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted"] do f.expectPart "status" s!"✓ {r} " status
+  for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less"] do f.expectPart "status" s!"✗ {r} " status
+  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "count"] do
+    f.expectPart "status" s!"✓ {r} " status
 
   -- Only the third call to `half` is to blame.
   f.expectPart "blame" "Tricky.halves.calls_half.x_nonneg\n        not automatic: the call to `half` at 137:30\n  ✓" status
@@ -107,6 +125,16 @@ def main : IO UInt32 := do
   f.expectPart "changed code" "broken: `abs` ensures `nonnegative: result ≥ 0`" status
   f.expectPart "changed code" "relies on `abs`, which isn't verified" status
   f.expectPart "changed code" "✓ gcd" status
+  -- A law sees the body of every routine it names, and nothing else depends on it.
+  reset
+  edit s!"{demo}/src/Demo.leafel" "  := a ≤ b" "  := a < b"
+  let status ← run demo ["status"]
+  f.expectPart "changed law" "✗ le (2/3 theorems)" status
+  f.expectPart "changed law" "broken: `le` satisfies `reflexive: reflexive le`" status
+  f.expectPart "changed law" "broken: `lt` satisfies `opposite_of_le:" status
+  reset
+  edit proofs "theorem Demo.lt.opposite_of_le.proof : Demo.lt.opposite_of_le := by\n  leafel_auto" "theorem Demo.lt.opposite_of_le.proof : Demo.lt.opposite_of_le := by\n  sorry"
+  f.expectPart "law with sorry" "Demo.lt.Lawful isn't proved" (← run demo ["verify"])
   -- `status --json` describes the source without touching the project's files.
   reset
   let theorems ← IO.FS.readFile s!"{demo}/Generated/Demo/Theorems.lean"
@@ -121,7 +149,7 @@ def main : IO UInt32 := do
   edit s!"{demo}/src/Demo.leafel" "  := if b = 0 then a else gcd b" "  := if a = b then a else if b = 0 then a else gcd b"
   edit s!"{demo}/src/Demo.leafel" "    divides_a: a" "    at_least_one: result ≥ 1\n    divides_a: a"
   discard <| run demo ["prove"]
-  f.expectPart "new branch" "all 8 routines are correct" (← run demo ["verify"])
+  f.expectPart "new branch" "all 10 routines are correct" (← run demo ["verify"])
   for dir in [odd, demo] do discard <| IO.Process.run { cmd := "rm", args := #["-rf", dir] }
 
   let n ← f.count.get

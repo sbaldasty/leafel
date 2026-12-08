@@ -112,4 +112,10 @@ def nth (xs : List String) (i : Int) : Leafel.Run String := do
   pure result
 partial_fixpoint
 
+def le (a : Int) (b : Int) : Leafel.Run Bool := do
+  pure (decide (a ≤ b))
+
+def lt (a : Int) (b : Int) : Leafel.Run Bool := do
+  pure (decide (a < b))
+
 end Demo

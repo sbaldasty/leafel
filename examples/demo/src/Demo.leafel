@@ -69,3 +69,27 @@ routine nth (xs : List String) (i : Int) : String
   := match xs with
      | [] => ""
      | x :: rest => if i = 0 then x else nth rest (i - 1)
+
+-- Conditions on functions, for use in laws. They never run.
+predicate reflexive (f : Int → Int → Bool) := ∀ x : Int, f x x
+
+predicate antisymmetric (f : Int → Int → Bool) :=
+  ∀ x : Int, ∀ y : Int, f x y ∧ f y x → x = y
+
+predicate transitive (f : Int → Int → Bool) :=
+  ∀ x : Int, ∀ y : Int, ∀ z : Int, f x y ∧ f y z → f x z
+
+-- A law can relate several calls, and needs no `ensures` because it sees the body.
+routine le (a b : Int) : Bool
+  satisfies
+    reflexive: reflexive le
+    antisymmetric: antisymmetric le
+    transitive: transitive le
+  := a ≤ b
+
+-- A law can also be about earlier routines.
+routine lt (a b : Int) : Bool
+  satisfies
+    transitive: transitive lt
+    opposite_of_le: ∀ x : Int, ∀ y : Int, lt x y = ¬le y x
+  := a < b

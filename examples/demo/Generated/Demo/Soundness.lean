@@ -253,4 +253,61 @@ theorem nth.sound
       refine Leafel.Returns.check q'1 ?_
       exact Leafel.Returns.ret q'1
 
+theorem le.sound
+    : Demo.le.Correct := by
+  intro a b
+  unfold Demo.le
+  refine Leafel.Returns.ret ?_
+  exact ⟨⟩
+
+theorem le.lawful
+    (o'reflexive : Demo.le.reflexive)
+    (o'antisymmetric : Demo.le.antisymmetric)
+    (o'transitive : Demo.le.transitive)
+    (c'le : Demo.le.Correct)
+    : Demo.le.Lawful := by
+  obtain ⟨le, y'le⟩ : ∃ f' : Int → Int → Bool, ∀ (a : Int) (b : Int), Leafel.Yields (Demo.le a b) (f' a b) :=
+    ⟨fun a b => Leafel.value (Demo.le a b), fun _ _ => Leafel.Yields.value⟩
+  have e'le : ∀ a b : Int, Demo.le a b = pure (le a b) ∧ True :=
+    fun a b => (y'le a b).returns (c'le a b)
+  have b'le : ∀ a b : Int, le a b = decide (a ≤ b) := by
+    intro a b
+    refine (?_ : Leafel.Yields (Demo.le a b) (decide (a ≤ b))) _ (e'le a b).1
+    unfold Demo.le
+    exact Leafel.Yields.ret
+  exact ⟨le, fun a b => (e'le a b).1, o'reflexive le b'le, o'antisymmetric le b'le, o'transitive le b'le⟩
+
+theorem lt.sound
+    : Demo.lt.Correct := by
+  intro a b
+  unfold Demo.lt
+  refine Leafel.Returns.ret ?_
+  exact ⟨⟩
+
+theorem lt.lawful
+    (o'transitive : Demo.lt.transitive)
+    (o'opposite_of_le : Demo.lt.opposite_of_le)
+    (c'le : Demo.le.Correct)
+    (c'lt : Demo.lt.Correct)
+    : Demo.lt.Lawful := by
+  obtain ⟨le, y'le⟩ : ∃ f' : Int → Int → Bool, ∀ (a : Int) (b : Int), Leafel.Yields (Demo.le a b) (f' a b) :=
+    ⟨fun a b => Leafel.value (Demo.le a b), fun _ _ => Leafel.Yields.value⟩
+  have e'le : ∀ a b : Int, Demo.le a b = pure (le a b) ∧ True :=
+    fun a b => (y'le a b).returns (c'le a b)
+  have b'le : ∀ a b : Int, le a b = decide (a ≤ b) := by
+    intro a b
+    refine (?_ : Leafel.Yields (Demo.le a b) (decide (a ≤ b))) _ (e'le a b).1
+    unfold Demo.le
+    exact Leafel.Yields.ret
+  obtain ⟨lt, y'lt⟩ : ∃ f' : Int → Int → Bool, ∀ (a : Int) (b : Int), Leafel.Yields (Demo.lt a b) (f' a b) :=
+    ⟨fun a b => Leafel.value (Demo.lt a b), fun _ _ => Leafel.Yields.value⟩
+  have e'lt : ∀ a b : Int, Demo.lt a b = pure (lt a b) ∧ True :=
+    fun a b => (y'lt a b).returns (c'lt a b)
+  have b'lt : ∀ a b : Int, lt a b = decide (a < b) := by
+    intro a b
+    refine (?_ : Leafel.Yields (Demo.lt a b) (decide (a < b))) _ (e'lt a b).1
+    unfold Demo.lt
+    exact Leafel.Yields.ret
+  exact ⟨le, fun a b => (e'le a b).1, lt, fun a b => (e'lt a b).1, o'transitive lt b'lt, o'opposite_of_le le b'le lt b'lt⟩
+
 end Demo

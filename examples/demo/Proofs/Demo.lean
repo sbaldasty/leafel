@@ -85,3 +85,18 @@ theorem Demo.gcd.divides_a.proof : Demo.gcd.divides_a := by
   apply Int.emod_eq_zero_of_dvd
   rw [← Int.mul_ediv_add_emod a b]
   exact Int.dvd_add (Int.dvd_mul_of_dvd_left hb) hr
+
+theorem Demo.le.reflexive.proof : Demo.le.reflexive := by
+  leafel_auto
+
+theorem Demo.le.antisymmetric.proof : Demo.le.antisymmetric := by
+  leafel_auto
+
+theorem Demo.le.transitive.proof : Demo.le.transitive := by
+  leafel_auto
+
+theorem Demo.lt.transitive.proof : Demo.lt.transitive := by
+  leafel_auto
+
+theorem Demo.lt.opposite_of_le.proof : Demo.lt.opposite_of_le := by
+  leafel_auto

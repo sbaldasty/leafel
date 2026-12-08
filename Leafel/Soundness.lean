@@ -57,6 +57,56 @@ theorem div_returns {x y : Int} (h : y ≠ 0) : Returns (div x y) fun r => r = x
 theorem mod_returns {x y : Int} (h : y ≠ 0) : Returns (mod x y) fun r => r = x % y :=
   Returns.check h (Returns.ret rfl)
 
+/-- If `m` produces a value at all, it is `v`. -/
+def Yields {α : Type} (m : Run α) (v : α) : Prop := ∀ result, m = pure result → result = v
+
+/-- The value that `m` produces, if it produces one. -/
+def value {α : Type} [Inhabited α] (m : Run α) : α :=
+  match m.run with
+  | some (.ok a) => a
+  | _ => default
+
+namespace Yields
+variable {α β : Type}
+
+theorem value [Inhabited α] {m : Run α} : Yields m (value m) := by
+  rintro a rfl; rfl
+
+theorem returns {m : Run α} {v : α} {Q : α → Prop} (h : Yields m v) (hm : Returns m Q) : m = pure v ∧ Q v := by
+  obtain ⟨a, ha, hq⟩ := hm
+  exact h a ha ▸ ⟨ha, hq⟩
+
+theorem ret {a : α} : Yields (pure a) a := fun _ h => (Except.ok.inj (Option.some.inj h)).symm
+
+theorem bind {m : Run α} {k : α → Run β} {a : α} {b : β} (hm : Yields m a) (hk : Yields (k a) b) :
+    Yields (m >>= k) b := by
+  intro result h
+  match m, hm, h with
+  | some (.ok x), hm, h => exact hk result (hm x rfl ▸ h)
+  | some (.error _), _, h => exact nomatch Option.some.inj h
+  | none, _, h => exact nomatch h
+
+theorem check {p : Prop} [Decidable p] {message : String} {k : Unit → Run β} {b : β}
+    (hk : Yields (k ()) b) : Yields (Leafel.check p message >>= k) b :=
+  bind (fun _ _ => rfl) hk
+
+theorem div {x y : Int} : Yields (Leafel.div x y) (x / y) := check ret
+theorem mod {x y : Int} : Yields (Leafel.mod x y) (x % y) := check ret
+
+theorem ite {c : Prop} [Decidable c] {m n : Run β} {a b : β} (hm : Yields m a) (hn : Yields n b) :
+    Yields (if c then m else n) (if c then a else b) := by
+  by_cases h : c
+  · simpa [h] using hm
+  · simpa [h] using hn
+
+theorem list {m : List α → Run β} {v : List α → β} (xs : List α) (hn : Yields (m []) (v []))
+    (hc : ∀ x rest, Yields (m (x :: rest)) (v (x :: rest))) : Yields (m xs) (v xs) :=
+  match xs with
+  | [] => hn
+  | x :: rest => hc x rest
+
+end Yields
+
 /-- A variant `m` that is nonnegative whenever it has to shrink can't shrink forever. -/
 theorem variant_step {m m' : Int} {k : Nat} (h : 0 ≤ m ∧ m' < m) (hk : (m + 1).toNat < k + 1) :
     (m' + 1).toNat < k := by omega
@@ -86,6 +136,36 @@ elab "returns_match" : tactic => liftMetaTactic fun goal => do
       let_expr Returns _ branch _ := body | throwError "returns_match: unexpected branch{indentExpr body}"
       let .reduced branch ← reduceMatcher? branch.headBeta | throwError "returns_match: stuck{indentExpr branch}"
       mkForallFVars vars (mkApp3 (mkConst ``Returns) β branch.headBeta q)
+    g.replaceTargetDefEq type
+
+open Lean Meta Elab Tactic in
+/-- Turn the goal `Yields (let x := v; k) b` into `Yields k b`, with `v` in place of `x`. -/
+elab "yields_let" : tactic => liftMetaTactic fun goal => do
+  let target ← instantiateMVars (← goal.getType)
+  let_expr Yields β m b := target | throwError "yields_let: unexpected goal{indentExpr target}"
+  let .letE _ _ v body _ := m.consumeMData | throwError "yields_let: no `let` in{indentExpr m}"
+  return [← goal.replaceTargetDefEq (mkApp3 (mkConst ``Yields) β (body.instantiate1 v).headBeta b)]
+
+open Lean Meta Elab Tactic in
+/-- Split a goal `Yields m v`, where `m` and `v` match on the same list, into one for `[]`
+and one for `x :: rest`. -/
+elab "yields_match" : tactic => liftMetaTactic fun goal => do
+  let target ← instantiateMVars (← goal.getType)
+  let_expr Yields β m v := target | throwError "yields_match: unexpected goal{indentExpr target}"
+  let some app ← matchMatcherApp? m.consumeMData | throwError "yields_match: no `match` in{indentExpr m}"
+  let some app' ← matchMatcherApp? v.consumeMData | throwError "yields_match: no `match` in{indentExpr v}"
+  let xs := app.discrs[0]!
+  let_expr List α := ← whnf (← inferType xs) | throwError "yields_match: not a list{indentExpr xs}"
+  let listTy ← inferType xs
+  let byList (app : MatcherApp) : MetaM Expr := withLocalDeclD `xs listTy fun ys =>
+    mkLambdaFVars #[ys] { app with discrs := #[ys] }.toExpr
+  let goals ← goal.apply (mkAppN (mkConst ``Yields.list) #[α, β, ← byList app, ← byList app', xs])
+  goals.mapM fun g => do
+    let type ← forallTelescope (← instantiateMVars (← g.getType)) fun vars body => do
+      let_expr Yields _ m v := body | throwError "yields_match: unexpected branch{indentExpr body}"
+      let .reduced m ← reduceMatcher? m.headBeta | throwError "yields_match: stuck{indentExpr m}"
+      let .reduced v ← reduceMatcher? v.headBeta | throwError "yields_match: stuck{indentExpr v}"
+      mkForallFVars vars (mkApp3 (mkConst ``Yields) β m.headBeta v.headBeta)
     g.replaceTargetDefEq type
 
 end Leafel
