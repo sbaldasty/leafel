@@ -1,0 +1,21 @@
+name = "leafel"
+defaultTargets = ["leafel", "Leafel"]
+testDriver = "tests"
+
+# The support library that generated projects import.
+[[lean_lib]]
+name = "Leafel"
+globs = ["Leafel.+"]
+
+[[lean_lib]]
+name = "Translator"
+globs = ["Translator.+"]
+
+# The translator.
+[[lean_exe]]
+name = "leafel"
+root = "Main"
+
+[[lean_exe]]
+name = "tests"
+root = "Tests"

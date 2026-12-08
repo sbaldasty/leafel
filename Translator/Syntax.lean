@@ -1,0 +1,394 @@
+/-! Source syntax: tokens, syntax trees and the parser. -/
+
+namespace Leafel
+
+structure Pos where
+  line : Nat
+  col : Nat
+  deriving Inhabited, Repr, BEq
+
+structure SourceError where
+  pos : Pos
+  message : String
+
+inductive Ty where
+  | int | bool | string
+  | list (elem : Ty)
+  deriving Inhabited, BEq, Repr
+
+inductive Op where
+  | add | sub | mul | div | mod | append | cons
+  | eq | ne | lt | le | gt | ge | mem
+  | and | or | imp
+  deriving Inhabited, BEq, Repr
+
+/-- Expressions as written, before type checking. -/
+inductive Expr where
+  | ident (pos : Pos) (name : String)
+  | int (pos : Pos) (value : Nat)
+  | bool (pos : Pos) (value : Bool)
+  | string (pos : Pos) (value : String)
+  | list (pos : Pos) (elems : List Expr)
+  | bin (pos : Pos) (op : Op) (a b : Expr)
+  | not (pos : Pos) (a : Expr)
+  | neg (pos : Pos) (a : Expr)
+  | call (pos : Pos) (f : String) (args : List Expr)
+  | ite (pos : Pos) (c a b : Expr)
+  | letIn (pos : Pos) (x : String) (value body : Expr)
+  | assert (pos : Pos) (name text : String) (p body : Expr)
+  | cases (pos : Pos) (xs ifNil : Expr) (head tail : String) (ifCons : Expr)
+  | quant (pos : Pos) (all : Bool) (x : String) (over : Ty ⊕ Expr) (body : Expr)
+  deriving Inhabited
+
+def Expr.pos : Expr → Pos
+  | ident p .. | int p .. | bool p .. | string p .. | list p .. | bin p .. | not p .. | neg p ..
+  | call p .. | ite p .. | letIn p .. | assert p .. | cases p .. | quant p .. => p
+
+/-- Where the expression begins. (`pos` is the operator, for `a + b`.) -/
+partial def Expr.start : Expr → Pos
+  | bin _ _ a _ => a.start
+  | e => e.pos
+
+/-- A contract clause, `name: expr`, with its source text for use in messages.
+The `decreases` clause has no name. -/
+structure Clause where
+  pos : Pos
+  name : String := ""
+  text : String
+  expr : Expr
+  deriving Inhabited
+
+structure Routine where
+  pos : Pos
+  name : String
+  params : List (Pos × String × Ty)
+  result : Ty
+  requires : List Clause
+  ensures : List Clause
+  decreases : Option Clause
+  body : Expr
+  deriving Inhabited
+
+/-! ## Tokens -/
+
+inductive Tok where
+  | ident (s : String) | int (n : Nat) | string (s : String) | sym (s : String) | eof
+  deriving Inhabited, BEq
+
+structure Token where
+  tok : Tok
+  pos : Pos
+  /-- Does this token begin a line? -/
+  first : Bool
+  start : Nat
+  stop : Nat
+  deriving Inhabited
+
+private def keywords := ["routine", "requires", "ensures", "decreases", "if", "then", "else", "let",
+  "assert", "match", "with", "true", "false", "and", "or", "not", "in", "forall", "exists"]
+
+/-- Longest first. Each ASCII spelling is turned into its Unicode equivalent. -/
+private def symbols : List (String × String) := [
+  ("==>", "→"), (":=", ":="), ("=>", "=>"), ("::", "::"), ("++", "++"), ("<=", "≤"), (">=", "≥"),
+  ("!=", "≠"), ("->", "→"), ("≤", "≤"), ("≥", "≥"), ("≠", "≠"), ("→", "→"), ("∧", "∧"), ("∨", "∨"),
+  ("¬", "¬"), ("∈", "∈"), ("∀", "∀"), ("∃", "∃"), ("(", "("), (")", ")"), ("[", "["), ("]", "]"),
+  (",", ","), (";", ";"), (":", ":"), ("|", "|"), ("=", "="), ("<", "<"), (">", ">"), ("+", "+"),
+  ("-", "-"), ("*", "*"), ("/", "/"), ("%", "%")]
+
+private def wordSymbols : List (String × String) :=
+  [("and", "∧"), ("or", "∨"), ("not", "¬"), ("in", "∈"), ("forall", "∀"), ("exists", "∃")]
+
+private def isIdentStart (c : Char) : Bool := c.isAlpha || c == '_'
+
+partial def tokenize (src : Array Char) : Except SourceError (Array Token) := do
+  let mut toks : Array Token := #[]
+  let mut i := 0
+  let mut line := 1
+  let mut lineStart := 0
+  let mut first := true
+  while i < src.size do
+    let c := src[i]!
+    let pos : Pos := ⟨line, i - lineStart + 1⟩
+    if c == '\n' then
+      i := i + 1; line := line + 1; lineStart := i; first := true
+    else if c.isWhitespace then
+      i := i + 1
+    else if c == '-' && src[i + 1]? == some '-' then
+      while i < src.size && src[i]! != '\n' do i := i + 1
+    else
+      let start := i
+      let mut tok := Tok.eof
+      if c.isDigit then
+        let mut n := 0
+        while i < src.size && src[i]!.isDigit do
+          n := n * 10 + (src[i]!.toNat - '0'.toNat)
+          i := i + 1
+        tok := .int n
+      else if isIdentStart c then
+        while i < src.size && (isIdentStart src[i]! || src[i]!.isDigit) do i := i + 1
+        let s := String.ofList (src.extract start i).toList
+        tok := match wordSymbols.lookup s with
+          | some sym => .sym sym
+          | none => if keywords.contains s then .sym s else .ident s
+      else if c == '"' then
+        i := i + 1
+        let mut s := ""
+        while i < src.size && src[i]! != '"' && src[i]! != '\n' do
+          if src[i]! == '\\' then
+            i := i + 1
+            match src[i]? with
+            | some 'n' => s := s.push '\n'
+            | some 't' => s := s.push '\t'
+            | some '"' => s := s.push '"'
+            | some '\\' => s := s.push '\\'
+            | _ => throw ⟨⟨line, i - lineStart⟩, "unknown escape: use \\n, \\t, \\\" or \\\\"⟩
+          else
+            s := s.push src[i]!
+          i := i + 1
+        unless src[i]? == some '"' do throw ⟨pos, "this string is never closed"⟩
+        i := i + 1
+        tok := .string s
+      else
+        let found := symbols.find? fun (s, _) => (src.extract i (i + s.length)).toList == s.toList
+        let some (s, canonical) := found | throw ⟨pos, s!"unexpected character '{c}'"⟩
+        i := i + s.length
+        tok := .sym canonical
+      toks := toks.push { tok, pos, first, start, stop := i }
+      first := false
+  return toks.push { tok := .eof, pos := ⟨line, i - lineStart + 1⟩, first := true, start := i, stop := i }
+
+/-! ## Parser -/
+
+private structure Ctx where
+  src : Array Char
+  toks : Array Token
+
+private abbrev P := ReaderT Ctx (StateT Nat (Except SourceError))
+
+private def peek : P Token := return (← read).toks[← get]?.getD (← read).toks.back!
+private def advance : P Unit := modify (· + 1)
+
+private def describe : Tok → String
+  | .ident s | .sym s => s!"`{s}`"
+  | .int n => s!"`{n}`"
+  | .string _ => "a string"
+  | .eof => "the end of the file"
+
+private def failHere {α : Type} (wanted : String) : P α := do
+  let t ← peek
+  throw ⟨t.pos, s!"expected {wanted}, found {describe t.tok}"⟩
+
+private def accept (s : String) : P Bool := do
+  if (← peek).tok == .sym s then advance; return true else return false
+
+private def expect (s : String) : P Unit := do
+  unless ← accept s do failHere s!"`{s}`"
+
+private def ident (what : String) : P (Pos × String) := do
+  let t ← peek
+  match t.tok with
+  | .ident s => advance; return (t.pos, s)
+  | _ => failHere what
+
+/-- Is this the `name:` that begins a clause? -/
+private def atName : P Bool := do
+  let next := (← read).toks[(← get) + 1]?.map (·.tok)
+  return (← peek).tok matches .ident _ && next == some (.sym ":")
+
+private partial def type : P Ty := do
+  if ← accept "(" then
+    let t ← type
+    expect ")"
+    return t
+  match (← peek).tok with
+  | .ident "Int" => advance; return .int
+  | .ident "Bool" => advance; return .bool
+  | .ident "String" => advance; return .string
+  | .ident "List" => advance; return .list (← type)
+  | _ => failHere "a type (`Int`, `Bool`, `String` or `List ...`)"
+
+/-- Binary operators: precedence, and whether they group to the right. -/
+private def binary : String → Option (Op × Nat × Bool)
+  | "→" => some (.imp, 1, true)
+  | "∨" => some (.or, 2, true)
+  | "∧" => some (.and, 3, true)
+  | "=" => some (.eq, 5, false) | "≠" => some (.ne, 5, false) | "∈" => some (.mem, 5, false)
+  | "<" => some (.lt, 5, false) | "≤" => some (.le, 5, false)
+  | ">" => some (.gt, 5, false) | "≥" => some (.ge, 5, false)
+  | "::" => some (.cons, 6, true) | "++" => some (.append, 6, true)
+  | "+" => some (.add, 7, false) | "-" => some (.sub, 7, false)
+  | "*" => some (.mul, 8, false) | "/" => some (.div, 8, false) | "%" => some (.mod, 8, false)
+  | _ => none
+
+private def startsAtom : Tok → Bool
+  | .ident _ | .int _ | .string _ => true
+  | .sym s => ["(", "[", "true", "false"].contains s
+  | .eof => false
+
+mutual
+
+private partial def atom : P Expr := do
+  let t ← peek
+  match t.tok with
+  | .ident s => advance; return .ident t.pos s
+  | .int n => advance; return .int t.pos n
+  | .string s => advance; return .string t.pos s
+  | .sym "true" => advance; return .bool t.pos true
+  | .sym "false" => advance; return .bool t.pos false
+  | .sym "(" =>
+    advance
+    let e ← expr
+    expect ")"
+    return e
+  | .sym "[" =>
+    advance
+    if ← accept "]" then return .list t.pos []
+    let mut elems := [← expr]
+    while ← accept "," do elems := elems ++ [← expr]
+    expect "]"
+    return .list t.pos elems
+  | _ => failHere "an expression"
+
+private partial def operand : P Expr := do
+  let t ← peek
+  match t.tok with
+  | .sym "¬" => advance; return .not t.pos (← exprAt 5)
+  | .sym "-" => advance; return .neg t.pos (← exprAt 9)
+  | .sym "if" =>
+    advance
+    let c ← expr
+    expect "then"
+    let a ← expr
+    expect "else"
+    return .ite t.pos c a (← expr)
+  | .sym "let" =>
+    advance
+    let (_, x) ← ident "a variable name"
+    expect ":="
+    let v ← expr
+    discard <| accept ";"
+    return .letIn t.pos x v (← expr)
+  | .sym "assert" =>
+    advance
+    let p ← namedClause
+    discard <| accept ";"
+    return .assert p.pos p.name p.text p.expr (← expr)
+  | .sym "match" =>
+    advance
+    let xs ← expr
+    expect "with"
+    expect "|"; expect "["; expect "]"; expect "=>"
+    let ifNil ← expr
+    expect "|"
+    let (_, head) ← ident "a name for the first element"
+    expect "::"
+    let (_, tail) ← ident "a name for the rest of the list"
+    expect "=>"
+    return .cases t.pos xs ifNil head tail (← expr)
+  | .sym "∀" | .sym "∃" =>
+    advance
+    let (_, x) ← ident "a variable name"
+    let over ← if ← accept "∈" then Sum.inr <$> exprAt 6 else do expect ":"; Sum.inl <$> type
+    expect ","
+    return .quant t.pos (t.tok == .sym "∀") x over (← expr)
+  | .ident f =>
+    advance
+    -- Arguments stay on the line of the call, so that the line after
+    -- `let x := f a` isn't taken for another argument.
+    let mut args := []
+    while startsAtom (← peek).tok && !(← peek).first do args := args ++ [← atom]
+    return if args.isEmpty then .ident t.pos f else .call t.pos f args
+  | _ => atom
+
+/-- Parse operators of at least the given precedence. -/
+private partial def exprAt (min : Nat) : P Expr := do
+  let mut lhs ← operand
+  repeat
+    let t ← peek
+    let .sym s := t.tok | break
+    let some (op, prec, right) := binary s | break
+    if prec < min then break
+    -- `-` at the start of a line is a negation, not a subtraction.
+    if s == "-" && t.first then break
+    advance
+    lhs := .bin t.pos op lhs (← exprAt (if right then prec else prec + 1))
+    if prec == 5 then
+      if let .sym s := (← peek).tok then
+        if (binary s).any (·.2.1 == 5) then
+          throw ⟨(← peek).pos, "comparisons can't be chained: join them with `∧`"⟩
+  return lhs
+
+private partial def expr : P Expr := exprAt 0
+
+/-- An expression along with its source text. -/
+private partial def clause : P Clause := do
+  let { pos, start, .. } ← peek
+  let e ← expr
+  let stop := (← read).toks[(← get) - 1]!.stop
+  let words := (String.ofList ((← read).src.extract start stop).toList).split Char.isWhitespace
+  let words := words.toList.map (·.toString) |>.filter (· != "")
+  return { pos, text := " ".intercalate words, expr := e }
+
+private partial def namedClause : P Clause := do
+  unless ← atName do
+    throw ⟨(← peek).pos, "this needs a name, as in `positive: x > 0`"⟩
+  let (pos, name) ← ident "a name"
+  expect ":"
+  let c ← clause
+  return { c with pos, name, text := s!"{name}: {c.text}" }
+
+end
+
+/-- `requires` or `ensures`, and the clauses under it. -/
+private def block (keyword : String) : P (List Clause) := do
+  unless ← accept keyword do return []
+  let mut clauses := [← namedClause]
+  discard <| accept ";"
+  while ← atName do
+    clauses := clauses ++ [← namedClause]
+    discard <| accept ";"
+  return clauses
+
+private def routine : P Routine := do
+  let pos := (← peek).pos
+  expect "routine"
+  let (_, name) ← ident "a routine name"
+  let mut params := []
+  while ← accept "(" do
+    let mut names := [← ident "a parameter name"]
+    while (← peek).tok != .sym ":" do names := names ++ [← ident "a parameter name or `:`"]
+    expect ":"
+    let t ← type
+    expect ")"
+    params := params ++ names.map fun (p, x) => (p, x, t)
+  expect ":"
+  let result ← type
+  let requires ← block "requires"
+  let ensures ← block "ensures"
+  let decreases ← if ← accept "decreases" then some <$> clause else pure none
+  unless ← accept ":=" do
+    -- The likeliest mistake is another clause, without its name.
+    let t ← peek
+    if t.first && decreases.isNone && !(requires ++ ensures).isEmpty && !(t.tok matches .sym _ | .eof) then
+      throw ⟨t.pos, "this needs a name, as in `positive: x > 0`"⟩
+    failHere "`requires`, `ensures`, `decreases` (in that order, and once each) or `:=`"
+  return { pos, name, params, result, requires, ensures, decreases, body := ← expr }
+
+private partial def routines : P (List Routine) := do
+  if (← peek).tok == .eof then return []
+  let r ← routine
+  return r :: (← routines)
+
+def parseFile (src : String) : Except SourceError (List Routine) := do
+  let src := src.toList.toArray
+  (·.1) <$> (routines.run { src, toks := ← tokenize src }).run 0
+
+def parseExpr (src : String) : Except SourceError Expr := do
+  let src := src.toList.toArray
+  let whole : P Expr := do
+    let e ← expr
+    unless (← peek).tok == .eof do failHere "the end of the expression"
+    return e
+  (·.1) <$> (whole.run { src, toks := ← tokenize src }).run 0
+
+end Leafel

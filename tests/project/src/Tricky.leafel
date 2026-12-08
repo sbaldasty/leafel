@@ -1,0 +1,144 @@
+-- Odd but well-typed programs. Some are wrong on purpose: their theorems can't be
+-- proved, but the generated files must still compile and the code must still run.
+
+routine half (x : Int) : Int
+  requires
+    x_nonneg: x >= 0
+  ensures
+    at_most_half: 2 * result <= x
+  := x / 2
+
+-- Wrong: no `requires` protects the calls.
+routine careless (x y : Int) : Int
+  := half x + x / y
+
+-- Wrong for negative `x`, and caught at run time by `ensures`.
+routine wrongAbs (x : Int) : Int
+  ensures
+    nonneg: result ≥ 0
+  := x
+
+-- Wrong: never terminates, and its `decreases` can't be proved.
+routine forever (n : Int) : Int
+  ensures
+    impossible: false
+  decreases n
+  := forever (n + 1)
+
+-- Branches and steps in the middle of an expression.
+routine middle (x : Int) (b : Bool) : Int
+  requires
+    positive: x > 0
+  ensures
+    at_least_one: result ≥ 1
+  := 1 + (if b then half x else let y := x * x; assert square: y ≥ 0; y) + (if x > 5 then 1 else 0)
+
+-- A branch whose value is the result.
+routine aliased (x : Int) : Int
+  requires
+    nonneg: x ≥ 0
+  ensures
+    at_most_x: result ≤ x
+  := let y := (if x > 3 then half x else x)
+     y
+
+-- The right-hand side runs only when the left-hand side allows it.
+routine divides (a b : Int) : Bool
+  ensures
+    meaning: result = (a ≠ 0 ∧ b % a = 0)
+  := a ≠ 0 and b % a = 0
+
+routine noneOrDivides (a b : Int) : Bool
+  ensures
+    meaning: result = (a = 0 or b % a = 0)
+  := a = 0 or b % a = 0
+
+routine chained (a b : Int) : Bool
+  ensures
+    guarded: a = 0 → result
+  := a ≠ 0 → b / a > 0
+
+routine xor (a b : Bool) : Bool
+  ensures
+    differs: result ≠ (a = b)
+  := a ≠ b
+
+-- Arithmetic on bare numerals must mean Int arithmetic.
+routine numerals (x : Int) : Bool
+  ensures
+    holds: result
+    comparisons: 1 - 2 < 0 ∧ 1 - 2 = -1 ∧ 0 - 1 ∈ [1 - 2] ∧ (if x = x then 1 - 2 else 0) = -1
+    lists: (1 - 2) :: [] = [-1] ∧ -(1 - 2) = 1 ∧ 7 / -2 = -3 ∧ -7 % 2 = 1
+  := 1 - 2 < 0 ∧ 1 - 2 = -1 ∧ (1 - 2) :: [] = [0 - 1] ∧ -7 / 2 = -4
+
+-- Quantifiers: one can be tested at run time, the other can't.
+routine upperBound (xs : List Int) : Int
+  ensures
+    covers: ∀ x ∈ xs, x ≤ result
+    exceeded: ∃ y : Int, y > result
+    nothing_above: ∀ x : Int, x > result → ¬(x ∈ xs)
+  decreases length xs
+  := match xs with
+     | [] => 0
+     | x :: rest => let m := upperBound rest
+                    if x > m then x else m
+
+-- The quantified `x` must not capture the caller's `x`.
+routine capture (x : Int) (ys : List Int) : Int
+  ensures
+    covers: ∀ y ∈ x :: ys, y ≤ result
+  := upperBound (x :: ys)
+
+-- Names used again, and names that also belong to other things.
+routine shadow (x half : Int) : Int
+  ensures
+    sum: result = x + 3 + half
+  := let x := x + 1
+     let x := x + 2
+     let r := x
+     let _ := r
+     r
+     + half
+
+routine concat (xss : List (List String)) : List String
+  decreases length xss
+  := match xss with
+     | [] => []
+     | xs :: _ => match xss with
+       | [] => ["never -/ \"here\""]
+       | _ :: rest => xs ++ concat rest
+
+routine quote (s : String) : String
+  ensures
+    exact: result = "-/ \"" ++ s ++ "\\"
+  := "-/ \"" ++ s ++ "\\"
+
+routine evens (xs : List Int) : List Int
+  ensures
+    no_longer: length result ≤ length xs
+    all_even: ∀ x ∈ result, x % 2 = 0 ∧ x ∈ xs
+  decreases length xs
+  := match xs with
+     | [] => []
+     | x :: rest => if divides 2 x ∧ ¬divides 0 x then x :: evens rest else evens rest
+
+routine swapped (p q : Int) (ok : Bool) : Int
+  requires
+    ordered: ok → p < q
+    squares: ∀ z : Int, z * z ≥ 0
+  ensures
+    positive: ok → result > 0
+  := assert zero: ∀ z : Int, z * 0 = 0
+     if ok then q - p else (match [p, q] with | [] => 1 | a :: _ => a)
+
+-- One theorem covers all the calls to `half`, and only one of these is wrong.
+routine halves (x : Int) : Int
+  requires x_nonneg: x ≥ 0
+  := half x + half (x + 2) + half (x - 2)
+
+-- Clauses named after routines, variables and each other, and on one line.
+routine sorted (x half : Int) : Bool
+  requires sorted: x < half; x: x > 0; half: half > 1
+  ensures sorted: result; x: x > 0; halves: half > x; calls_abs: true
+  := assert half: half > 0
+     numerals x

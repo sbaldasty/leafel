@@ -1,0 +1,71 @@
+-- Each branch is checked against the contract separately.
+routine abs (x : Int) : Int
+  ensures
+    nonnegative: result ≥ 0
+    same_size: result = x ∨ result = -x
+  := if x < 0 then -x else x
+
+-- A caller knows only the contract of `abs`, and that is enough here.
+routine distance (x y : Int) : Int
+  ensures
+    nonnegative: result ≥ 0
+    zero_if_same: x = y → result = 0
+  := abs (x - y)
+
+-- Dividing requires a nonzero divisor, and here the branch guarantees one.
+routine average (total count : Int) : Int
+  requires
+    count_nonnegative: count ≥ 0
+  := if count = 0 then 0 else total / count
+
+routine sumTo (n : Int) : Int
+  requires
+    nonnegative: n ≥ 0
+  ensures
+    closed_form: 2 * result = n * (n + 1)
+  decreases n
+  := if n = 0 then 0 else n + sumTo (n - 1)
+
+-- The outer call terminates only because of what the contract says about the
+-- inner one.
+routine mccarthy (n : Int) : Int
+  ensures
+    small: n ≤ 100 → result = 91
+    large: n > 100 → result = n - 10
+  decreases 101 - n
+  := if n > 100 then n - 10 else mccarthy (mccarthy (n + 11))
+
+routine gcd (a b : Int) : Int
+  requires
+    nonnegative: a ≥ 0 ∧ b ≥ 0
+    not_both_zero: a > 0 ∨ b > 0
+  ensures
+    positive: result > 0
+    divides_a: a % result = 0
+    divides_b: b % result = 0
+  decreases b
+  := if b = 0 then a else gcd b (a % b)
+
+routine largest (xs : List Int) : Int
+  requires
+    nonempty: xs ≠ []
+  ensures
+    member: result ∈ xs
+    upper_bound: ∀ x ∈ xs, x ≤ result
+  decreases length xs
+  := match xs with
+     | [] => 0
+     | x :: rest =>
+       if rest = [] then x else
+       let m := largest rest
+       if x ≤ m then m else x
+
+routine nth (xs : List String) (i : Int) : String
+  requires
+    in_range: 0 ≤ i ∧ i < length xs
+  ensures
+    member: result ∈ xs
+  decreases i
+  := match xs with
+     | [] => ""
+     | x :: rest => if i = 0 then x else nth rest (i - 1)

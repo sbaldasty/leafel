@@ -1,0 +1,90 @@
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+const vscode = require('vscode')
+const report = require('../report')
+
+async function tests() {
+  assert.deepStrictEqual(report.restOfLine('  a: s = "😀 -- x" ∧ y  -- why', 3), [2, 22])
+  assert.strictEqual(report.character('"😀" x', 5), 5)
+  assert.strictEqual(report.findProof('theorem A.b.c.proof : x\ntheorem A.b.proof : y', 'A.b'), 24)
+
+  const root = vscode.workspace.workspaceFolders[0].uri.fsPath
+  const source = path.join(root, 'src', 'Demo.leafel')
+  const proofs = path.join(root, 'Proofs', 'Demo.lean')
+  const document = await vscode.workspace.openTextDocument(source)
+  const editor = await vscode.window.showTextDocument(document)
+  const { projectOf } = await vscode.extensions.getExtension('sbaldasty.leafel').activate()
+  const project = projectOf(document)
+  const lenses = async () => {
+    const all = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', document.uri, 100)
+    return all.filter(l => l.command?.command === 'leafel.theorems').map(l => l.command.title)
+  }
+  const problems = () => vscode.languages.getDiagnostics(document.uri).map(d =>
+    `${d.range.start.line + 1}: ${document.getText(d.range)}: ${d.message}`)
+  const change = async (from, to) => {
+    const at = document.getText().indexOf(from)
+    assert(at >= 0, `the source doesn't contain ${from}`)
+    const range = new vscode.Range(document.positionAt(at), document.positionAt(at + from.length))
+    await editor.edit(e => e.replace(range, to))
+    await document.save()
+    await project.queue
+  }
+
+  // Opening the file checks it.
+  await project.queue
+  assert.strictEqual(project.failure, undefined)
+  assert.deepStrictEqual(await lenses(), Array(8).fill('✓ verified'))
+  assert.deepStrictEqual(problems(), [])
+
+  // Hovering over a clause shows its theorem.
+  const clause = document.positionAt(document.getText().indexOf('divides_a') + 2)
+  const hovers = await vscode.commands.executeCommand('vscode.executeHoverProvider', document.uri, clause)
+  const hover = hovers.flatMap(h => h.contents.map(c => c.value)).join('\n')
+  assert(hover.includes('**Proved**') && hover.includes('a % r_2 = 0'), hover)
+
+  // Breaking the code breaks the proof, and what relies on it.
+  await change('if x < 0 then -x', 'if x < 5 then -x')
+  assert.deepStrictEqual((await lenses()).slice(0, 3),
+    ['✗ 1 of 2 theorems proved', '✗ relies on `abs`, not verified yet', '✓ verified'])
+  assert.deepStrictEqual(problems(), [
+    '4: nonnegative: result ≥ 0: The proof no longer works: `abs` ensures `nonnegative: result ≥ 0`'])
+  const [related] = vscode.languages.getDiagnostics(document.uri)[0].relatedInformation
+  assert.strictEqual(document.getText(related.location.range), '-')
+  assert.deepStrictEqual([...report.marks(project.fileFor(document))].slice(0, 3),
+    [[2, 'broken'], [9, 'unproved'], [16, 'proved']])
+
+  // A type error is shown where it is, and goes away once it is fixed.
+  await change('if x < 5 then -x', 'if x then -x')
+  assert.deepStrictEqual(problems(), ['6: x: expected type Bool, but this has type Int'])
+  await change('if x then -x', 'if x < 0 then -x')
+  assert.deepStrictEqual(problems(), [])
+
+  // A new clause has no proof until someone asks for one.
+  await change('    same_size:', '    bounded: result ≥ x\n    same_size:')
+  assert.deepStrictEqual(problems(), [
+    '5: bounded: result ≥ x: Not proved: `abs` ensures `bounded: result ≥ x` (it can be proved automatically)'])
+  await vscode.commands.executeCommand('leafel.prove')
+  assert.deepStrictEqual(problems(), [])
+  assert(fs.readFileSync(proofs, 'utf8').includes('theorem Demo.abs.bounded.proof'))
+
+  // Going to a proof that doesn't exist begins one.
+  await change('    same_size:', '    wrong: result > x\n    same_size:')
+  await vscode.commands.executeCommand('leafel.openProof', source, 'Demo.abs.wrong')
+  const opened = vscode.window.activeTextEditor.document
+  assert.strictEqual(opened.uri.fsPath, proofs)
+  assert(opened.getText().endsWith(report.proofStub('Demo.abs.wrong')))
+  await opened.save()
+  await project.queue
+  assert.deepStrictEqual(problems(), ['6: wrong: result > x: Not proved: `abs` ensures `wrong: result > x`'])
+}
+
+exports.run = async () => {
+  let said = 'all tests passed'
+  try {
+    await tests()
+  } catch (e) {
+    said = e.stack
+  }
+  fs.writeFileSync(process.env.LEAFEL_TEST_RESULT, said)
+}

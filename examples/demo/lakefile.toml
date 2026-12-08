@@ -1,0 +1,14 @@
+name = "demo"
+defaultTargets = ["Generated"]
+
+[[require]]
+name = "leafel"
+path = "../.."
+
+[[lean_lib]]
+name = "Generated"
+globs = ["Generated.+"]
+
+[[lean_lib]]
+name = "Proofs"
+globs = ["Proofs.+"]

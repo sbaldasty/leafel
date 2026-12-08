@@ -1,0 +1,87 @@
+import Generated.Demo.Theorems
+import Leafel.Prove
+
+-- Proofs of the theorems in Generated/Demo/Theorems.lean.
+-- This file is yours: `leafel prove` only ever adds to the end of it.
+
+theorem Demo.abs.nonnegative.proof : Demo.abs.nonnegative := by
+  leafel_auto
+
+theorem Demo.abs.same_size.proof : Demo.abs.same_size := by
+  leafel_auto
+
+theorem Demo.distance.nonnegative.proof : Demo.distance.nonnegative := by
+  leafel_auto
+
+theorem Demo.distance.zero_if_same.proof : Demo.distance.zero_if_same := by
+  leafel_auto
+
+theorem Demo.average.calls_div.nonzero.proof : Demo.average.calls_div.nonzero := by
+  leafel_auto
+
+theorem Demo.sumTo.closed_form.proof : Demo.sumTo.closed_form := by
+  leafel_auto
+
+theorem Demo.sumTo.calls_sumTo.nonnegative.proof : Demo.sumTo.calls_sumTo.nonnegative := by
+  leafel_auto
+
+theorem Demo.sumTo.decreases.proof : Demo.sumTo.decreases := by
+  leafel_auto
+
+theorem Demo.mccarthy.small.proof : Demo.mccarthy.small := by
+  leafel_auto
+
+theorem Demo.mccarthy.large.proof : Demo.mccarthy.large := by
+  leafel_auto
+
+theorem Demo.mccarthy.decreases.proof : Demo.mccarthy.decreases := by
+  leafel_auto
+
+theorem Demo.gcd.positive.proof : Demo.gcd.positive := by
+  leafel_auto
+
+theorem Demo.gcd.divides_b.proof : Demo.gcd.divides_b := by
+  leafel_auto
+
+theorem Demo.gcd.calls_mod.nonzero.proof : Demo.gcd.calls_mod.nonzero := by
+  leafel_auto
+
+theorem Demo.gcd.calls_gcd.nonnegative.proof : Demo.gcd.calls_gcd.nonnegative := by
+  leafel_auto
+
+theorem Demo.gcd.calls_gcd.not_both_zero.proof : Demo.gcd.calls_gcd.not_both_zero := by
+  leafel_auto
+
+theorem Demo.gcd.decreases.proof : Demo.gcd.decreases := by
+  leafel_auto
+
+theorem Demo.largest.member.proof : Demo.largest.member := by
+  leafel_auto
+
+theorem Demo.largest.upper_bound.proof : Demo.largest.upper_bound := by
+  leafel_auto
+
+theorem Demo.largest.calls_largest.nonempty.proof : Demo.largest.calls_largest.nonempty := by
+  leafel_auto
+
+theorem Demo.largest.decreases.proof : Demo.largest.decreases := by
+  leafel_auto
+
+theorem Demo.nth.member.proof : Demo.nth.member := by
+  leafel_auto
+
+theorem Demo.nth.calls_nth.in_range.proof : Demo.nth.calls_nth.in_range := by
+  leafel_auto
+
+theorem Demo.nth.decreases.proof : Demo.nth.decreases := by
+  leafel_auto
+
+-- By hand: whatever divides both `b` and `a % b` also divides `a`.
+theorem Demo.gcd.divides_a.proof : Demo.gcd.divides_a := by
+  leafel_paths
+  have hb := Int.dvd_of_emod_eq_zero ‹b % r_2 = 0›
+  have hr := Int.dvd_of_emod_eq_zero ‹r % r_2 = 0›
+  rw [‹r = a % b›] at hr
+  apply Int.emod_eq_zero_of_dvd
+  rw [← Int.mul_ediv_add_emod a b]
+  exact Int.dvd_add (Int.dvd_mul_of_dvd_left hb) hr

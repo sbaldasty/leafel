@@ -1,0 +1,61 @@
+{
+  "name": "leafel",
+  "displayName": "Leafel",
+  "description": "Shows which Leafel contracts are proved and which aren't.",
+  "version": "0.1.0",
+  "publisher": "sbaldasty",
+  "private": true,
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:leafel"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Checking a project builds its Lean files, which can run arbitrary code. In an untrusted workspace there is only syntax highlighting.",
+      "restrictedConfigurations": ["leafel.command"]
+    },
+    "virtualWorkspaces": false
+  },
+  "scripts": { "test": "node test/launch.js" },
+  "contributes": {
+    "languages": [
+      {
+        "id": "leafel",
+        "aliases": ["Leafel"],
+        "extensions": [".leafel"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      { "language": "leafel", "scopeName": "source.leafel", "path": "./leafel.tmLanguage.json" }
+    ],
+    "commands": [
+      { "command": "leafel.check", "title": "Regenerate and Check", "category": "Leafel" },
+      { "command": "leafel.prove", "title": "Prove What Can Be Proved Automatically", "category": "Leafel" },
+      { "command": "leafel.verify", "title": "Verify Project", "category": "Leafel" },
+      { "command": "leafel.theorems", "title": "Show Theorems", "category": "Leafel" }
+    ],
+    "menus": {
+      "commandPalette": [
+        { "command": "leafel.check", "when": "editorLangId == leafel" },
+        { "command": "leafel.prove", "when": "editorLangId == leafel" },
+        { "command": "leafel.verify", "when": "editorLangId == leafel" },
+        { "command": "leafel.theorems", "when": "editorLangId == leafel" }
+      ]
+    },
+    "configuration": {
+      "title": "Leafel",
+      "properties": {
+        "leafel.command": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1,
+          "default": ["lake", "exe", "leafel"],
+          "scope": "machine-overridable",
+          "description": "How to run the leafel command from the root of a project."
+        }
+      }
+    }
+  }
+}

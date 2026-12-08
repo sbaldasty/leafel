@@ -1,0 +1,146 @@
+# Leafel
+
+A small language with Eiffel-style contracts that translates to Lean. Programs run
+without any proofs. The theorems that would make them correct are written out
+separately, and so are the proofs.
+
+```
+routine gcd (a b : Int) : Int
+  requires
+    nonnegative: a ≥ 0 ∧ b ≥ 0
+    not_both_zero: a > 0 ∨ b > 0
+  ensures
+    positive: result > 0
+    divides_a: a % result = 0
+    divides_b: b % result = 0
+  decreases b
+  := if b = 0 then a else gcd b (a % b)
+```
+
+## A project
+
+`examples/demo` is one. All of this belongs in its repository:
+
+| Path | Contents | Written by |
+| --- | --- | --- |
+| `src/Demo.leafel` | Source code | you |
+| `Generated/Demo/Code.lean` | The program in Lean, with no proofs | `leafel gen` |
+| `Generated/Demo/Theorems.lean` | Statements to prove, and nothing else | `leafel gen` |
+| `Generated/Demo/Soundness.lean` | Proof that those theorems make the code correct | `leafel gen` |
+| `Proofs/Demo.lean` | Proofs of the theorems | `leafel prove` and you |
+
+## Commands
+
+Build the tool with `lake build`, which puts it at `.lake/build/bin/leafel`. Then,
+from the root of a project:
+
+```
+leafel gen                       translate src/*.leafel to Lean
+leafel eval Demo "gcd 48 36"     evaluate an expression; nothing has to be proved
+leafel prove                     try to prove whatever has no proof yet
+leafel status [--json]           show what is proved and what isn't
+leafel verify                    check the generated files and all the proofs
+```
+
+`lake build Generated.Demo.Code:c` compiles the program to C.
+
+`status --json` is for editors, and never changes the project's files.
+
+## Theorems and proofs
+
+Every clause has a name, and the theorems take their names from the clauses:
+
+| Theorem | Says that |
+| --- | --- |
+| `Demo.gcd.divides_a` | `gcd` ensures `divides_a`, whichever branch it takes |
+| `Demo.gcd.calls_gcd.nonnegative` | every call to `gcd` inside `gcd` meets its `nonnegative` |
+| `Demo.gcd.calls_mod.nonzero` | every `%` inside `gcd` has a nonzero divisor (`calls_div` for `/`) |
+| `Demo.gcd.decreases` | every recursive call makes `decreases` smaller |
+
+One theorem covers every path through the routine, so adding a branch or a call doesn't
+rename anything. The proof of `Demo.gcd.divides_a` is called `Demo.gcd.divides_a.proof`.
+
+`leafel_auto` proves a theorem outright or fails. `leafel_paths` splits it into its paths,
+proves the easy ones and leaves you the rest, so a proof that starts with it survives
+changes to the easy paths. Refer to facts by what they say, as in `‹r = a % b›`. See the
+end of `examples/demo/Proofs/Demo.lean`.
+
+## The language
+
+- Types: `Int`, `Bool`, `String` and `List T`. Type errors are reported at once, and
+  a program with type errors doesn't run. Anything finer is a contract: there are no
+  natural numbers, only `requires n ≥ 0`.
+- Expressions: `if`, `let x := e`, `match xs with | [] => a | x :: rest => b`,
+  `assert name: p`, and calls such as `gcd a (b - 1)`. A call's arguments stay on its line.
+- `requires` and `ensures` each take one or more `name: condition` clauses, on separate
+  lines or separated by `;`. A name has to be unique only within its own block, except that
+  `assert` and `ensures` share their names.
+- `requires` must be proved at every call, and `ensures` on every path through the body.
+  A caller knows only the contract of what it calls, never the body.
+- `decreases` is an `Int` that must be nonnegative at each recursive call, and smaller
+  for the call (Eiffel's `variant`).
+- Dividing requires a nonzero divisor. In contracts, `x / 0` is `0` and `x % 0` is `x`,
+  as in Lean.
+- Contracts may also use `∀ x ∈ xs, p` and `∀ x : Int, p` (and `∃`).
+- Every symbol has an ASCII spelling: `<=`, `>=`, `!=`, `and`, `or`, `not`, `==>`, `in`,
+  `forall`, `exists`.
+
+Contracts are tested at run time, proved or not, except those that quantify over a whole
+type. A violation stops the program with a message.
+
+## VSCode
+
+`editors/vscode` shows what is proved as you work. To try it without installing it:
+
+```
+code --extensionDevelopmentPath=$PWD/editors/vscode examples/demo
+```
+
+To install it, run `npx @vscode/vsce package --allow-missing-repository --skip-license` in
+`editors/vscode`, then `code --install-extension leafel-0.1.0.vsix`.
+
+- Marks in the margin show whether each routine and clause is proved (✓), unproved (○) or
+  has a proof that no longer works (✗). The Problems panel says why, and which path is to blame.
+- Hovering over a clause shows its Lean theorem, with a link to the proof. If there is no
+  proof yet, the link begins one.
+- The line above each routine lists its theorems. The status bar counts verified routines.
+- The command palette has `Leafel: Prove What Can Be Proved Automatically` and
+  `Leafel: Verify Project`.
+
+Saving a source file regenerates its Lean files; opening one changes nothing. The plugin
+runs `lake exe leafel` (see the `leafel.command` setting), and only in trusted workspaces.
+With the Lean extension, adding `"leafel"` to `lean4.input.languages` lets you type `\and`
+for `∧`. `npm test` in `editors/vscode` tests the plugin in a VSCode without a window.
+
+## What `leafel verify` establishes
+
+1. The generated files are exactly what the source generates.
+2. Lean accepts every proof, and together they prove `Correct` for every routine:
+   if `requires` holds, the code in `Code.lean` returns a result satisfying `ensures`.
+3. No proof uses `sorry` or any axiom beyond Lean's standard three.
+4. `leanchecker` accepts each compiled file.
+
+You still trust the translator to say in Lean what the source says, Lean's kernel, and
+Lean's compiler. `Correct` is about mathematics, so it doesn't rule out running out of
+memory or stack. You also have to read the contracts: proofs show that the code meets
+them, not that they say what was intended.
+
+Lean files can run arbitrary code when they are built, so verify a stranger's project in
+a sandbox. `verify` isn't hardened against proof files written to deceive it.
+
+## Not supported yet
+
+Type inference for parameters, loops, mutable state, input and output, mutual recursion,
+generic routines, functions as values, contracts that call routines, records, imports
+between source files, and leaving out run-time checks that have been proved redundant.
+
+## This repository
+
+| Path | Contents |
+| --- | --- |
+| `Translator/` | Parser, type checker and generator |
+| `Main.lean` | The `leafel` command |
+| `Leafel/` | Library used by projects: run time, soundness lemmas, proof automation |
+| `editors/vscode/` | The VSCode plugin |
+| `Tests.lean`, `tests/` | `lake test` |
+| `attic/embedded/` | The first prototype, where code and proofs were fused |

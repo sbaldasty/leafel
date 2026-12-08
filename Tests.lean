@@ -1,0 +1,129 @@
+import Translator.Generate
+
+/-! Run with `lake test`. The first part checks the translator's error messages.
+The rest runs the `leafel` command on the example and on `tests/project`, in
+scratch copies. -/
+
+open Leafel
+
+/-- Source text, and the error it must produce. -/
+def rejected : List (String × String) := [
+  ("routine f (x : Int) : Int := x + \"a\"", "1:34: expected type Int, but this has type String"),
+  ("routine f (x : Int) : Bool := x", "1:31: expected type Bool, but this has type Int"),
+  ("routine f (x : Int) : Int := if x then 1 else 2", "1:33: expected type Bool, but this has type Int"),
+  ("routine f (x : Int) : Int := y", "1:30: unknown name `y`"),
+  ("routine f (x : Int) : Int := g x", "1:30: unknown routine `g` (routines must be defined before they are used)"),
+  ("routine f (x : Int) : Int := f x", "1:1: `f` is recursive, so it needs a `decreases` clause"),
+  ("routine f (x y : Int) : Int decreases x := f x", "1:44: `f` takes 2 argument(s), but is given 1"),
+  ("routine f (x : Int) : Int requires a: f x > 0 := x", "1:39: contracts can't call routines such as `f`"),
+  ("routine f (x : Int) : Int requires a: result > 0 := x", "1:39: `result` can only be used in `ensures`"),
+  ("routine f (x : Int) : Int requires a: x := x", "1:39: expected type Bool, but this has type Int"),
+  ("routine f (x : Int) : Bool := 0 < x < 5", "1:37: comparisons can't be chained: join them with `∧`"),
+  ("routine f (x : Int) : Bool := ∀ y : Int, y = x", "1:31: a quantifier over a whole type can only be used in a contract"),
+  ("routine f (x : Int) : Int requires x > 0 := x", "1:36: this needs a name, as in `positive: x > 0`"),
+  ("routine f (x : Int) : Int\n  requires\n    a: x > 0\n    x > 1\n  := x", "4:5: this needs a name, as in `positive: x > 0`"),
+  ("routine f (x : Int) : Int := assert x > 0; x", "1:37: this needs a name, as in `positive: x > 0`"),
+  ("routine f (x : Int) : Int requires a: x > 0; a: x > 1 := x", "1:46: there is already a clause named `a`"),
+  ("routine f (x : Int) : Int ensures a: x = x := assert a: x = x; x", "1:54: there is already a clause named `a`"),
+  ("routine f (x : Int) : Int ensures eq_1: x = x := x", "1:35: `eq_1` is reserved: choose another name"),
+  ("routine f (x : Int) : Int requires a: x > 0 requires b: x > 1 := x", "1:45: expected `requires`, `ensures`, `decreases` (in that order, and once each) or `:=`, found `requires`"),
+  ("routine f (at : Int) : Int := 1", "1:12: `at` is reserved: choose another name"),
+  ("routine f (x : Int) : Int := (x", "1:32: expected `)`, found the end of the file")]
+
+def errorFor (src : String) : String :=
+  match parseFile src >>= checkFile with
+  | .ok _ => "accepted"
+  | .error e => s!"{e.pos.line}:{e.pos.col}: {e.message}"
+
+structure Failures where
+  count : IO.Ref Nat
+
+def Failures.expect (f : Failures) (what wanted got : String) : IO Unit := do
+  unless wanted == got do
+    f.count.modify (· + 1)
+    IO.println s!"FAILED {what}\n  wanted: {wanted}\n  got:    {got}"
+
+def Failures.expectPart (f : Failures) (what part got : String) : IO Unit :=
+  if (got.splitOn part).length > 1 then pure () else f.expect what s!"... {part} ..." got
+
+/-- Copy a project next to the original, so that its relative paths still work. -/
+def copyProject (dir copy : String) : IO Unit := do
+  discard <| IO.Process.run { cmd := "rm", args := #["-rf", copy] }
+  discard <| IO.Process.run { cmd := "cp", args := #["-r", dir, copy] }
+
+def edit (file old new : String) : IO Unit := do
+  let text ← IO.FS.readFile file
+  if (text.splitOn old).length == 1 then throw (IO.userError s!"{file} doesn't contain {old}")
+  IO.FS.writeFile file (text.replace old new)
+
+def main : IO UInt32 := do
+  let f : Failures := { count := ← IO.mkRef 0 }
+  for (src, message) in rejected do f.expect src message (errorFor src)
+
+  let bin := (← IO.currentDir) / ".lake" / "build" / "bin" / "leafel"
+  let run (dir : String) (args : List String) : IO String := do
+    let out ← IO.Process.output { cmd := bin.toString, args := args.toArray, cwd := some dir }
+    return (out.stdout ++ out.stderr).trimAscii.toString
+
+  -- Odd programs: everything generated must compile, proved or not.
+  let odd := "tests/project-copy"
+  copyProject "tests/project" odd
+  for (e, value) in [
+      ("careless 4 0", "contract violation: division by zero"),
+      ("careless (-4) 1", "contract violation: half requires x_nonneg: x >= 0"),
+      ("wrongAbs (-3)", "contract violation: wrongAbs ensures nonneg: result ≥ 0"),
+      ("middle 3 false", "10"), ("numerals 1", "true"), ("divides 0 3", "false"),
+      ("noneOrDivides 0 3", "true"), ("shadow 1 2", "6"), ("capture 5 [3]", "5"),
+      ("evens [1, 2, 3, 4]", "[2, 4]"), ("quote \"x\"", "\"-/ \\\"x\\\\\""), ("1 - 2", "-1")] do
+    let out ← run odd ["eval", "Tricky", e]
+    f.expect e value ((out.splitOn "\n").getLast!)
+  discard <| run odd ["prove"]
+  let status ← run odd ["status"]
+  for r in ["careless", "wrongAbs", "forever", "middle", "halves"] do f.expectPart "status" s!"✗ {r} " status
+  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted"] do f.expectPart "status" s!"✓ {r} " status
+
+  -- Only the third call to `half` is to blame.
+  f.expectPart "blame" "Tricky.halves.calls_half.x_nonneg\n        not automatic: the call to `half` at 137:30\n  ✓" status
+
+  -- The example verifies, and stops verifying when someone meddles with it.
+  let demo := "examples/demo-copy"
+  let reset := copyProject "examples/demo" demo
+  let proofs := s!"{demo}/Proofs/Demo.lean"
+  reset
+  f.expectPart "verify" "leanchecker accepts" (← run demo ["verify"])
+  edit s!"{demo}/Generated/Demo/Theorems.lean" "a % r_2 = 0" "True"
+  f.expectPart "edited theorem" "Theorems.lean isn't what src/Demo.leafel generates" (← run demo ["verify"])
+  reset
+  edit proofs "  exact Int.dvd_add (Int.dvd_mul_of_dvd_left hb) hr" "  sorry"
+  f.expectPart "sorry" "Demo.gcd.Correct isn't proved" (← run demo ["verify"])
+  reset
+  let goal := "Demo.gcd.divides_a"
+  edit proofs s!"theorem {goal}.proof" s!"axiom cheat : {goal}\ntheorem {goal}.proof : {goal} := cheat\ntheorem unused"
+  f.expectPart "extra axiom" "Demo.gcd.Correct isn't proved" (← run demo ["verify"])
+  reset
+  -- Changing the code breaks the proofs that depended on it, and only those.
+  edit s!"{demo}/src/Demo.leafel" "if x < 0 then -x else x" "if x < 5 then -x else x"
+  let status ← run demo ["status"]
+  f.expectPart "changed code" "broken: `abs` ensures `nonnegative: result ≥ 0`" status
+  f.expectPart "changed code" "relies on `abs`, which isn't verified" status
+  f.expectPart "changed code" "✓ gcd" status
+  -- `status --json` describes the source without touching the project's files.
+  reset
+  let theorems ← IO.FS.readFile s!"{demo}/Generated/Demo/Theorems.lean"
+  f.expectPart "json" "\"state\": \"checked\"" (← run demo ["status", "--json"])
+  edit s!"{demo}/src/Demo.leafel" "if x < 0 then -x else x" "if x < 5 then -x else x"
+  f.expectPart "json, stale" "\"state\": \"stale\"" (← run demo ["status", "--json"])
+  edit s!"{demo}/src/Demo.leafel" "if x < 5 then" "if x then"
+  f.expectPart "json, invalid" "expected type Bool, but this has type Int" (← run demo ["status", "--json"])
+  f.expect "json, unchanged" theorems (← IO.FS.readFile s!"{demo}/Generated/Demo/Theorems.lean")
+  -- A new branch and a new clause leave the handwritten proof of `gcd` alone.
+  reset
+  edit s!"{demo}/src/Demo.leafel" "  := if b = 0 then a else gcd b" "  := if a = b then a else if b = 0 then a else gcd b"
+  edit s!"{demo}/src/Demo.leafel" "    divides_a: a" "    at_least_one: result ≥ 1\n    divides_a: a"
+  discard <| run demo ["prove"]
+  f.expectPart "new branch" "all 8 routines are correct" (← run demo ["verify"])
+  for dir in [odd, demo] do discard <| IO.Process.run { cmd := "rm", args := #["-rf", dir] }
+
+  let n ← f.count.get
+  IO.println (if n == 0 then "all tests passed" else s!"{n} test(s) failed")
+  return if n == 0 then 0 else 1
