@@ -111,3 +111,35 @@ routine greatest (xs : List Int) : Int
        if rest = [] then x else
        let m := greatest rest
        if le x m then m else x
+
+-- The comparator can be a parameter. All that is known about it is what `requires` says.
+routine best (f : Int → Int → Bool) (xs : List Int) : Int
+  requires
+    order: transitive f ∧ total f
+    nonempty: xs ≠ []
+  ensures
+    member: result ∈ xs
+    upper_bound: ∀ x ∈ xs, f x result
+  decreases length xs
+  := match xs with
+     | [] => 0
+     | x :: rest =>
+       if rest = [] then x else
+       let m := best f rest
+       if f x m then m else x
+
+routine ge (a b : Int) : Bool
+  ensures
+    meaning: result = (a ≥ b)
+  satisfies
+    transitive: transitive ge
+    total: total ge
+  := a ≥ b
+
+-- `best` requires an order, and the laws of `ge` say that it is one.
+routine smallest (xs : List Int) : Int
+  requires
+    nonempty: xs ≠ []
+  ensures
+    lower_bound: ∀ x ∈ xs, result ≤ x
+  := best ge xs

@@ -24,6 +24,11 @@ theorem imp {m : Run β} {P : β → Prop} (hm : Returns m P) (h : ∀ a, P a �
   obtain ⟨a, rfl, ha⟩ := hm
   exact ret (h a ha)
 
+/-- For a call to a parameter, which is a function that always returns. -/
+theorem apply {a : β} : Returns (pure a) fun result => result = a := ret rfl
+
+theorem of_eq {m m' : Run β} (h : m = m') (hm : Returns m' Q) : Returns m Q := h ▸ hm
+
 /-- What `m` returns is its value. -/
 theorem value [Inhabited β] {m : Run β} (hm : Returns m Q) : Returns m fun a => a = value m ∧ Q a := by
   obtain ⟨a, rfl, ha⟩ := hm
@@ -76,6 +81,8 @@ theorem returns {m : Run α} {v : α} {Q : α → Prop} (h : Yields m v) (hm : R
   exact h a ha ▸ ⟨ha, hq⟩
 
 theorem ret {a : α} : Yields (pure a) a := fun _ h => (Except.ok.inj (Option.some.inj h)).symm
+
+theorem of_eq {m m' : Run α} {a : α} (h : m = m') (hm : Yields m' a) : Yields m a := h ▸ hm
 
 theorem bind {m : Run α} {k : α → Run β} {a : α} {b : β} (hm : Yields m a) (hk : Yields (k a) b) :
     Yields (m >>= k) b := by

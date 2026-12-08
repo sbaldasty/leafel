@@ -115,3 +115,36 @@ theorem Demo.greatest.calls_greatest.nonempty.proof : Demo.greatest.calls_greate
 
 theorem Demo.greatest.decreases.proof : Demo.greatest.decreases := by
   leafel_auto
+
+theorem Demo.best.member.proof : Demo.best.member := by
+  leafel_auto
+
+theorem Demo.best.upper_bound.proof : Demo.best.upper_bound := by
+  leafel_auto
+
+theorem Demo.best.calls_best.order.proof : Demo.best.calls_best.order := by
+  leafel_auto
+
+theorem Demo.best.calls_best.nonempty.proof : Demo.best.calls_best.nonempty := by
+  leafel_auto
+
+theorem Demo.best.decreases.proof : Demo.best.decreases := by
+  leafel_auto
+
+theorem Demo.ge.meaning.proof : Demo.ge.meaning := by
+  leafel_auto
+
+theorem Demo.ge.transitive.proof : Demo.ge.transitive := by
+  leafel_auto
+
+theorem Demo.ge.total.proof : Demo.ge.total := by
+  leafel_auto
+
+theorem Demo.smallest.calls_best.order.proof : Demo.smallest.calls_best.order := by
+  leafel_auto
+
+theorem Demo.smallest.calls_best.nonempty.proof : Demo.smallest.calls_best.nonempty := by
+  leafel_auto
+
+theorem Demo.smallest.lower_bound.proof : Demo.smallest.lower_bound := by
+  leafel_auto

@@ -358,4 +358,111 @@ theorem greatest.sound
       refine Leafel.Returns.check q'1 ?_
       exact Leafel.Returns.ret ⟨q'1, q'2⟩
 
+theorem best.sound
+    (o'member : Demo.best.member)
+    (o'upper_bound : Demo.best.upper_bound)
+    (o'calls_best'order : Demo.best.calls_best.order)
+    (o'calls_best'nonempty : Demo.best.calls_best.nonempty)
+    (o'decreases : Demo.best.decreases)
+    : Demo.best.Correct := by
+  suffices main' : ∀ k' : Nat, ∀ f : Int → Int → Bool, ∀ xs : List Int, ((xs.length : Int) + 1).toNat < k' →
+      Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Leafel.Returns (Demo.best (fun x'1 x'2 => pure (f x'1 x'2)) xs) fun result => result ∈ xs ∧ (∀ x ∈ xs, f x result = true) from
+    fun f xs => main' _ f xs (Nat.lt_succ_self _)
+  intro k'
+  induction k' with
+  | zero => intro f xs k'lt; exact (Nat.not_lt_zero _ k'lt).elim
+  | succ k' ih' =>
+    intro f xs k'lt h'1 h'2
+    have ⟨o'member'1, o'member'2, o'member'3, o'member'4⟩ := o'member f xs h'1 h'2
+    have ⟨o'upper_bound'1, o'upper_bound'2, o'upper_bound'3, o'upper_bound'4⟩ := o'upper_bound f xs h'1 h'2
+    have o'calls_best'order'1 := o'calls_best'order f xs h'1 h'2
+    have o'calls_best'nonempty'1 := o'calls_best'nonempty f xs h'1 h'2
+    have o'decreases'1 := o'decreases f xs h'1 h'2
+    unfold Demo.best
+    refine Leafel.Returns.check h'2 ?_
+    refine Leafel.Returns.bind (P := fun result => result ∈ xs ∧ (∀ x ∈ xs, f x result = true)) ?_ ?_
+    · returns_match
+      · intro h'3
+        refine Leafel.Returns.ret ?_
+        exact ⟨(o'member'1 h'3), (o'upper_bound'1 h'3)⟩
+      · intro x rest h'4
+        refine Leafel.Returns.ite ?_ ?_
+        · intro h'5
+          refine Leafel.Returns.ret ?_
+          exact ⟨(o'member'2 x rest h'4 h'5), (o'upper_bound'2 x rest h'4 h'5)⟩
+        · intro h'6
+          refine Leafel.Returns.bind (ih' f rest (Leafel.variant_step (o'decreases'1 x rest h'4 h'6) k'lt) (o'calls_best'order'1 x rest h'4 h'6) (o'calls_best'nonempty'1 x rest h'4 h'6)) ?_
+          intro m ⟨h'7, h'8⟩
+          refine Leafel.Returns.bind Leafel.Returns.apply ?_
+          intro c h'9
+          refine Leafel.Returns.ite ?_ ?_
+          · intro h'10
+            refine Leafel.Returns.ret ?_
+            exact ⟨(o'member'3 x rest h'4 h'6 m h'7 h'8 c h'9 h'10), (o'upper_bound'3 x rest h'4 h'6 m h'7 h'8 c h'9 h'10)⟩
+          · intro h'11
+            refine Leafel.Returns.ret ?_
+            exact ⟨(o'member'4 x rest h'4 h'6 m h'7 h'8 c h'9 h'11), (o'upper_bound'4 x rest h'4 h'6 m h'7 h'8 c h'9 h'11)⟩
+    · intro result ⟨q'1, q'2⟩
+      refine Leafel.Returns.check q'1 ?_
+      exact Leafel.Returns.ret ⟨q'1, q'2⟩
+
+theorem ge.sound
+    (o'meaning : Demo.ge.meaning)
+    : Demo.ge.Correct := by
+  intro a b
+  have o'meaning'1 := o'meaning a b
+  unfold Demo.ge
+  refine Leafel.Returns.bind (P := fun result => (result = true ↔ a ≥ b)) ?_ ?_
+  · refine Leafel.Returns.ret ?_
+    exact (o'meaning'1)
+  · intro result q'1
+    refine Leafel.Returns.check q'1 ?_
+    exact Leafel.Returns.ret q'1
+
+theorem ge.lawful
+    (o'transitive : Demo.ge.transitive)
+    (o'total : Demo.ge.total)
+    (c'ge : Demo.ge.Correct)
+    : Demo.ge.Lawful := by
+  have e'ge : ∀ a b : Int, Demo.ge a b = pure (Demo.ge.Value a b) ∧ (Demo.ge.Value a b = true ↔ a ≥ b) :=
+    fun a b => Leafel.Yields.value.returns (c'ge a b)
+  have p'ge : Demo.ge = fun a b => pure (Demo.ge.Value a b) := by
+    funext a b; exact (e'ge a b).1
+  have b'ge : ∀ a b : Int, Demo.ge.Value a b = decide (a ≥ b) := by
+    intro a b
+    refine (?_ : Leafel.Yields (Demo.ge a b) (decide (a ≥ b))) _ (e'ge a b).1
+    unfold Demo.ge
+    refine Leafel.Yields.bind (a := decide (a ≥ b)) ?_ ?_
+    · exact Leafel.Yields.ret
+    · refine Leafel.Yields.check ?_
+      exact Leafel.Yields.ret
+  exact ⟨o'transitive Demo.ge.Value b'ge (fun a b => have q'1 := (e'ge a b).2; q'1), o'total Demo.ge.Value b'ge (fun a b => have q'1 := (e'ge a b).2; q'1)⟩
+
+theorem smallest.sound
+    (o'calls_best'order : Demo.smallest.calls_best.order)
+    (o'calls_best'nonempty : Demo.smallest.calls_best.nonempty)
+    (o'lower_bound : Demo.smallest.lower_bound)
+    (c'best : Demo.best.Correct)
+    (c'ge : Demo.ge.Correct)
+    (l'ge : Demo.ge.Lawful)
+    : Demo.smallest.Correct := by
+  have e'ge : ∀ a b : Int, Demo.ge a b = pure (Demo.ge.Value a b) ∧ (Demo.ge.Value a b = true ↔ a ≥ b) :=
+    fun a b => Leafel.Yields.value.returns (c'ge a b)
+  have p'ge : Demo.ge = fun a b => pure (Demo.ge.Value a b) := by
+    funext a b; exact (e'ge a b).1
+  have ⟨l'ge'1'1, l'ge'2'1⟩ := l'ge
+  intro xs h'1
+  have o'calls_best'order'1 := o'calls_best'order Demo.ge.Value (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 xs h'1
+  have o'calls_best'nonempty'1 := o'calls_best'nonempty Demo.ge.Value (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 xs h'1
+  have o'lower_bound'1 := o'lower_bound Demo.ge.Value (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 xs h'1
+  unfold Demo.smallest
+  refine Leafel.Returns.check h'1 ?_
+  refine Leafel.Returns.bind (P := fun result => (∀ x ∈ xs, result ≤ x)) ?_ ?_
+  · refine Leafel.Returns.imp (Leafel.Returns.of_eq (congr (congr rfl p'ge) rfl) (c'best Demo.ge.Value xs (o'calls_best'order'1) (o'calls_best'nonempty'1))) ?_
+    intro r ⟨h'2, h'3⟩
+    exact (o'lower_bound'1 r h'2 h'3)
+  · intro result q'1
+    refine Leafel.Returns.check q'1 ?_
+    exact Leafel.Returns.ret q'1
+
 end Demo

@@ -14,7 +14,7 @@ structure SourceError where
 inductive Ty where
   | int | bool | string
   | list (elem : Ty)
-  /-- Functions exist only in contracts, predicates and laws, and take no functions themselves. -/
+  /-- The type of a parameter that is a function. Such a function takes no functions itself. -/
   | fn (arg result : Ty)
   deriving Inhabited, BEq, Repr
 
@@ -224,7 +224,7 @@ private partial def type : P Ty := do
   | .ident "List" => advance; return .list (← type)
   | _ => failHere "a type (`Int`, `Bool`, `String` or `List ...`)"
 
-/-- The type of a predicate's parameter, which may be a function. -/
+/-- The type of a parameter or a quantified variable, which may be a function. -/
 private partial def paramType : P Ty := do
   let t ← type
   if ← accept "→" then return .fn t (← paramType) else return t
@@ -310,7 +310,7 @@ private partial def operand : P Expr := do
   | .sym "∀" | .sym "∃" =>
     advance
     let (_, x) ← ident "a variable name"
-    let over ← if ← accept "∈" then Sum.inr <$> exprAt 6 else do expect ":"; Sum.inl <$> type
+    let over ← if ← accept "∈" then Sum.inr <$> exprAt 6 else do expect ":"; Sum.inl <$> paramType
     expect ","
     return .quant t.pos (t.tok == .sym "∀") x over (← expr)
   | .ident f =>
@@ -394,7 +394,7 @@ private def routine : P Routine := do
   let pos := (← peek).pos
   expect "routine"
   let (_, name) ← ident "a routine name"
-  let params ← parameters type
+  let params ← parameters paramType
   expect ":"
   let result ← type
   let requires ← block "requires"

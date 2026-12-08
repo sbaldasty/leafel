@@ -17,17 +17,30 @@ routine gcd (a b : Int) : Int
   := if b = 0 then a else gcd b (a % b)
 ```
 
-A routine can also have laws, which relate several calls:
+A routine can also have laws, which relate several calls, and parameters that are functions:
 
 ```
 predicate transitive (f : Int → Int → Bool) :=
   ∀ x : Int, ∀ y : Int, ∀ z : Int, f x y ∧ f y z → f x z
 
+predicate total (f : Int → Int → Bool) := ∀ x : Int, ∀ y : Int, f x y ∨ f y x
+
 routine le (a b : Int) : Bool
   satisfies
     transitive: transitive le
+    total: total le
   := a ≤ b
+
+routine best (f : Int → Int → Bool) (xs : List Int) : Int
+  requires
+    order: transitive f ∧ total f
+    nonempty: xs ≠ []
+  ensures
+    upper_bound: ∀ x ∈ xs, f x result
+  ...
 ```
+
+Calling `best le xs` requires a proof that `le` is an order, and its laws say so.
 
 ## A project
 
@@ -103,8 +116,12 @@ end of `examples/demo/Proofs/Demo.lean`.
   `decode (encode x)`, that `decode` allows what `encode` returns, and in `half 3`, that
   `3 ≥ 0`. The theorem in `Theorems.lean` shows what is assumed. Quantifiers in contracts
   work the same way.
-- `predicate` names a condition for use in laws and other predicates. Its parameters may be
-  functions, written `f : Int → Int → Bool`, and it can't call routines itself.
+- `predicate` names a condition for use in contracts, laws and other predicates. It can't
+  call routines, but its parameters may be functions.
+- Parameters of routines may be functions too, written `f : Int → Int → Bool`. The argument
+  is the name of a routine without a `requires`, or of another such parameter. All that is
+  known about `f` is what `requires` says, and that it always returns. `f` can't take
+  functions itself, and a routine can't pass itself along.
 - Dividing requires a nonzero divisor. In contracts, `x / 0` is `0` and `x % 0` is `x`,
   as in Lean.
 - Contracts may also use `∀ x ∈ xs, p` and `∀ x : Int, p` (and `∃`).
@@ -112,7 +129,8 @@ end of `examples/demo/Proofs/Demo.lean`.
   `forall`, `exists`.
 
 Contracts are tested at run time, proved or not, except those that quantify over a whole
-type or call routines. A violation stops the program with a message. Laws are never tested.
+type, call routines or functions, or use predicates. A violation stops the program with a
+message. Laws are never tested.
 
 ## VSCode
 
@@ -159,7 +177,7 @@ a sandbox. `verify` isn't hardened against proof files written to deceive it.
 ## Not supported yet
 
 Type inference for parameters, loops, mutable state, input and output, mutual recursion,
-generic routines, functions as values, contracts that use predicates, records, imports
+generic routines, functions as results or in lists, anonymous functions, records, imports
 between source files, and leaving out run-time checks that have been proved redundant.
 
 ## This repository

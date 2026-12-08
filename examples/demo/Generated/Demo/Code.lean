@@ -140,4 +140,42 @@ def greatest (xs : List Int) : Leafel.Run Int := do
   pure result
 partial_fixpoint
 
+def best (f : Int → Int → Leafel.Run Bool) (xs : List Int) : Leafel.Run Int := do
+  -- Can't be tested at run time: requires order: transitive f ∧ total f
+  Leafel.check (xs ≠ []) "best requires nonempty: xs ≠ []"
+  let result ← (do
+      match xs with
+      | [] => do
+        pure 0
+      | x :: rest => do
+        if rest = [] then do
+          pure x
+        else do
+          let m ← best f rest
+          let c ← f x m
+          if c = true then do
+            pure m
+          else do
+            pure x
+    : Leafel.Run Int)
+  Leafel.check (result ∈ xs) "best ensures member: result ∈ xs"
+  -- Can't be tested at run time: ensures upper_bound: ∀ x ∈ xs, f x result
+  pure result
+partial_fixpoint
+
+def ge (a : Int) (b : Int) : Leafel.Run Bool := do
+  let result ← (do
+      pure (decide (a ≥ b))
+    : Leafel.Run Bool)
+  Leafel.check ((result = true ↔ a ≥ b)) "ge ensures meaning: result = (a ≥ b)"
+  pure result
+
+def smallest (xs : List Int) : Leafel.Run Int := do
+  Leafel.check (xs ≠ []) "smallest requires nonempty: xs ≠ []"
+  let result ← (do
+      best ge xs
+    : Leafel.Run Int)
+  Leafel.check (∀ x ∈ xs, result ≤ x) "smallest ensures lower_bound: ∀ x ∈ xs, result ≤ x"
+  pure result
+
 end Demo

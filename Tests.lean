@@ -18,7 +18,7 @@ def rejected : List (String × String) := [
   ("routine f (x : Int) : Int requires a: f x > 0 := x", "1:39: contracts can only call routines defined before this one, and `f` isn't"),
   ("routine f (x : Int) : Int := assert a: f x > 0; x", "1:40: contracts can only call routines defined before this one, and `f` isn't"),
   ("routine g (x : Int) : Int := x\nroutine f (x : Int) : Bool := ∀ y ∈ [x], g y = y", "2:42: a quantifier can't call routines such as `g`, except in a contract"),
-  ("routine g (x : Int) : Int := x\nroutine f (x : Int) : Int decreases g x := if x > 0 then f 0 else 1", "2:37: `decreases` can't call routines"),
+  ("routine g (x : Int) : Int := x\nroutine f (x : Int) : Int decreases g x := if x > 0 then f 0 else 1", "2:37: `decreases` can't call routines or functions"),
   ("routine f (x : Int) : Int requires a: result > 0 := x", "1:39: `result` can only be used in `ensures`"),
   ("routine f (x : Int) : Int requires a: x := x", "1:39: expected type Bool, but this has type Int"),
   ("routine f (x : Int) : Bool := 0 < x < 5", "1:37: comparisons can't be chained: join them with `∧`"),
@@ -39,14 +39,23 @@ def rejected : List (String × String) := [
   ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine f (x : Int) : Int satisfies a: p f := x", "2:42: expected type Int → Bool, but this has type Int → Int"),
   ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine f (x : Int) : Bool satisfies a: p 3 := true", "2:43: expected the name of a function of type Int → Bool"),
   ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine f (x : Int) : Bool satisfies a: p f f := true", "2:41: `p` takes 1 argument(s), but is given 2"),
-  ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine f (x : Int) : Bool ensures a: p f := true", "2:39: `p` is a predicate, so it can only be used in `satisfies` and in other predicates"),
-  ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine f (x : Int) : Bool := p f", "2:31: `p` is a predicate, so it can only be used in `satisfies` and in other predicates"),
+  ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine f (x : Int) : Bool ensures a: p f := true", "2:41: `f` can't be an argument in its own body or contract"),
+  ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine f (x : Int) : Bool := p f", "2:31: `p` is a predicate, so it can't be used in code"),
   ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine p (x : Int) : Int := x", "2:1: `p` is already defined"),
   ("routine g (x : Int) : Int := x\npredicate p (x : Int) := g x = x", "2:26: predicates can't call routines such as `g`, but they can have functions as parameters"),
   ("predicate p (f g : Int → Int) := f = g", "1:34: `f` is a function and needs arguments"),
+  ("routine f (g : Int → Int) (x : Int) : Int decreases g x := if x > 0 then f g 0 else 1", "1:53: `decreases` can't call routines or functions"),
   ("predicate p (x : Int) := x", "1:26: expected type Bool, but this has type Int"),
   ("predicate p (x : Int) := p x", "1:26: unknown function or predicate `p`"),
-  ("routine f (g : Int → Int) : Int := 1", "1:20: expected `)`, found `→`"),
+  ("routine f (g : Int → Int) : Int := g", "1:36: `g` is a function and needs arguments"),
+  ("routine f (g : Int → Int) : Int := g 1 2", "1:36: `g` takes 1 argument(s), but is given 2"),
+  ("routine f (g : Int → Int) : Int := g true", "1:38: expected type Int, but this has type Bool"),
+  ("routine f (g : Int → Int) : Bool := ∀ x ∈ [1], g x = x", "1:48: a quantifier can't call functions such as `g`, except in a contract"),
+  ("routine f (g : (Int → Int) → Int) : Int := 1", "1:21: expected `)`, found `→`"),
+  ("routine g (x : Int) : Int requires a: x > 0 := x\nroutine h (f : Int → Int) : Int := f 1\nroutine f (x : Int) : Int := h g", "3:32: `g` can't be an argument, because it has a `requires`: whatever calls it wouldn't know that"),
+  ("routine g (x : Int) : Int requires a: x > 0 := x\nroutine h (f : Int → Int) : Int := f 1\nroutine f (x : Int) : Int := h f", "3:32: `f` can't be an argument in its own body or contract"),
+  ("routine g (x : Int) : Int requires a: x > 0 := x\nroutine h (f : Int → Int) : Int := f 1\nroutine f (x : Int) : Int := h 3", "3:32: expected the name of a function of type Int → Int"),
+  ("routine g (x : Int) : Int requires a: x > 0 := x\nroutine h (f : Int → Int) : Int := f 1\nroutine f (x : Int) : Int := h h", "3:32: expected type Int → Int, but this has type (Int → Int) → Int"),
   ("routine f (at : Int) : Int := 1", "1:12: `at` is reserved: choose another name"),
   ("routine f (x : Int) : Int := (x", "1:32: expected `)`, found the end of the file")]
 
@@ -100,12 +109,14 @@ def main : IO UInt32 := do
   discard <| run odd ["prove"]
   let status ← run odd ["status"]
   for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less"] do f.expectPart "status" s!"✗ {r} " status
-  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap"] do
+  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap", "map", "triples", "compose", "roundTrip"] do
     f.expectPart "status" s!"✓ {r} " status
 
   f.expectPart "callee's body" "✗ lawless (0/1 theorems)" status
   f.expectPart "calls in contracts" "✗ careful (2/3 theorems)" status
   f.expectPart "calls in contracts" "unproved: `careful` calls `half`, which requires `x_nonneg: x >= 0`" status
+  f.expectPart "parameter's result" "✗ halfOf (1/2 theorems)" status
+  f.expectPart "wrong argument" "✗ wrongInverse (0/1 theorems)" status
   f.expectPart "guards" "✗ unguarded (0/8 theorems)" status
   f.expectPart "guards" "not automatic: the call to `half` at" ((status.splitOn "unguarded.constant").getLast!)
   f.expectPart "guards" "x ≥ 0 ∧ y ≥ 0 ∧ sameHalf x y = true → sameHalf y x = true"
@@ -172,7 +183,7 @@ def main : IO UInt32 := do
   edit s!"{demo}/src/Demo.leafel" "  := if b = 0 then a else gcd b" "  := if a = b then a else if b = 0 then a else gcd b"
   edit s!"{demo}/src/Demo.leafel" "    divides_a: a" "    at_least_one: result ≥ 1\n    divides_a: a"
   discard <| run demo ["prove"]
-  f.expectPart "new branch" "all 11 routines are correct" (← run demo ["verify"])
+  f.expectPart "new branch" "all 14 routines are correct" (← run demo ["verify"])
   for dir in [odd, demo] do discard <| IO.Process.run { cmd := "rm", args := #["-rf", dir] }
 
   let n ← f.count.get

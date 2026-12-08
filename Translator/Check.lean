@@ -21,14 +21,15 @@ inductive Pure where
   | value (a : Pure)
   | quant (all : Bool) (x : String) (over : Ty ⊕ Pure) (body : Pure)
   | cases (xs ifNil : Pure) (head tail : String) (ifCons : Pure)
+  /-- A routine as a function. Other functions are variables. -/
+  | routine (f : String) (ty : Ty)
   /-- The value of a function. In contracts and laws, every routine is a function. -/
-  | app (f : String) (result : Ty) (args : List Pure) (pos : Pos := ⟨0, 0⟩)
-  /-- A predicate. An argument that is a function is a `var`. -/
+  | app (f : Pure) (result : Ty) (args : List Pure) (pos : Pos := ⟨0, 0⟩)
   | holds (predicate : String) (args : List Pure)
   deriving Inhabited, BEq
 
 partial def Pure.ty : Pure → Ty
-  | var _ t => t
+  | var _ t | routine _ t => t
   | int _ | neg _ | length _ => .int
   | bool _ | not _ | quant .. | value _ | holds .. => .bool
   | app _ t .. => t
@@ -43,7 +44,7 @@ partial def Pure.ty : Pure → Ty
     | _ => .bool
 
 partial def Pure.mentions (x : String) : Pure → Bool
-  | var y _ => x == y
+  | var y _ | routine y _ => x == y
   | int _ | bool _ | string _ => false
   | list _ es => es.any (mentions x)
   | bin _ a b => a.mentions x || b.mentions x
@@ -52,12 +53,12 @@ partial def Pure.mentions (x : String) : Pure → Bool
   | quant _ y over body =>
     (match over with | .inl _ => false | .inr xs => xs.mentions x) || (x != y && body.mentions x)
   | cases xs a h t b => xs.mentions x || a.mentions x || (x != h && x != t && b.mentions x)
-  | app f _ args _ => x == f || args.any (mentions x)
+  | app f _ args _ => f.mentions x || args.any (mentions x)
   | holds _ args => args.any (mentions x)
 
 /-- Can Lean decide whether this is true? -/
 partial def Pure.decidable : Pure → Bool
-  | .var .. | .int _ | .bool _ | .string _ => true
+  | .var .. | .routine .. | .int _ | .bool _ | .string _ => true
   | .list _ es | .app _ _ es _ => es.all decidable
   | .bin _ a b => a.decidable && b.decidable
   | .not a | .neg a | .length a | .value a => a.decidable
@@ -66,36 +67,50 @@ partial def Pure.decidable : Pure → Bool
   | .quant _ _ (.inl _) _ | .holds .. => false
   | .quant _ _ (.inr xs) body => xs.decidable && body.decidable
 
-/-- The functions that are mentioned, whether or not they are applied. -/
-partial def Pure.functions : Pure → List String
-  | var f (.fn ..) => [f]
+/-- The routines that are mentioned, whether or not they are called. -/
+partial def Pure.routines : Pure → List String
+  | routine f _ => [f]
   | var .. | int _ | bool _ | string _ => []
-  | list _ es | holds _ es => es.flatMap functions
-  | app f _ args _ => f :: args.flatMap functions
-  | bin _ a b => a.functions ++ b.functions
-  | not a | neg a | length a | value a => a.functions
-  | ite c a b => c.functions ++ a.functions ++ b.functions
-  | cases xs a _ _ b => xs.functions ++ a.functions ++ b.functions
-  | quant _ _ over body => (match over with | .inl _ => [] | .inr xs => xs.functions) ++ body.functions
+  | list _ es | holds _ es => es.flatMap routines
+  | app f _ args _ => f.routines ++ args.flatMap routines
+  | bin _ a b => a.routines ++ b.routines
+  | not a | neg a | length a | value a => a.routines
+  | ite c a b => c.routines ++ a.routines ++ b.routines
+  | cases xs a _ _ b => xs.routines ++ a.routines ++ b.routines
+  | quant _ _ over body => (match over with | .inl _ => [] | .inr xs => xs.routines) ++ body.routines
 
-/-- Can this contract be tested at run time? A routine it calls might fail, or never return. -/
-def Pure.testable (p : Pure) : Bool := p.decidable && p.functions.isEmpty
+/-- The variables that are called as functions. -/
+partial def Pure.calledVars : Pure → List String
+  | app f _ args _ => (match f with | var g _ => [g] | _ => []) ++ args.flatMap calledVars
+  | routine .. | var .. | int _ | bool _ | string _ => []
+  | list _ es | holds _ es => es.flatMap calledVars
+  | bin _ a b => a.calledVars ++ b.calledVars
+  | not a | neg a | length a | value a => a.calledVars
+  | ite c a b => c.calledVars ++ a.calledVars ++ b.calledVars
+  | cases xs a _ _ b => xs.calledVars ++ a.calledVars ++ b.calledVars
+  | quant _ _ over body => (match over with | .inl _ => [] | .inr xs => xs.calledVars) ++ body.calledVars
 
-/-- Rename the functions. -/
-partial def Pure.renameFunctions (ρ : String → String) : Pure → Pure
-  | var f (.fn a b) => var (ρ f) (.fn a b)
-  | app f t args pos => app (ρ f) t (args.map (renameFunctions ρ)) pos
-  | list t es => list t (es.map (renameFunctions ρ))
-  | holds p args => holds p (args.map (renameFunctions ρ))
-  | bin op a b => bin op (a.renameFunctions ρ) (b.renameFunctions ρ)
-  | not a => not (a.renameFunctions ρ)
-  | neg a => neg (a.renameFunctions ρ)
-  | length a => length (a.renameFunctions ρ)
-  | value a => value (a.renameFunctions ρ)
-  | ite c a b => ite (c.renameFunctions ρ) (a.renameFunctions ρ) (b.renameFunctions ρ)
-  | cases xs a h t b => cases (xs.renameFunctions ρ) (a.renameFunctions ρ) h t (b.renameFunctions ρ)
+/-- Does this depend on a routine, or on what a function returns? -/
+def Pure.calls (p : Pure) : Bool := !p.routines.isEmpty || !p.calledVars.isEmpty
+
+/-- Can this contract be tested at run time? A function it calls might fail, or never return. -/
+def Pure.testable (p : Pure) : Bool := p.decidable && !p.calls
+
+/-- Rename the routines. -/
+partial def Pure.renameRoutines (ρ : String → String) : Pure → Pure
+  | routine f t => routine (ρ f) t
+  | app f t args pos => app (f.renameRoutines ρ) t (args.map (renameRoutines ρ)) pos
+  | list t es => list t (es.map (renameRoutines ρ))
+  | holds p args => holds p (args.map (renameRoutines ρ))
+  | bin op a b => bin op (a.renameRoutines ρ) (b.renameRoutines ρ)
+  | not a => not (a.renameRoutines ρ)
+  | neg a => neg (a.renameRoutines ρ)
+  | length a => length (a.renameRoutines ρ)
+  | value a => value (a.renameRoutines ρ)
+  | ite c a b => ite (c.renameRoutines ρ) (a.renameRoutines ρ) (b.renameRoutines ρ)
+  | cases xs a h t b => cases (xs.renameRoutines ρ) (a.renameRoutines ρ) h t (b.renameRoutines ρ)
   | quant all x over body =>
-    quant all x (match over with | .inl t => .inl t | .inr xs => .inr (xs.renameFunctions ρ)) (body.renameFunctions ρ)
+    quant all x (match over with | .inl t => .inl t | .inr xs => .inr (xs.renameRoutines ρ)) (body.renameRoutines ρ)
   | e => e
 
 /-- Replace variables, renaming bound variables that would capture. -/
@@ -111,9 +126,7 @@ partial def Pure.subst (σ : List (String × Pure)) : Pure → Pure
   | neg a => neg (a.subst σ)
   | length a => length (a.subst σ)
   | ite c a b => ite (c.subst σ) (a.subst σ) (b.subst σ)
-  | app f t args pos =>
-    let f := match σ.lookup f with | some (var g _) => g | _ => f
-    app f t (args.map (subst σ)) pos
+  | app f t args pos => app (f.subst σ) t (args.map (subst σ)) pos
   | holds p args => holds p (args.map (subst σ))
   | cases xs a h t b =>
     let elemTy := match xs.ty with | .list t => t | t => t
@@ -175,6 +188,8 @@ structure CheckedPredicate where
 
 inductive Callee where
   | routine (sig : Signature)
+  /-- A parameter that is a function. -/
+  | param (f : String) (ty result : Ty)
   | div | mod
   deriving Inhabited
 
@@ -267,6 +282,7 @@ def Ty.show : Ty → String
   | .int => "Int" | .bool => "Bool" | .string => "String"
   | .list (.list t) => s!"List ({(Ty.list t).show})"
   | .list t => s!"List {t.show}"
+  | .fn (.fn a b) c => s!"({(Ty.fn a b).show}) → {c.show}"
   | .fn a b => s!"{a.show} → {b.show}"
 
 private def expectTy (pos : Pos) (wanted : Ty) (e : Pure) : M Unit := do
@@ -311,6 +327,11 @@ private def hintFrom (op : Op) (other : Ty) (otherIsLeft : Bool) : Option Ty :=
   | .cons, true | .mem, true => some (.list other)
   | .cons, false | .mem, false => match other with | .list t => some t | _ => none
   | _, _ => some other
+
+/-- The parameters and the result of a function. -/
+def Ty.uncurry : Ty → List Ty × Ty
+  | .fn a b => let (params, result) := b.uncurry; (a :: params, result)
+  | t => ([], t)
 
 /-- Where an expression is. Only `code` runs; a contract may be tested at run time. -/
 private inductive Place where
@@ -400,15 +421,31 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
   | .letIn pos .. | .assert pos .. | .cases pos .. =>
     err pos "`let`, `assert` and `match` can't be used in a contract"
 
+/-- Check an argument that has to be a function of type `t`. `run` says whether a routine is
+to call it, as opposed to a predicate being about it. -/
+private partial def checkFunction (place : Place) (env : Env) (run : Bool) (t : Ty) (a : Expr) : M Pure := do
+  let .ident pos g := a | err a.pos s!"expected the name of a function of type {t.show}"
+  if let some e := env.lookup g then
+    expectTy pos t e
+    return e
+  let s ← get
+  if g == s.self && place != .law then err pos s!"`{g}` can't be an argument in its own body or contract"
+  let some sig := if place == .predicate then none else s.sigs.find? (·.name == g)
+    | err pos s!"expected the name of a function of type {t.show}"
+  expectTy pos t (.routine g sig.ty)
+  if run && !sig.requires.isEmpty then
+    err pos s!"`{g}` can't be an argument, because it has a `requires`: whatever calls it wouldn't know that"
+  return .routine g sig.ty
+
 /-- Check the use of a function or a predicate. -/
 private partial def checkApp (place : Place) (env : Env) (pos : Pos) (f : String) (args : List Expr) : M Pure := do
   if let some (.var g (.fn a b)) := env.lookup f then
-    let (params, result) := uncurry (.fn a b)
-    return .app g result (← checkArgs params) pos
+    if place == .code then err pos s!"a quantifier can't call functions such as `{f}`, except in a contract"
+    let (params, result) := (Ty.fn a b).uncurry
+    return .app (.var g (.fn a b)) result (← checkArgs true params) pos
   if let some p := (← get).predicates.find? (·.name == f) then
-    unless place == .law || place == .predicate do
-      err pos s!"`{f}` is a predicate, so it can only be used in `satisfies` and in other predicates"
-    return .holds f (← checkArgs (p.params.map (·.2)))
+    if place == .code then err pos s!"`{f}` is a predicate, so it can't be used in code"
+    return .holds f (← checkArgs false (p.params.map (·.2)))
   match place with
   | .code => err pos s!"a quantifier can't call routines such as `{f}`, except in a contract"
   | .predicate =>
@@ -419,31 +456,22 @@ private partial def checkApp (place : Place) (env : Env) (pos : Pos) (f : String
     let s ← get
     let some sig := if f == s.self then none else s.sigs.find? (·.name == f)
       | err pos s!"contracts can only call routines defined before this one, and `{f}` isn't"
-    return .app f sig.result (← checkArgs (sig.params.map (·.2))) pos
+    return .app (.routine f sig.ty) sig.result (← checkArgs true (sig.params.map (·.2))) pos
   | .law =>
     let some sig := (← get).sigs.find? (·.name == f)
       | err pos s!"unknown routine or predicate `{f}` (both must be defined before they are used)"
-    return .app f sig.result (← checkArgs (sig.params.map (·.2))) pos
+    return .app (.routine f sig.ty) sig.result (← checkArgs true (sig.params.map (·.2))) pos
 where
-  uncurry : Ty → List Ty × Ty
-    | .fn a b => let (params, result) := uncurry b; (a :: params, result)
-    | t => ([], t)
-  checkArgs (params : List Ty) : M (List Pure) := do
+  checkArgs (run : Bool) (params : List Ty) : M (List Pure) := do
     unless args.length == params.length do
       err pos s!"`{f}` takes {params.length} argument(s), but is given {args.length}"
     (args.zip params).mapM fun (a, t) => do
-      let p ← if t matches .fn .. then function t a else checkPure place env (some t) a
+      if t matches .fn .. then return ← checkFunction place env run t a
+      let p ← checkPure place env (some t) a
       expectTy a.pos t p
       -- Lean needs a value here, and not a proposition.
       unless p.decidable do err a.pos "a condition that can't be tested can't be an argument"
       return p
-  /-- An argument that has to be a function. -/
-  function (t : Ty) (a : Expr) : M Pure := do
-    if let .ident _ g := a then
-      if let some e := env.lookup g then return e
-      if place == .law then
-        if let some sig := (← get).sigs.find? (·.name == g) then return .var g sig.ty
-    err a.pos s!"expected the name of a function of type {t.show}"
 
 end
 
@@ -496,7 +524,8 @@ private partial def Pure.conjuncts : Pure → List Pure
   | .bin .and a b => a.conjuncts ++ b.conjuncts
   | p => [p]
 
-/-- Is this about values that the law chooses, and nothing else? Then which is innermost? -/
+/-- Is this about values that the law chooses, and not about what a routine returns? Then
+which is innermost? The law can choose functions too, unlike those that are parameters. -/
 private def about (scope : List Bound) (p : Pure) : Option Nat := do
   let rec go : List Bound → List String → List (Nat × Bound)
     | [], _ => []
@@ -504,7 +533,7 @@ private def about (scope : List Bound) (p : Pure) : Option Nat := do
       if seen.contains b.name || !p.mentions b.name then go rest (b.name :: seen)
       else (rest.length, b) :: go rest (b.name :: seen)
   let found := go scope []
-  guard (p.functions.isEmpty && found.all (·.2.given))
+  guard (p.routines.isEmpty && p.calledVars.all (fun f => scope.any (·.name == f)) && found.all (·.2.given))
   (found.head?).map (·.1)
 
 /-- Put what is assumed next to `g`, except for what has to wait. -/
@@ -550,7 +579,7 @@ private partial def guardProp (scope : List Bound) (positive : Bool) (known : Li
   | .holds p args =>
     let sigs := (← get).sigs
     let partial_ := args.any fun
-      | .var f (.fn ..) => sigs.any fun s => s.name == f && !s.requires.isEmpty
+      | .routine f _ => sigs.any fun s => s.name == f && !s.requires.isEmpty
       | _ => false
     -- Write the predicate out, since what it has to assume depends on the routine.
     if partial_ then
@@ -562,7 +591,7 @@ private partial def guardProp (scope : List Bound) (positive : Bool) (known : Li
 /-- Go through an operand, which is neither asserted nor denied. -/
 private partial def guardValue (scope : List Bound) (known : List Pure) (e : Pure) : M (Guarded Pure) := do
   match e with
-  | .var .. | .int _ | .bool _ | .string _ | .cases .. => return { val := e }
+  | .var .. | .routine .. | .int _ | .bool _ | .string _ | .cases .. => return { val := e }
   | .list t es => return (← guardValues scope known es).map (.list t)
   | .neg a => return (← guardValue scope known a).map .neg
   | .length a => return (← guardValue scope known a).map .length
@@ -580,6 +609,7 @@ private partial def guardValue (scope : List Bound) (known : List Pure) (e : Pur
     let args ← guardValues scope known args
     unless args.val.all (·.decidable) do err pos "a condition that can't be tested can't be an argument"
     let mut out := args.map fun args => Pure.app f t args pos
+    let .routine f _ := f | return out
     let some sig := (← get).sigs.find? (·.name == f) | return out
     for (c, p) in sig.requires.flatMap (fun c => c.prop.conjuncts.map (c, ·)) do
       let p := p.subst ((sig.params.map (·.1)).zip args.val)
@@ -604,7 +634,7 @@ private def checkSpec (env : Env) (c : Clause) (place : Place := .contract) (kno
   let p ← checkPure place env none c.expr
   expectTy c.expr.pos .bool p
   let spec : Spec := { pos := c.pos, name := c.name, text := c.text, prop := p }
-  if p.functions.isEmpty then return spec
+  if !p.calls then return spec
   let g ← guardProp [] true (known.flatMap (·.prop.conjuncts)) p
   return { spec with prop := g.val, duties := g.duties }
 
@@ -641,8 +671,16 @@ private partial def lower (env : Env) (want : Option Ty) (name : String) (e : Ex
       return ← lower env none "r" a fun p => do
         let .list _ := p.ty | err a.pos s!"`length` needs a list, but this has type {p.ty.show}"
         k (.length p)
-    if (← get).predicates.any (·.name == f) then
-      err pos s!"`{f}` is a predicate, so it can only be used in `satisfies` and in other predicates"
+    if let some (.var g (.fn a b)) := env.lookup f then
+      let t := Ty.fn a b
+      let (params, result) := t.uncurry
+      unless args.length == params.length do
+        err pos s!"`{f}` takes {params.length} argument(s), but is given {args.length}"
+      return ← lowerAll env (args.zip (params.map some)) fun ps => do
+        for (a, p, t) in args.zip (ps.zip params) do expectTy a.pos t p
+        let x ← fresh name
+        return .call pos x (.param g t result) ps (← k (.var x result))
+    if (← get).predicates.any (·.name == f) then err pos s!"`{f}` is a predicate, so it can't be used in code"
     let some sig := (← get).sigs.find? (·.name == f)
       | err pos s!"unknown routine `{f}` (routines must be defined before they are used)"
     unless args.length == sig.params.length do
@@ -684,6 +722,9 @@ private partial def lowerAll (env : Env) (es : List (Expr × Option Ty)) (k : Li
     M Core :=
   match es with
   | [] => k []
+  | (e, some (.fn a b)) :: es => do
+    let p ← checkFunction .code env true (.fn a b) e
+    lowerAll env es fun ps => k (p :: ps)
   | (e, want) :: es => lower env want "r" e fun p => lowerAll env es fun ps => k (p :: ps)
 
 /-- Lower an expression whose value is the final result, keeping its branches. -/
@@ -769,7 +810,7 @@ private def checkRoutine (sigs : List Signature) (predicates : List CheckedPredi
     let decreases ← r.decreases.mapM fun c => do
       let p ← checkPure .contract env none c.expr
       expectTy c.expr.pos .int p
-      unless p.functions.isEmpty do err c.pos "`decreases` can't call routines"
+      if p.calls then err c.pos "`decreases` can't call routines or functions"
       return p
     let sig : Signature := { name := r.name, params := renamed.map (·.2), result := r.result,
                              requires, ensures, decreases }

@@ -559,4 +559,191 @@ def greatest.decreases : Prop :=
   ¬(rest = []) →
   0 ≤ (xs.length : Int) ∧ (rest.length : Int) < (xs.length : Int)
 
+/-- `best` returns a result, and the result satisfies its contract. -/
+def best.Correct : Prop :=
+  ∀ f : Int → Int → Bool,
+  ∀ xs : List Int,
+  Predicate.transitive f ∧ Predicate.total f →
+  xs ≠ [] →
+  ∃ result, Demo.best (fun x'1 x'2 => pure (f x'1 x'2)) xs = pure result ∧ result ∈ xs ∧ (∀ x ∈ xs, f x result = true)
+
+/-- `best` ensures `member: result ∈ xs` -/
+def best.member : Prop :=
+  ∀ f : Int → Int → Bool,
+  ∀ xs : List Int,
+  Predicate.transitive f ∧ Predicate.total f →
+  xs ≠ [] →
+  (xs = [] →
+    (0 : Int) ∈ xs) ∧
+  (∀ x : Int,
+    ∀ rest : List Int,
+    xs = x :: rest →
+    rest = [] →
+    x ∈ xs) ∧
+  (∀ x : Int,
+    ∀ rest : List Int,
+    xs = x :: rest →
+    ¬(rest = []) →
+    ∀ m : Int,
+    m ∈ rest →
+    (∀ x ∈ rest, f x m = true) →
+    ∀ c : Bool,
+    c = f x m →
+    c = true →
+    m ∈ xs) ∧
+  (∀ x : Int,
+    ∀ rest : List Int,
+    xs = x :: rest →
+    ¬(rest = []) →
+    ∀ m : Int,
+    m ∈ rest →
+    (∀ x ∈ rest, f x m = true) →
+    ∀ c : Bool,
+    c = f x m →
+    ¬(c = true) →
+    x ∈ xs)
+
+/-- `best` ensures `upper_bound: ∀ x ∈ xs, f x result` -/
+def best.upper_bound : Prop :=
+  ∀ f : Int → Int → Bool,
+  ∀ xs : List Int,
+  Predicate.transitive f ∧ Predicate.total f →
+  xs ≠ [] →
+  (xs = [] →
+    ∀ x ∈ xs, f x 0 = true) ∧
+  (∀ x : Int,
+    ∀ rest : List Int,
+    xs = x :: rest →
+    rest = [] →
+    ∀ x' ∈ xs, f x' x = true) ∧
+  (∀ x : Int,
+    ∀ rest : List Int,
+    xs = x :: rest →
+    ¬(rest = []) →
+    ∀ m : Int,
+    m ∈ rest →
+    (∀ x ∈ rest, f x m = true) →
+    ∀ c : Bool,
+    c = f x m →
+    c = true →
+    ∀ x ∈ xs, f x m = true) ∧
+  (∀ x : Int,
+    ∀ rest : List Int,
+    xs = x :: rest →
+    ¬(rest = []) →
+    ∀ m : Int,
+    m ∈ rest →
+    (∀ x ∈ rest, f x m = true) →
+    ∀ c : Bool,
+    c = f x m →
+    ¬(c = true) →
+    ∀ x' ∈ xs, f x' x = true)
+
+/-- `best` calls `best`, which requires `order: transitive f ∧ total f` -/
+def best.calls_best.order : Prop :=
+  ∀ f : Int → Int → Bool,
+  ∀ xs : List Int,
+  Predicate.transitive f ∧ Predicate.total f →
+  xs ≠ [] →
+  ∀ x : Int,
+  ∀ rest : List Int,
+  xs = x :: rest →
+  ¬(rest = []) →
+  Predicate.transitive f ∧ Predicate.total f
+
+/-- `best` calls `best`, which requires `nonempty: xs ≠ []` -/
+def best.calls_best.nonempty : Prop :=
+  ∀ f : Int → Int → Bool,
+  ∀ xs : List Int,
+  Predicate.transitive f ∧ Predicate.total f →
+  xs ≠ [] →
+  ∀ x : Int,
+  ∀ rest : List Int,
+  xs = x :: rest →
+  ¬(rest = []) →
+  rest ≠ []
+
+/-- `best` calls itself, so `decreases` must be nonnegative, and smaller for the call -/
+def best.decreases : Prop :=
+  ∀ f : Int → Int → Bool,
+  ∀ xs : List Int,
+  Predicate.transitive f ∧ Predicate.total f →
+  xs ≠ [] →
+  ∀ x : Int,
+  ∀ rest : List Int,
+  xs = x :: rest →
+  ¬(rest = []) →
+  0 ≤ (xs.length : Int) ∧ (rest.length : Int) < (xs.length : Int)
+
+/-- What `ge` returns, as a function. -/
+abbrev ge.Value (a : Int) (b : Int) : Bool :=
+  Leafel.value (Demo.ge a b)
+
+/-- `ge` returns a result, and the result satisfies its contract. -/
+def ge.Correct : Prop :=
+  ∀ a b : Int,
+  ∃ result, Demo.ge a b = pure result ∧ (result = true ↔ a ≥ b)
+
+/-- `ge` ensures `meaning: result = (a ≥ b)` -/
+def ge.meaning : Prop :=
+  ∀ a b : Int,
+  (decide (a ≥ b) = true ↔ a ≥ b)
+
+/-- The code of `ge` satisfies its laws. -/
+def ge.Lawful : Prop :=
+  Predicate.transitive Demo.ge.Value ∧ Predicate.total Demo.ge.Value
+
+/-- `ge` satisfies `transitive: transitive ge` -/
+def ge.transitive : Prop :=
+  ∀ ge : Int → Int → Bool,
+  (∀ a b : Int, ge a b = decide (a ≥ b)) →
+  (∀ a b : Int, (ge a b = true ↔ a ≥ b)) →
+  Predicate.transitive ge
+
+/-- `ge` satisfies `total: total ge` -/
+def ge.total : Prop :=
+  ∀ ge : Int → Int → Bool,
+  (∀ a b : Int, ge a b = decide (a ≥ b)) →
+  (∀ a b : Int, (ge a b = true ↔ a ≥ b)) →
+  Predicate.total ge
+
+/-- `smallest` returns a result, and the result satisfies its contract. -/
+def smallest.Correct : Prop :=
+  ∀ xs : List Int,
+  xs ≠ [] →
+  ∃ result, Demo.smallest xs = pure result ∧ (∀ x ∈ xs, result ≤ x)
+
+/-- `smallest` calls `best`, which requires `order: transitive f ∧ total f` -/
+def smallest.calls_best.order : Prop :=
+  ∀ ge : Int → Int → Bool,
+  (∀ a b : Int, (ge a b = true ↔ a ≥ b)) →
+  Predicate.transitive ge →
+  Predicate.total ge →
+  ∀ xs : List Int,
+  xs ≠ [] →
+  Predicate.transitive ge ∧ Predicate.total ge
+
+/-- `smallest` calls `best`, which requires `nonempty: xs ≠ []` -/
+def smallest.calls_best.nonempty : Prop :=
+  ∀ ge : Int → Int → Bool,
+  (∀ a b : Int, (ge a b = true ↔ a ≥ b)) →
+  Predicate.transitive ge →
+  Predicate.total ge →
+  ∀ xs : List Int,
+  xs ≠ [] →
+  xs ≠ []
+
+/-- `smallest` ensures `lower_bound: ∀ x ∈ xs, result ≤ x` -/
+def smallest.lower_bound : Prop :=
+  ∀ ge : Int → Int → Bool,
+  (∀ a b : Int, (ge a b = true ↔ a ≥ b)) →
+  Predicate.transitive ge →
+  Predicate.total ge →
+  ∀ xs : List Int,
+  xs ≠ [] →
+  ∀ r : Int,
+  r ∈ xs →
+  (∀ x ∈ xs, ge x r = true) →
+  ∀ x ∈ xs, r ≤ x
+
 end Demo
