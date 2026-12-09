@@ -94,6 +94,7 @@ class Project {
   show() {
     this.showProblems()
     vscode.window.visibleTextEditors.forEach(showMarks)
+    showMarkedLines()
     lensesChanged.fire()
     showStatusBar()
   }
@@ -149,6 +150,14 @@ function showMarks(editor) {
     const lines = marks.filter(([, mark]) => mark === name)
     editor.setDecorations(icon, lines.map(([line]) => new vscode.Range(line - 1, 0, line - 1, 0)))
   }
+}
+
+/** Which lines of the active editor have a mark, so that only they offer to go to a proof. */
+function showMarkedLines() {
+  const document = vscode.window.activeTextEditor?.document
+  const file = projectOf(document)?.fileFor(document)
+  const lines = file?.state === 'checked' ? [...report.marks(file).keys()] : []
+  vscode.commands.executeCommand('setContext', 'leafel.markedLines', lines)
 }
 
 function showStatusBar() {
@@ -255,17 +264,30 @@ async function openProof(source, theorem) {
   await vscode.window.showTextDocument(document, { selection: new vscode.Range(at, at) })
 }
 
-/** List the theorems about a routine, or about the whole file, and open the chosen one. */
-async function showTheorems(routine) {
-  const document = vscode.window.activeTextEditor?.document
-  const file = projectOf(document)?.fileFor(document)
-  if (file?.state !== 'checked') return
+/** Open the proof of a theorem about a source file, after asking which if there are several. */
+async function pickProof(document, theorems) {
+  if (theorems.length === 0) return vscode.window.setStatusBarMessage('There are no theorems here', 5000)
+  if (theorems.length === 1) return openProof(document.uri.fsPath, theorems[0].name)
   const icon = { proved: '$(check)', unproved: '$(circle-large-outline)', broken: '$(close)' }
-  const theorems = file.theorems.filter(t => !routine || t.routine === routine)
   const picked = await vscode.window.showQuickPick(theorems.map(t => ({
     label: `${icon[report.mark(t)]} ${t.name}`, detail: t.description, theorem: t.name
   })), { placeHolder: 'Choose a theorem to open its proof' })
   if (picked) await openProof(document.uri.fsPath, picked.theorem)
+}
+
+/** The theorems about a routine, or about the whole file. */
+async function showTheorems(routine) {
+  const document = vscode.window.activeTextEditor?.document
+  const file = projectOf(document)?.fileFor(document)
+  if (file?.state !== 'checked') return
+  await pickProof(document, file.theorems.filter(t => !routine || t.routine === routine))
+}
+
+/** The theorems behind the mark beside a line. The menu on the margin passes `{ lineNumber, uri }`. */
+async function showTheoremsAt({ lineNumber, uri }) {
+  const document = await vscode.workspace.openTextDocument(vscode.Uri.from(uri))
+  const file = projectOf(document)?.fileFor(document)
+  if (file?.state === 'checked') await pickProof(document, report.theoremsAt(file, lineNumber))
 }
 
 /** Run a command on the active project, after saving its files. */
@@ -311,7 +333,7 @@ exports.activate = context => {
     }),
     vscode.workspace.onDidGrantWorkspaceTrust(() => vscode.workspace.textDocuments.forEach(opened)),
     vscode.window.onDidChangeVisibleTextEditors(editors => editors.forEach(showMarks)),
-    vscode.window.onDidChangeActiveTextEditor(showStatusBar),
+    vscode.window.onDidChangeActiveTextEditor(() => { showStatusBar(); showMarkedLines() }),
     vscode.languages.registerCodeLensProvider('leafel', lenses),
     vscode.languages.registerHoverProvider('leafel', hovers),
     vscode.languages.registerCodeActionsProvider('leafel', fixes),
@@ -319,6 +341,7 @@ exports.activate = context => {
     vscode.commands.registerCommand('leafel.prove', () => onProject(prove)),
     vscode.commands.registerCommand('leafel.verify', () => onProject(verify)),
     vscode.commands.registerCommand('leafel.theorems', showTheorems),
+    vscode.commands.registerCommand('leafel.theoremsAt', showTheoremsAt),
     vscode.commands.registerCommand('leafel.openProof', openProof))
   vscode.workspace.textDocuments.forEach(opened)
   showStatusBar()

@@ -168,6 +168,8 @@ To install it, run `npx @vscode/vsce package --allow-missing-repository --skip-l
 
 - Marks in the margin show whether each routine and clause is proved (✓), unproved (○) or
   has a proof that no longer works (✗). The Problems panel says why, and which path is to blame.
+  Right-clicking a mark offers `Go to Leafel Proof`, which opens the proof of the theorem behind
+  it, or asks which one when there are several, such as beside a routine.
 - Hovering over a clause shows its Lean theorem, with a link to the proof. If there is no
   proof yet, the link begins one.
 - The line above each routine lists its theorems. The status bar counts verified routines.

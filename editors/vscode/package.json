@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "publisher": "sbaldasty",
   "private": true,
-  "engines": { "vscode": "^1.80.0" },
+  "engines": { "vscode": "^1.86.0" },
   "categories": ["Programming Languages"],
   "main": "./extension.js",
   "activationEvents": ["onLanguage:leafel"],
@@ -34,14 +34,23 @@
       { "command": "leafel.check", "title": "Regenerate and Check", "category": "Leafel" },
       { "command": "leafel.prove", "title": "Prove What Can Be Proved Automatically", "category": "Leafel" },
       { "command": "leafel.verify", "title": "Verify Project", "category": "Leafel" },
-      { "command": "leafel.theorems", "title": "Show Theorems", "category": "Leafel" }
+      { "command": "leafel.theorems", "title": "Show Theorems", "category": "Leafel" },
+      { "command": "leafel.theoremsAt", "title": "Go to Leafel Proof", "category": "Leafel" }
     ],
     "menus": {
       "commandPalette": [
         { "command": "leafel.check", "when": "editorLangId == leafel" },
         { "command": "leafel.prove", "when": "editorLangId == leafel" },
         { "command": "leafel.verify", "when": "editorLangId == leafel" },
-        { "command": "leafel.theorems", "when": "editorLangId == leafel" }
+        { "command": "leafel.theorems", "when": "editorLangId == leafel" },
+        { "command": "leafel.theoremsAt", "when": "false" }
+      ],
+      "editor/lineNumber/context": [
+        {
+          "command": "leafel.theoremsAt",
+          "when": "resourceLangId == leafel && editorLineNumber in leafel.markedLines",
+          "group": "navigation"
+        }
       ]
     },
     "configuration": {

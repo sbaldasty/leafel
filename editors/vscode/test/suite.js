@@ -77,6 +77,24 @@ async function tests() {
   await opened.save()
   await project.queue
   assert.deepStrictEqual(problems(), ['6: wrong: result > x: Not proved: `abs` ensures `wrong: result > x`'])
+
+  // The menu on a mark in the margin goes to the proof behind it, asking which if there are several.
+  const proofAt = () => {
+    const e = vscode.window.activeTextEditor
+    return [e.document.uri.fsPath, e.document.lineAt(e.selection.active).text.split(' :')[0]]
+  }
+  const theoremsAt = line => vscode.commands.executeCommand('leafel.theoremsAt', { lineNumber: line, uri: document.uri })
+  const routine = report.theoremsAt(project.fileFor(document), 2).map(t => t.name)
+  assert.deepStrictEqual(routine.slice(0, 1), ['Demo.abs.wrong'])
+  assert.deepStrictEqual(routine.slice(1).sort(), ['Demo.abs.bounded', 'Demo.abs.nonnegative', 'Demo.abs.same_size'])
+  await theoremsAt(4)
+  assert.deepStrictEqual(proofAt(), [proofs, 'theorem Demo.abs.nonnegative.proof'])
+  await vscode.window.showTextDocument(document)
+  const choosing = theoremsAt(2)
+  await new Promise(resolve => setTimeout(resolve, 1000))
+  await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem')
+  await choosing
+  assert.deepStrictEqual(proofAt(), [proofs, 'theorem Demo.abs.wrong.proof'])
 }
 
 exports.run = async () => {

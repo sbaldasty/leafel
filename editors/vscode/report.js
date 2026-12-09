@@ -47,6 +47,14 @@ function marks(file) {
   return lines
 }
 
+// The theorems behind the mark beside a line, worst first: those shown there, and
+// a routine's own theorems on the line where it begins.
+function theoremsAt(file, line) {
+  const routines = file.routines.filter(r => r.line === line).map(r => r.name)
+  const here = file.theorems.filter(t => routines.includes(t.routine) || places(t).some(p => p.line === line))
+  return here.sort((a, b) => worst.indexOf(mark(b)) - worst.indexOf(mark(a)))
+}
+
 function problem(theorem) {
   const what = {
     unproved: 'Not proved',
@@ -75,4 +83,4 @@ function findProof(text, theorem) {
 const proofStub = theorem =>
   `\ntheorem ${theorem}.proof : ${theorem} := by\n  leafel_paths\n  all_goals sorry\n`
 
-module.exports = { character, findProof, mark, marks, places, problem, proofStub, restOfLine, summary, wordAt }
+module.exports = { character, findProof, mark, marks, places, problem, proofStub, restOfLine, summary, theoremsAt, wordAt }
