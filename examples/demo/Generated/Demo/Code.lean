@@ -61,7 +61,7 @@ def largest (xs : List Int) : Leafel.Run Int := do
         pure x
 partial_fixpoint
 
-def nth (xs : List String) (i : Int) : Leafel.Run String := do
+def nth {T : Type} (xs : List T) (i : Int) : Leafel.Run T := do
   match xs with
   | [] => do
     Leafel.omitted "nth has no case for []"
@@ -94,7 +94,7 @@ def greatest (xs : List Int) : Leafel.Run Int := do
         pure x
 partial_fixpoint
 
-def best (f : Int → Int → Leafel.Run Bool) (xs : List Int) : Leafel.Run Int := do
+def best {T : Type} (f : T → T → Leafel.Run Bool) (xs : List T) : Leafel.Run T := do
   match xs with
   | [] => do
     Leafel.omitted "best has no case for []"

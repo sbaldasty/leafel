@@ -427,6 +427,137 @@ routine forgetful (xs : List String) : String
      match xs with
      | x :: _ => a ++ x
 
+-- Generic routines. `Bool` is the hard case, because Lean has both values and propositions.
+predicate equality {T} (eq : T → T → Bool) := ∀ x : T, ∀ y : T, eq x y = (x = y)
+predicate equal {T} (x y : T) := x = y ∧ ¬(x ≠ y)
+predicate related {T U} (f : T → U) (x : T) (y : U) := f x = y
+
+routine ident {T} (x : T) : T
+  requires
+    self: x = x ∧ equal x x
+  ensures
+    same: result = x
+    not_different: ¬(result ≠ x)
+    member: result ∈ [x] ∧ [result] = [x]
+    equal: equal x result
+  := x
+
+routine idents (b : Bool) (x : Int) : Bool
+  ensures
+    meaning: result = b
+  := let a := ident (x > 3)
+     let c := ident (ident b)
+     let n := ident 0 - ident (-1) + ident (1 - 2)
+     let xs := ident [b, a]
+     let s := ident "s"
+     assert a: a = (x > 3) ∧ n = 0 ∧ xs = [b, x > 3] ∧ s = "s"
+     c ∧ ident true
+
+-- The first `[]` gets its type from the result or from the other argument.
+routine append {T} (xs ys : List T) : List T
+  ensures
+    size: length result = length xs + length ys
+    members: ∀ x ∈ result, x ∈ xs ∨ x ∈ ys
+    empty: (if ys = [] then length xs else 0) ≤ length result
+  decreases length xs
+  := match xs with
+     | [] => ys
+     | x :: rest => x :: append rest ys
+
+routine appends (b : Bool) (n : Int) : List Bool
+  ensures
+    size: length result = 3
+    members: ∀ x ∈ result, x = b ∨ x = (n > 0)
+  := let one := append [] [b]
+     let none := length (append [[""]] []) + length (append [1 - 2] [])
+     append (append [] []) (append one (append [b] [n > 0]))
+
+-- `mapTwice` has the same type parameters, but uses them the other way around.
+routine mapAny {T U} (f : T → U) (xs : List T) : List U
+  ensures
+    same_length: length result = length xs
+    images: ∀ y ∈ result, ∃ x ∈ xs, related f x y
+  decreases length xs
+  := match xs with
+     | [] => []
+     | x :: rest => f x :: mapAny f rest
+
+routine mapTwice {T U} (f : U → T) (g : T → U) (xs : List U) : List (List U)
+  requires
+    inverse: ∀ x : U, g (f x) = x
+  ensures
+    size: length result = 1
+    unchanged: ∀ ys ∈ result, ∀ y ∈ ys, y ∈ xs
+  := [mapAny g (mapAny f xs)]
+
+routine isPositive (x : Int) : Bool
+  ensures
+    meaning: result = (x > 0)
+  := x > 0
+
+routine flip (b : Bool) : Bool
+  ensures
+    meaning: result = ¬b
+  satisfies
+    inverse: ∀ b : Bool, flip (flip b) = b
+  := ¬b
+
+routine flips (xs : List Int) : List (List Bool)
+  ensures
+    size: length result = 1
+  := mapTwice flip flip (mapAny isPositive xs)
+
+-- Equality has to be passed along, like any other function.
+routine contains {T} (eq : T → T → Bool) (x : T) (xs : List T) : Bool
+  requires
+    equality: equality eq
+  ensures
+    meaning: result = (x ∈ xs)
+  decreases length xs
+  := match xs with
+     | [] => false
+     | y :: rest => eq x y or contains eq x rest
+
+routine sameFlag (a b : Bool) : Bool
+  satisfies
+    equality: equality sameFlag
+  := a = b
+
+routine containsFlag (b : Bool) (xs : List Bool) : Bool
+  ensures
+    meaning: result = (b ∈ xs)
+  := contains sameFlag b xs
+
+-- A contract of a generic routine can call other routines.
+routine atLeastHalf {T} (xs : List T) (n : Int) : Int
+  requires
+    enough: n ≥ 0 ∧ half n ≤ length xs
+  ensures
+    still: half n ≤ result
+  := length xs
+
+routine callsAtLeastHalf (n : Int) : Int
+  requires
+    small: n ≥ 0 ∧ n ≤ 2
+  ensures
+    still: half n ≤ result
+  := atLeastHalf [true] n
+
+-- A predicate about a routine with a `requires` is written out, with its types filled in.
+routine fixedPoint (b : Bool) : Bool
+  requires
+    set: b
+  satisfies
+    fixed: ∀ b : Bool, related fixedPoint b b
+  := b
+
+-- Wrong: `f` can return different things for `x` and `y`.
+routine constant {T U} (f : T → U) (x y : T) : U
+  ensures
+    first: result = f x
+    second: result = f y
+  := f x
+
 -- Names every other routine, so the generated proofs have to follow all their code.
 routine everything (x : Int) : Int
   satisfies

@@ -37,7 +37,7 @@ def moduleNames : IO (List String) := do
 def loadModule (name : String) : IO (Except SourceError Module) := do
   let text ← IO.FS.readFile s!"src/{name}.leafel"
   return do
-    let file ← parseFile text >>= checkFile
+    let file ← parseFile text >>= checkFile name
     return { name, routines := file.routines, output := generate name file }
 
 def loadModules : IO (List Module) := do

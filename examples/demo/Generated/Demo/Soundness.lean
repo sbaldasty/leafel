@@ -196,7 +196,8 @@ theorem nth.sound
     (o'calls_nth'in_range : Demo.nth.calls_nth.in_range)
     (o'decreases : Demo.nth.decreases)
     : Demo.nth.Correct := by
-  suffices main' : ∀ k' : Nat, ∀ xs : List String, ∀ i : Int, (i + 1).toNat < k' →
+  intro T
+  suffices main' : ∀ k' : Nat, ∀ xs : List T, ∀ i : Int, (i + 1).toNat < k' →
       0 ≤ i ∧ i < (xs.length : Int) → Leafel.Returns (Demo.nth xs i) fun result => result ∈ xs from
     fun xs i => main' _ xs i (Nat.lt_succ_self _)
   intro k'
@@ -204,10 +205,10 @@ theorem nth.sound
   | zero => intro xs i k'lt; exact (Nat.not_lt_zero _ k'lt).elim
   | succ k' ih' =>
     intro xs i k'lt h'1
-    have o'omits'nil'1 := o'omits'nil xs i h'1
-    have ⟨o'member'1, o'member'2⟩ := o'member xs i h'1
-    have o'calls_nth'in_range'1 := o'calls_nth'in_range xs i h'1
-    have o'decreases'1 := o'decreases xs i h'1
+    have o'omits'nil'1 := o'omits'nil T xs i h'1
+    have ⟨o'member'1, o'member'2⟩ := o'member T xs i h'1
+    have o'calls_nth'in_range'1 := o'calls_nth'in_range T xs i h'1
+    have o'decreases'1 := o'decreases T xs i h'1
     unfold Demo.nth
     returns_match
     · intro h'2
@@ -337,7 +338,8 @@ theorem best.sound
     (o'calls_best'nonempty : Demo.best.calls_best.nonempty)
     (o'decreases : Demo.best.decreases)
     : Demo.best.Correct := by
-  suffices main' : ∀ k' : Nat, ∀ f : Int → Int → Bool, ∀ xs : List Int, ((xs.length : Int) + 1).toNat < k' →
+  intro T
+  suffices main' : ∀ k' : Nat, ∀ f : T → T → Bool, ∀ xs : List T, ((xs.length : Int) + 1).toNat < k' →
       Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Leafel.Returns (Demo.best (fun x'1 x'2 => pure (f x'1 x'2)) xs) fun result => result ∈ xs ∧ (∀ x ∈ xs, f x result = true) from
     fun f xs => main' _ f xs (Nat.lt_succ_self _)
   intro k'
@@ -345,12 +347,12 @@ theorem best.sound
   | zero => intro f xs k'lt; exact (Nat.not_lt_zero _ k'lt).elim
   | succ k' ih' =>
     intro f xs k'lt h'1 h'2
-    have o'omits'nil'1 := o'omits'nil f xs h'1 h'2
-    have ⟨o'member'1, o'member'2, o'member'3⟩ := o'member f xs h'1 h'2
-    have ⟨o'upper_bound'1, o'upper_bound'2, o'upper_bound'3⟩ := o'upper_bound f xs h'1 h'2
-    have o'calls_best'order'1 := o'calls_best'order f xs h'1 h'2
-    have o'calls_best'nonempty'1 := o'calls_best'nonempty f xs h'1 h'2
-    have o'decreases'1 := o'decreases f xs h'1 h'2
+    have o'omits'nil'1 := o'omits'nil T f xs h'1 h'2
+    have ⟨o'member'1, o'member'2, o'member'3⟩ := o'member T f xs h'1 h'2
+    have ⟨o'upper_bound'1, o'upper_bound'2, o'upper_bound'3⟩ := o'upper_bound T f xs h'1 h'2
+    have o'calls_best'order'1 := o'calls_best'order T f xs h'1 h'2
+    have o'calls_best'nonempty'1 := o'calls_best'nonempty T f xs h'1 h'2
+    have o'decreases'1 := o'decreases T f xs h'1 h'2
     unfold Demo.best
     returns_match
     · intro h'3
@@ -419,7 +421,7 @@ theorem smallest.sound
   have o'calls_best'nonempty'1 := o'calls_best'nonempty Demo.ge.Value (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 xs h'1
   have o'lower_bound'1 := o'lower_bound Demo.ge.Value (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 xs h'1
   unfold Demo.smallest
-  refine Leafel.Returns.last (Leafel.Returns.of_eq (congr (congr rfl p'ge) rfl) (c'best Demo.ge.Value xs (o'calls_best'order'1) (o'calls_best'nonempty'1))) ?_
+  refine Leafel.Returns.last (Leafel.Returns.of_eq (congr (congr rfl p'ge) rfl) (c'best Int Demo.ge.Value xs (o'calls_best'order'1) (o'calls_best'nonempty'1))) ?_
   intro r ⟨h'2, h'3⟩
   refine Leafel.Returns.ret ?_
   exact (o'lower_bound'1 r h'2 h'3)

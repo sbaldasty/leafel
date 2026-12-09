@@ -17,13 +17,14 @@ routine gcd (a b : Int) : Int
   := if b = 0 then a else gcd b (a % b)
 ```
 
-A routine can also have laws, which relate several calls, and parameters that are functions:
+A routine can also have laws, which relate several calls, and parameters that are functions
+or types:
 
 ```
-predicate transitive (f : Int → Int → Bool) :=
-  ∀ x : Int, ∀ y : Int, ∀ z : Int, f x y ∧ f y z → f x z
+predicate transitive {T} (f : T → T → Bool) :=
+  ∀ x : T, ∀ y : T, ∀ z : T, f x y ∧ f y z → f x z
 
-predicate total (f : Int → Int → Bool) := ∀ x : Int, ∀ y : Int, f x y ∨ f y x
+predicate total {T} (f : T → T → Bool) := ∀ x : T, ∀ y : T, f x y ∨ f y x
 
 routine le (a b : Int) : Bool
   satisfies
@@ -31,7 +32,7 @@ routine le (a b : Int) : Bool
     total: total le
   := a ≤ b
 
-routine best (f : Int → Int → Bool) (xs : List Int) : Int
+routine best {T} (f : T → T → Bool) (xs : List T) : T
   requires
     order: transitive f ∧ total f
     nonempty: xs ≠ []
@@ -126,6 +127,15 @@ end of `examples/demo/Proofs/Demo.lean`.
   is the name of a routine without a `requires`, or of another such parameter. All that is
   known about `f` is what `requires` says, and that it always returns. `f` can't take
   functions itself, and a routine can't pass itself along.
+- Routines and predicates may have type parameters, declared as in `{T U}`. Calls don't
+  mention them: the arguments settle what they stand for, which can be any type except a
+  function's. The theorems are proved once, for every type.
+- Nothing is known about a `T`. Contracts can use `=` and `∈` on it, but code can't, except
+  to compare a list with `[]`. If code needs more, such as an order or a test for equality,
+  pass it a function and say in `requires` what that does.
+- A generic routine can only call itself with the types it was given. For now it can't have
+  laws, be an argument, or be called in contracts and laws, and laws can't be about routines
+  that call it.
 - Dividing requires a nonzero divisor. In contracts, `x / 0` is `0` and `x % 0` is `x`,
   as in Lean.
 - Contracts may also use `∀ x ∈ xs, p` and `∀ x : Int, p` (and `∃`).
@@ -184,7 +194,7 @@ a sandbox. `verify` isn't hardened against proof files written to deceive it.
 ## Not supported yet
 
 Type inference for parameters, loops, mutable state, input and output, mutual recursion,
-generic routines, functions as results or in lists, anonymous functions, records, and
+laws about generic routines, functions as results or in lists, anonymous functions, records, and
 imports between source files.
 
 ## This repository

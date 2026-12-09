@@ -65,11 +65,39 @@ def rejected : List (String × String) := [
   ("routine f (xs : List Int) : Int := match xs with\n  | [] => match xs with\n  | [] => 2\n  | x :: _ => 3", "3:3: this lines up with the cases of another `match`: indent it differently"),
   ("routine f (xs : List Int) : Int := match xs with | x :: _ => true", "1:62: expected type Int, but this has type Bool"),
   ("routine f (xs : List Int) : Int := match xs with | [] => 1 | x :: _ => true", "1:72: expected type Int, but this has type Bool"),
+  ("routine f (x : T) : Int := 1", "1:16: unknown type `T` (a type parameter must be declared, as in `routine f {T} ...`)"),
+  ("routine f {T} (x : T) : Int := 1\nroutine g (x : T) : Int := 1", "2:16: unknown type `T` (a type parameter must be declared, as in `routine f {T} ...`)"),
+  ("routine f {t} (x : Int) : Int := 1", "1:12: `t` must start with a capital letter, because it is a type"),
+  ("routine f {T T} (x : T) : Int := 1", "1:14: `T` is already a type parameter"),
+  ("routine f {Nat} (x : Nat) : Int := 1", "1:12: `Nat` is reserved: choose another name"),
+  ("routine f {Test} (x : Test) : Int := 1", "1:12: `Test` is reserved: choose another name"),
+  ("routine f {T} (x : Int) : List T := []", "1:12: `f` needs a parameter whose type mentions `T`"),
+  ("routine f {T} (x : T) : T := 1", "1:30: expected type T, but this has type Int"),
+  ("routine f {T U} (x : T) (y : U) : T := y", "1:40: expected type T, but this has type U"),
+  ("routine f {T} (x y : T) : Bool := x = y", "1:37: code can't compare values of type T, unless it is given a function such as `eq : T → T → Bool`"),
+  ("routine f {T} (x : T) (xs : List T) : Bool := x ∈ xs", "1:49: code can't compare values of type T, unless it is given a function such as `eq : T → T → Bool`"),
+  ("routine f {T} (xs : List T) : Bool := xs = xs", "1:42: code can't compare values of type T, unless it is given a function such as `eq : T → T → Bool`"),
+  ("routine f {T} (xs : List T) : Bool := ∀ x ∈ xs, x = x", "1:51: code can't compare values of type T, unless it is given a function such as `eq : T → T → Bool`"),
+  ("routine f {T} (x : T) : Bool := x < x", "1:33: expected type Int, but this has type T"),
+  ("routine f {T} (x : T) : T := x ++ x", "1:32: `++` joins strings or lists, not T"),
+  ("routine f {T} (x : T) : Int ensures a: (if x = x then 1 else 2) = 1 := 1", "1:46: a condition that can't be tested can't be what `if` tests"),
+  ("routine f (x : Int) : Int ensures a: (if x = x then (∀ y : Int, y = y) else true) := 1", "1:54: a condition that can't be tested can't be a branch of `if`"),
+  ("routine f (x : Int) : Int ensures a: [∀ y : Int, y = y] = [] := 1", "1:39: a condition that can't be tested can't be in a list"),
+  ("routine f {T} (x y : T) : T := x\nroutine g (x : Int) : Int := f x true", "2:34: expected type Int, but this has type Bool"),
+  ("routine f {T} (x : List T) : Int := 1\nroutine g (x : Int) : Int := f []", "2:32: can't tell what type of list `[]` is here"),
+  ("routine f {T} (x : List T) : Int := 1\nroutine g (x : Int) : Int := f x", "2:32: expected type List T, but this has type Int"),
+  ("routine f {T} (x : T) : T := x\nroutine g (x : Int) : Int := f g", "2:32: `g` is a routine and needs arguments"),
+  ("routine f {T U} (h : T → U) (x : T) : Int := 1\nroutine g (x y : Int) : Int := x\nroutine i (x : Int) : Int := f g x", "3:32: expected type T → U, but this has type Int → Int → Int"),
+  ("routine f {T} (x : T) (n : Int) : Int decreases n := if n = 0 then 0 else f [x] (n - 1)", "1:77: expected type T, but this has type List T"),
+  ("routine f {T} (x : T) : T := x\nroutine g (x : Int) : Int ensures a: f x = x := x", "2:38: `f` is generic, so contracts and laws can't call it yet"),
+  ("routine f {T} (x : T) : T satisfies a: true := x", "1:37: `f` is generic, so it can't have laws yet"),
+  ("routine f {T} (x : T) : T := x\nroutine g (h : Int → Int) : Int := 1\nroutine i (x : Int) : Int := g f", "3:32: `f` is generic, so it can't be an argument yet"),
+  ("routine f {T} (x : T) : T := x\nroutine g (x : Int) : Int := f x\nroutine i (x : Int) : Int satisfies a: g 1 = 1 := x", "3:37: `g` calls `f`, which is generic, so laws can't be about it yet"),
   ("routine f (at : Int) : Int := 1", "1:12: `at` is reserved: choose another name"),
   ("routine f (x : Int) : Int := (x", "1:32: expected `)`, found the end of the file")]
 
 def errorFor (src : String) : String :=
-  match parseFile src >>= checkFile with
+  match parseFile src >>= checkFile "Test" with
   | .ok _ => "accepted"
   | .error e => s!"{e.pos.line}:{e.pos.col}: {e.message}"
 
@@ -117,7 +145,9 @@ def main : IO UInt32 := do
       ("forgetful []", "contract violation: forgetful has no case for []"), ("forgetful [\"b\"]", "\"ab\""),
       ("match [1] with | [] => 2", "contract violation: the expression has no case for x :: rest"),
       ("first []", "contract violation: first requires nonempty: xs ≠ []"),
-      ("omissions 1 [2, 3]", "6"), ("nested [5] [6]", "1"), ("inline [] [6]", "0"), ("inline [5] []", "1"),
+      ("omissions 1 [2, 3]", "6"), ("idents false 5", "false"), ("appends true 0", "[true, true, false]"),
+      ("flips [1, -1]", "[[true, false]]"), ("containsFlag true [false]", "false"), ("ident (1 - 2)", "-1"),
+      ("append [] [\"a\"]", "[\"a\"]"), ("constant isPositive 1 2", "true"), ("nested [5] [6]", "1"), ("inline [] [6]", "0"), ("inline [5] []", "1"),
       ("middle 3 false", "10"), ("numerals 1", "true"), ("divides 0 3", "false"),
       ("noneOrDivides 0 3", "true"), ("shadow 1 2", "6"), ("capture 5 [3]", "5"),
       ("evens [1, 2, 3, 4]", "[2, 4]"), ("quote \"x\"", "\"-/ \\\"x\\\\\""), ("1 - 2", "-1")] do
@@ -125,8 +155,8 @@ def main : IO UInt32 := do
     f.expect e value ((out.splitOn "\n").getLast!)
   discard <| run odd ["prove"]
   let status ← run odd ["status"]
-  for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less", "forgetful"] do f.expectPart "status" s!"✗ {r} " status
-  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap", "map", "triples", "compose", "roundTrip", "assertions", "first", "onlyEmpty", "omissions", "nested", "inline"] do
+  for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less", "forgetful", "constant"] do f.expectPart "status" s!"✗ {r} " status
+  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap", "map", "triples", "compose", "roundTrip", "assertions", "first", "onlyEmpty", "omissions", "nested", "inline", "ident", "idents", "append", "appends", "mapAny", "mapTwice", "flips", "contains", "containsFlag", "atLeastHalf", "callsAtLeastHalf", "fixedPoint"] do
     f.expectPart "status" s!"✓ {r} " status
 
   f.expectPart "callee's body" "✗ lawless (0/1 theorems)" status

@@ -7,17 +7,17 @@ namespace Demo
 
 set_option linter.unusedVariables false
 
-abbrev Predicate.reflexive (f : Int → Int → Bool) : Prop :=
-  ∀ x : Int, f x x = true
+abbrev Predicate.reflexive {T : Type} (f : T → T → Bool) : Prop :=
+  ∀ x : T, f x x = true
 
-abbrev Predicate.antisymmetric (f : Int → Int → Bool) : Prop :=
-  ∀ x : Int, ∀ y : Int, f x y = true ∧ f y x = true → x = y
+abbrev Predicate.antisymmetric {T : Type} (f : T → T → Bool) : Prop :=
+  ∀ x : T, ∀ y : T, f x y = true ∧ f y x = true → x = y
 
-abbrev Predicate.transitive (f : Int → Int → Bool) : Prop :=
-  ∀ x : Int, ∀ y : Int, ∀ z : Int, f x y = true ∧ f y z = true → f x z = true
+abbrev Predicate.transitive {T : Type} (f : T → T → Bool) : Prop :=
+  ∀ x : T, ∀ y : T, ∀ z : T, f x y = true ∧ f y z = true → f x z = true
 
-abbrev Predicate.total (f : Int → Int → Bool) : Prop :=
-  ∀ x : Int, ∀ y : Int, f x y = true ∨ f y x = true
+abbrev Predicate.total {T : Type} (f : T → T → Bool) : Prop :=
+  ∀ x : T, ∀ y : T, f x y = true ∨ f y x = true
 
 /-- `abs` returns a result, and the result satisfies its contract. -/
 def abs.Correct : Prop :=
@@ -333,14 +333,16 @@ def largest.decreases : Prop :=
 
 /-- `nth` returns a result, and the result satisfies its contract. -/
 def nth.Correct : Prop :=
-  ∀ xs : List String,
+  ∀ T : Type,
+  ∀ xs : List T,
   ∀ i : Int,
   0 ≤ i ∧ i < (xs.length : Int) →
   ∃ result, Demo.nth xs i = pure result ∧ result ∈ xs
 
 /-- `nth` omits the case `[]`, so it must be impossible -/
 def nth.omits.nil : Prop :=
-  ∀ xs : List String,
+  ∀ T : Type,
+  ∀ xs : List T,
   ∀ i : Int,
   0 ≤ i ∧ i < (xs.length : Int) →
   xs = [] →
@@ -348,40 +350,43 @@ def nth.omits.nil : Prop :=
 
 /-- `nth` ensures `member: result ∈ xs` -/
 def nth.member : Prop :=
-  ∀ xs : List String,
+  ∀ T : Type,
+  ∀ xs : List T,
   ∀ i : Int,
   0 ≤ i ∧ i < (xs.length : Int) →
-  (∀ x : String,
-    ∀ rest : List String,
+  (∀ x : T,
+    ∀ rest : List T,
     xs = x :: rest →
     i = 0 →
     x ∈ xs) ∧
-  (∀ x : String,
-    ∀ rest : List String,
+  (∀ x : T,
+    ∀ rest : List T,
     xs = x :: rest →
     ¬(i = 0) →
-    ∀ r : String,
+    ∀ r : T,
     r ∈ rest →
     r ∈ xs)
 
 /-- `nth` calls `nth`, which requires `in_range: 0 ≤ i ∧ i < length xs` -/
 def nth.calls_nth.in_range : Prop :=
-  ∀ xs : List String,
+  ∀ T : Type,
+  ∀ xs : List T,
   ∀ i : Int,
   0 ≤ i ∧ i < (xs.length : Int) →
-  ∀ x : String,
-  ∀ rest : List String,
+  ∀ x : T,
+  ∀ rest : List T,
   xs = x :: rest →
   ¬(i = 0) →
   0 ≤ i - 1 ∧ i - 1 < (rest.length : Int)
 
 /-- `nth` calls itself, so `decreases` must be nonnegative, and smaller for the call -/
 def nth.decreases : Prop :=
-  ∀ xs : List String,
+  ∀ T : Type,
+  ∀ xs : List T,
   ∀ i : Int,
   0 ≤ i ∧ i < (xs.length : Int) →
-  ∀ x : String,
-  ∀ rest : List String,
+  ∀ x : T,
+  ∀ rest : List T,
   xs = x :: rest →
   ¬(i = 0) →
   0 ≤ i ∧ i - 1 < i
@@ -578,16 +583,18 @@ def greatest.decreases : Prop :=
 
 /-- `best` returns a result, and the result satisfies its contract. -/
 def best.Correct : Prop :=
-  ∀ f : Int → Int → Bool,
-  ∀ xs : List Int,
+  ∀ T : Type,
+  ∀ f : T → T → Bool,
+  ∀ xs : List T,
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
   ∃ result, Demo.best (fun x'1 x'2 => pure (f x'1 x'2)) xs = pure result ∧ result ∈ xs ∧ (∀ x ∈ xs, f x result = true)
 
 /-- `best` omits the case `[]`, so it must be impossible -/
 def best.omits.nil : Prop :=
-  ∀ f : Int → Int → Bool,
-  ∀ xs : List Int,
+  ∀ T : Type,
+  ∀ f : T → T → Bool,
+  ∀ xs : List T,
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
   xs = [] →
@@ -595,31 +602,32 @@ def best.omits.nil : Prop :=
 
 /-- `best` ensures `member: result ∈ xs` -/
 def best.member : Prop :=
-  ∀ f : Int → Int → Bool,
-  ∀ xs : List Int,
+  ∀ T : Type,
+  ∀ f : T → T → Bool,
+  ∀ xs : List T,
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
-  (∀ x : Int,
-    ∀ rest : List Int,
+  (∀ x : T,
+    ∀ rest : List T,
     xs = x :: rest →
     rest = [] →
     x ∈ xs) ∧
-  (∀ x : Int,
-    ∀ rest : List Int,
+  (∀ x : T,
+    ∀ rest : List T,
     xs = x :: rest →
     ¬(rest = []) →
-    ∀ m : Int,
+    ∀ m : T,
     m ∈ rest →
     (∀ x ∈ rest, f x m = true) →
     ∀ c : Bool,
     c = f x m →
     c = true →
     m ∈ xs) ∧
-  (∀ x : Int,
-    ∀ rest : List Int,
+  (∀ x : T,
+    ∀ rest : List T,
     xs = x :: rest →
     ¬(rest = []) →
-    ∀ m : Int,
+    ∀ m : T,
     m ∈ rest →
     (∀ x ∈ rest, f x m = true) →
     ∀ c : Bool,
@@ -629,31 +637,32 @@ def best.member : Prop :=
 
 /-- `best` ensures `upper_bound: ∀ x ∈ xs, f x result` -/
 def best.upper_bound : Prop :=
-  ∀ f : Int → Int → Bool,
-  ∀ xs : List Int,
+  ∀ T : Type,
+  ∀ f : T → T → Bool,
+  ∀ xs : List T,
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
-  (∀ x : Int,
-    ∀ rest : List Int,
+  (∀ x : T,
+    ∀ rest : List T,
     xs = x :: rest →
     rest = [] →
     ∀ x' ∈ xs, f x' x = true) ∧
-  (∀ x : Int,
-    ∀ rest : List Int,
+  (∀ x : T,
+    ∀ rest : List T,
     xs = x :: rest →
     ¬(rest = []) →
-    ∀ m : Int,
+    ∀ m : T,
     m ∈ rest →
     (∀ x ∈ rest, f x m = true) →
     ∀ c : Bool,
     c = f x m →
     c = true →
     ∀ x ∈ xs, f x m = true) ∧
-  (∀ x : Int,
-    ∀ rest : List Int,
+  (∀ x : T,
+    ∀ rest : List T,
     xs = x :: rest →
     ¬(rest = []) →
-    ∀ m : Int,
+    ∀ m : T,
     m ∈ rest →
     (∀ x ∈ rest, f x m = true) →
     ∀ c : Bool,
@@ -663,36 +672,39 @@ def best.upper_bound : Prop :=
 
 /-- `best` calls `best`, which requires `order: transitive f ∧ total f` -/
 def best.calls_best.order : Prop :=
-  ∀ f : Int → Int → Bool,
-  ∀ xs : List Int,
+  ∀ T : Type,
+  ∀ f : T → T → Bool,
+  ∀ xs : List T,
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
-  ∀ x : Int,
-  ∀ rest : List Int,
+  ∀ x : T,
+  ∀ rest : List T,
   xs = x :: rest →
   ¬(rest = []) →
   Predicate.transitive f ∧ Predicate.total f
 
 /-- `best` calls `best`, which requires `nonempty: xs ≠ []` -/
 def best.calls_best.nonempty : Prop :=
-  ∀ f : Int → Int → Bool,
-  ∀ xs : List Int,
+  ∀ T : Type,
+  ∀ f : T → T → Bool,
+  ∀ xs : List T,
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
-  ∀ x : Int,
-  ∀ rest : List Int,
+  ∀ x : T,
+  ∀ rest : List T,
   xs = x :: rest →
   ¬(rest = []) →
   rest ≠ []
 
 /-- `best` calls itself, so `decreases` must be nonnegative, and smaller for the call -/
 def best.decreases : Prop :=
-  ∀ f : Int → Int → Bool,
-  ∀ xs : List Int,
+  ∀ T : Type,
+  ∀ f : T → T → Bool,
+  ∀ xs : List T,
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
-  ∀ x : Int,
-  ∀ rest : List Int,
+  ∀ x : T,
+  ∀ rest : List T,
   xs = x :: rest →
   ¬(rest = []) →
   0 ≤ (xs.length : Int) ∧ (rest.length : Int) < (xs.length : Int)

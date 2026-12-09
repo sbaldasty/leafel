@@ -60,7 +60,8 @@ routine largest (xs : List Int) : Int
        let m := largest rest
        if x ≤ m then m else x
 
-routine nth (xs : List String) (i : Int) : String
+-- `T` can be any type. Nothing here depends on which.
+routine nth {T} (xs : List T) (i : Int) : T
   requires
     in_range: 0 ≤ i ∧ i < length xs
   ensures
@@ -70,15 +71,15 @@ routine nth (xs : List String) (i : Int) : String
      | x :: rest => if i = 0 then x else nth rest (i - 1)
 
 -- Conditions on functions, for use in laws. They never run.
-predicate reflexive (f : Int → Int → Bool) := ∀ x : Int, f x x
+predicate reflexive {T} (f : T → T → Bool) := ∀ x : T, f x x
 
-predicate antisymmetric (f : Int → Int → Bool) :=
-  ∀ x : Int, ∀ y : Int, f x y ∧ f y x → x = y
+predicate antisymmetric {T} (f : T → T → Bool) :=
+  ∀ x : T, ∀ y : T, f x y ∧ f y x → x = y
 
-predicate transitive (f : Int → Int → Bool) :=
-  ∀ x : Int, ∀ y : Int, ∀ z : Int, f x y ∧ f y z → f x z
+predicate transitive {T} (f : T → T → Bool) :=
+  ∀ x : T, ∀ y : T, ∀ z : T, f x y ∧ f y z → f x z
 
-predicate total (f : Int → Int → Bool) := ∀ x : Int, ∀ y : Int, f x y ∨ f y x
+predicate total {T} (f : T → T → Bool) := ∀ x : T, ∀ y : T, f x y ∨ f y x
 
 -- A law can relate several calls, and needs no `ensures` because it sees the body.
 routine le (a b : Int) : Bool
@@ -110,8 +111,9 @@ routine greatest (xs : List Int) : Int
        let m := greatest rest
        if le x m then m else x
 
--- The comparator can be a parameter. All that is known about it is what `requires` says.
-routine best (f : Int → Int → Bool) (xs : List Int) : Int
+-- The comparator can be a parameter. All that is known about it is what `requires` says,
+-- and that is all `best` has to know about `T`.
+routine best {T} (f : T → T → Bool) (xs : List T) : T
   requires
     order: transitive f ∧ total f
     nonempty: xs ≠ []
@@ -133,7 +135,7 @@ routine ge (a b : Int) : Bool
     total: total ge
   := a ≥ b
 
--- `best` requires an order, and the laws of `ge` say that it is one.
+-- `best` requires an order, and the laws of `ge` say that it is one. Here `T` is `Int`.
 routine smallest (xs : List Int) : Int
   requires
     nonempty: xs ≠ []

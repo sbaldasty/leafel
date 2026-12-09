@@ -19,12 +19,13 @@ namespace Leafel
 private def Op.lean : Op → String
   | .add => "+" | .sub => "-" | .mul => "*" | .div => "/" | .mod => "%" | .append => "++"
   | .cons => "::" | .eq => "=" | .ne => "≠" | .lt => "<" | .le => "≤" | .gt => ">" | .ge => "≥"
+  | .same => "=" | .notSame => "≠"
   | .mem => "∈" | .and => "∧" | .or => "∨" | .imp => "→"
 
 /-- Lean's precedences: of the operator, and required of each operand. -/
 private def Op.prec : Op → Nat × Nat × Nat
   | .imp => (25, 26, 25) | .or => (30, 31, 30) | .and => (35, 36, 35)
-  | .eq | .ne | .lt | .le | .gt | .ge | .mem => (50, 51, 51)
+  | .eq | .ne | .same | .notSame | .lt | .le | .gt | .ge | .mem => (50, 51, 51)
   | .append => (65, 65, 66) | .cons => (67, 68, 67)
   | .add | .sub => (65, 65, 66) | .mul | .div | .mod => (70, 70, 71)
 
@@ -75,7 +76,7 @@ partial def Pure.prop (prec : Nat := 0) (e : Pure) : String :=
   | .bool b => if b then "True" else "False"
   | .not a => paren (prec > 1023) s!"¬{a.prop 1024}"
   -- Predicates have a namespace of their own, because a law may share a predicate's name.
-  | .holds p args => paren (prec > 1023) (" ".intercalate (s!"Predicate.{p}" :: args.map (·.term 1024)))
+  | .holds p args => paren (prec > 1023) (" ".intercalate (s!"Predicate.{p}" :: args.map (·.typed 1024)))
   | .quant all x over body =>
     let range := match over with
       | .inl t => s!" : {t.lean}"
@@ -96,6 +97,11 @@ partial def Pure.prop (prec : Nat := 0) (e : Pure) : String :=
   | e => paren (prec > 50) s!"{e.term 51} = true"
 
 end
+
+/-- Declare type parameters. Lean works out what they stand for. -/
+private def typeBinders (types : List String) : List String := types.map fun x => s!"\{{x} : Type}"
+
+private def Signature.typeNames (sig : Signature) : List String := sig.types.flatMap (·.vars)
 
 private def binders (xs : List (String × Ty)) : String :=
   " ".intercalate (xs.map fun (x, t) => s!"({x} : {t.lean})")
@@ -135,7 +141,9 @@ calls. Only `leafel eval` does that, and only for the expression itself. -/
 private partial def Core.code (who : String) (test : Bool := false) : Core → Array String
   | .ret _ p => #[s!"pure {p.term 1024}"]
   | .call _ x f args k =>
-    let call := applied f.code (args.map (·.term 1024))
+    -- In a call to a generic routine, the arguments have to say what their types are.
+    let generic := match f with | .routine sig => !sig.types.isEmpty | _ => false
+    let call := applied f.code (args.map fun a => if generic then a.typed 1024 else a.term 1024)
     let (before, after) : Array String × Array String := match test, f with
       | true, .routine sig =>
         let σ := (sig.params.map fun (p, _) => p).zip args
@@ -162,7 +170,7 @@ private def codeTy (t : Ty) : String :=
 
 private def CheckedRoutine.code (r : CheckedRoutine) : Array String :=
   let sig := r.sig
-  #[s!"def {applied sig.name (sig.params.map fun (x, t) => s!"({x} : {codeTy t})")} : {runTy sig.result} := do"] ++
+  #[s!"def {applied sig.name (typeBinders sig.typeNames ++ sig.params.map fun (x, t) => s!"({x} : {codeTy t})")} : {runTy sig.result} := do"] ++
   indent (r.body.code sig.name) ++ (if r.recursive then #["partial_fixpoint"] else #[])
 
 /-! ## Theorems -/
@@ -197,6 +205,7 @@ structure Obligation where
 
 /-- What is known at a point in a routine. -/
 private inductive Known where
+  | type (x : String)
   | var (x : String) (t : Ty)
   | fact (name : String) (prop : String)
 
@@ -224,7 +233,7 @@ private def equation (x : String) (p : Pure) : String := s!"{x} = {p.term 51}"
 private def freshFact (p : String) : G Known := modifyGet fun (os, n) => (.fact s!"h'{n + 1}" p, os, n + 1)
 
 private def Known.name : Known → String
-  | .var x _ | .fact x _ => x
+  | .type x | .var x _ | .fact x _ => x
 
 /-- What is known, as the premises of a theorem. -/
 private def premises (known : List Known) : List String :=
@@ -232,6 +241,7 @@ private def premises (known : List Known) : List String :=
     | .var x t :: .var y t' :: rest =>
       if t == t' then go (names ++ [x]) (.var y t' :: rest) else binder (names ++ [x]) t :: go [] (.var y t' :: rest)
     | .var x t :: rest => binder (names ++ [x]) t :: go [] rest
+    | .type x :: rest => s!"∀ {x} : Type," :: go [] rest
     | .fact _ p :: rest => s!"{p} →" :: go [] rest
     | [] => []
   go [] known
@@ -469,7 +479,7 @@ private def oblige (r : CheckedRoutine) (name : String) (kind : Kind) (clausePos
     G String := do
   let (os, n) ← get
   let name := s!"{r.sig.name}.{name}"
-  let (common, here) := known.toList.splitAt (r.sig.params.length + r.sig.requires.length)
+  let (common, here) := known.toList.splitAt (r.sig.types.length + r.sig.params.length + r.sig.requires.length)
   let i := (os.findIdx? (·.name == name)).getD os.size
   let o := os[i]?.getD { routine := r.sig.name, name, kind, pos := clausePos, description,
                          common := premises ((← read) ++ common), paths := #[] }
@@ -533,7 +543,7 @@ private partial def walk (module : String) (r : CheckedRoutine) (known : Array K
     let value := (Callee.routine sig).value args
     let passed := args
     let args := args.map fun a => (a.real module).term 1024
-    let mut callee := s!"c'{sig.name}"
+    let mut callee := applied s!"c'{sig.name}" (sig.types.map fun t => paren (t matches .list _) t.lean)
     if sig.name == r.sig.name then
       let m := r.sig.decreases.get!
       let smaller ← oblige r "decreases" .decreases r.decreasesPos
@@ -573,7 +583,7 @@ private def postcondition (module : String) (sig : Signature) : String :=
 /-- `∀ params, requires → ... →` the routine returns a result satisfying `ensures`. -/
 private def CheckedRoutine.correct (module : String) (r : CheckedRoutine) : Array String :=
   let sig := r.sig
-  (premises (sig.params.map (fun (x, t) => .var x t) ++
+  (premises (sig.typeNames.map .type ++ sig.params.map (fun (x, t) => .var x t) ++
     sig.requires.map fun p => .fact "" ((p.prop.real module).prop 26))).toArray ++
   #[s!"∃ result, {sig.run module} = pure result ∧ {postcondition module sig}"]
 
@@ -583,11 +593,12 @@ private def CheckedRoutine.prove (module : String) (rs : List CheckedRoutine) (r
     Array Obligation × Array String :=
   let sig := r.sig
   let ss := r.subjects rs
-  let setup := ss.toArray.flatMap (·.establish module)
+  let setup := ss.toArray.flatMap (·.establish module) ++
+    if sig.types.isEmpty then #[] else #[applied "intro" sig.typeNames]
   let self := s!"{module}.{sig.name}"
   let go : G (Array String) := do
     let pres ← sig.requires.mapM fun p => freshFact (p.prop.prop 26)
-    let known := (sig.params.map fun (x, t) => Known.var x t) ++ pres
+    let known := sig.typeNames.map .type ++ (sig.params.map fun (x, t) => Known.var x t) ++ pres
     let body ← walk module r known.toArray r.body fun known pos p => do
       let proofs ← sig.ensures.mapM fun q =>
         oblige r q.name .ensures q.pos s!"`{sig.name}` ensures `{q.text}`" pos "this result" known
@@ -601,7 +612,7 @@ private def CheckedRoutine.prove (module : String) (rs : List CheckedRoutine) (r
     -- Split each theorem into its paths.
     let split := (← get).1.map fun o =>
       let parts := (List.range o.paths.size).map fun i => o.pathHyp (i + 1)
-      s!"have {tuple parts} := {applied o.hyp (ss.flatMap (·.args module) ++ xs ++ hs)}"
+      s!"have {tuple parts} := {applied o.hyp (ss.flatMap (·.args module) ++ sig.typeNames ++ xs ++ hs)}"
     let steps := split ++ #[s!"unfold {self}"] ++ body
     let some m := if r.recursive then sig.decreases else none
       | return setup ++ (if (xs ++ hs).isEmpty then #[] else #[applied "intro" (xs ++ hs)]) ++
@@ -664,7 +675,7 @@ private def statement (doc name : String) (body : Array String) : String :=
   lines <| #[s!"/-- {doc.replace "-/" "- /"} -/", s!"def {name} : Prop :="] ++ indent body
 
 private def CheckedPredicate.lean (p : CheckedPredicate) : String :=
-  lines #[s!"abbrev Predicate.{p.name} {binders p.params} : Prop :=", s!"  {p.body.prop}"]
+  lines #[s!"abbrev {applied s!"Predicate.{p.name}" (typeBinders p.types)} {binders p.params} : Prop :=", s!"  {p.body.prop}"]
 
 def generate (module : String) (source : CheckedFile) : Output := Id.run do
   let rs := source.routines

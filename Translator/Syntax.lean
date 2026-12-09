@@ -16,11 +16,15 @@ inductive Ty where
   | list (elem : Ty)
   /-- The type of a parameter that is a function. Such a function takes no functions itself. -/
   | fn (arg result : Ty)
+  /-- A type parameter. It never stands for the type of a function. -/
+  | var (name : String)
   deriving Inhabited, BEq, Repr
 
 inductive Op where
   | add | sub | mul | div | mod | append | cons
   | eq | ne | lt | le | gt | ge | mem
+  /-- `=` and `≠` between values whose type is a type parameter. -/
+  | same | notSame
   | and | or | imp
   deriving Inhabited, BEq, Repr
 
@@ -64,6 +68,8 @@ structure Clause where
 structure Routine where
   pos : Pos
   name : String
+  /-- The type parameters. -/
+  types : List (Pos × String)
   params : List (Pos × String × Ty)
   result : Ty
   requires : List Clause
@@ -78,6 +84,8 @@ structure Routine where
 structure Predicate where
   pos : Pos
   name : String
+  /-- The type parameters. -/
+  types : List (Pos × String)
   params : List (Pos × String × Ty)
   body : Expr
   deriving Inhabited
@@ -109,7 +117,7 @@ private def keywords := ["routine", "predicate", "requires", "ensures", "satisfi
 private def symbols : List (String × String) := [
   ("==>", "→"), (":=", ":="), ("=>", "=>"), ("::", "::"), ("++", "++"), ("<=", "≤"), (">=", "≥"),
   ("!=", "≠"), ("->", "→"), ("≤", "≤"), ("≥", "≥"), ("≠", "≠"), ("→", "→"), ("∧", "∧"), ("∨", "∨"),
-  ("¬", "¬"), ("∈", "∈"), ("∀", "∀"), ("∃", "∃"), ("(", "("), (")", ")"), ("[", "["), ("]", "]"),
+  ("¬", "¬"), ("∈", "∈"), ("∀", "∀"), ("∃", "∃"), ("(", "("), (")", ")"), ("[", "["), ("]", "]"), ("{", "{"), ("}", "}"),
   (",", ","), (";", ";"), (":", ":"), ("|", "|"), ("=", "="), ("<", "<"), (">", ">"), ("+", "+"),
   ("-", "-"), ("*", "*"), ("/", "/"), ("%", "%")]
 
@@ -182,6 +190,8 @@ private structure Ctx where
   toks : Array Token
   /-- The columns of the cases of each `match` that we are inside. -/
   columns : List Nat := []
+  /-- The type parameters in scope. -/
+  types : List String := []
 
 private abbrev P := ReaderT Ctx (StateT Nat (Except SourceError))
 
@@ -225,6 +235,11 @@ private partial def type : P Ty := do
   | .ident "Bool" => advance; return .bool
   | .ident "String" => advance; return .string
   | .ident "List" => advance; return .list (← type)
+  | .ident x =>
+    if (← read).types.contains x then advance; return .var x
+    if x.front.isUpper then
+      throw ⟨(← peek).pos, s!"unknown type `{x}` (a type parameter must be declared, as in `routine f \{{x}} ...`)"⟩
+    failHere "a type (`Int`, `Bool`, `String` or `List ...`)"
   | _ => failHere "a type (`Int`, `Bool`, `String` or `List ...`)"
 
 /-- The type of a parameter or a quantified variable, which may be a function. -/
@@ -402,6 +417,14 @@ private def block (keyword : String) : P (List Clause) := do
     discard <| accept ";"
   return clauses
 
+/-- Type parameters, as in `{T U}`. -/
+private def typeParameters : P (List (Pos × String)) := do
+  unless ← accept "{" do return []
+  let mut types := [← ident "a type parameter"]
+  while (← peek).tok != .sym "}" do types := types ++ [← ident "a type parameter or `}`"]
+  advance
+  return types
+
 private def parameters (type : P Ty) : P (List (Pos × String × Ty)) := do
   let mut params := []
   while ← accept "(" do
@@ -417,14 +440,18 @@ private def predicate : P Predicate := do
   let pos := (← peek).pos
   expect "predicate"
   let (_, name) ← ident "a predicate name"
-  let params ← parameters paramType
-  expect ":="
-  return { pos, name, params, body := ← expr }
+  let types ← typeParameters
+  withReader ({ · with types := types.map (·.2) }) do
+    let params ← parameters paramType
+    expect ":="
+    return { pos, name, types, params, body := ← expr }
 
 private def routine : P Routine := do
   let pos := (← peek).pos
   expect "routine"
   let (_, name) ← ident "a routine name"
+  let types ← typeParameters
+  withReader ({ · with types := types.map (·.2) }) do
   let params ← parameters paramType
   expect ":"
   let result ← type
@@ -438,7 +465,7 @@ private def routine : P Routine := do
     if t.first && decreases.isNone && !(requires ++ ensures ++ satisfies).isEmpty && !(t.tok matches .sym _ | .eof) then
       throw ⟨t.pos, "this needs a name, as in `positive: x > 0`"⟩
     failHere "`requires`, `ensures`, `satisfies`, `decreases` (in that order, and once each) or `:=`"
-  return { pos, name, params, result, requires, ensures, satisfies, decreases, body := ← expr }
+  return { pos, name, types, params, result, requires, ensures, satisfies, decreases, body := ← expr }
 
 private partial def decls : P (List Decl) := do
   match (← peek).tok with

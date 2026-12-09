@@ -30,7 +30,7 @@
     { "name": "constant.language.leafel", "match": "\\b(true|false)\\b" },
     { "name": "variable.language.leafel", "match": "\\bresult\\b" },
     { "name": "support.function.leafel", "match": "\\blength\\b" },
-    { "name": "support.type.leafel", "match": "\\b(Int|Bool|String|List)\\b" },
+    { "name": "support.type.leafel", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },
     { "name": "constant.numeric.leafel", "match": "\\b[0-9]+\\b" },
     { "name": "keyword.operator.leafel", "match": ":=|==>|=>|->|::|\\+\\+|<=|>=|!=|[≤≥≠→∧∨¬∈∀∃=<>+\\-*/%|]" }
   ]
