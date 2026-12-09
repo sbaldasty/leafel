@@ -172,6 +172,8 @@ To install it, run `npx @vscode/vsce package --allow-missing-repository --skip-l
   it, or asks which one when there are several, such as beside a routine.
 - Hovering over a clause shows its Lean theorem, with a link to the proof. If there is no
   proof yet, the link begins one.
+- Ctrl-clicking a routine or predicate, or `Go to Definition` (F12), goes to where it is
+  declared. This works without checking, and in untrusted workspaces too.
 - The line above each routine lists its theorems. The status bar counts verified routines.
 - The command palette has `Leafel: Prove What Can Be Proved Automatically` and
   `Leafel: Verify Project`.

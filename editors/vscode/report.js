@@ -83,4 +83,37 @@ function findProof(text, theorem) {
 const proofStub = theorem =>
   `\ntheorem ${theorem}.proof : ${theorem} := by\n  leafel_paths\n  all_goals sorry\n`
 
-module.exports = { character, findProof, mark, marks, places, problem, proofStub, restOfLine, summary, theoremsAt, wordAt }
+// The names that the start of a declaration binds: its parameters, and the
+// variables of `let`, `∀`, `∃` and `match`. Comments are left out.
+function bound(declaration) {
+  const code = declaration.replace(/--.*$/gm, '')
+  const names = new Set()
+  for (const [, ps] of code.matchAll(/\(([\w\s]+):/g)) ps.split(/\s+/).forEach(x => names.add(x))
+  for (const [, x] of code.matchAll(/(?:\blet|∀|∃|\bforall|\bexists)\s+(\w+)/g)) names.add(x)
+  for (const [, x, xs] of code.matchAll(/\|\s*(\w+)\s*::\s*(\w+)/g)) names.add(x).add(xs)
+  return names
+}
+
+// Where the routine or predicate named at an offset of a source file is declared, as
+// the offset of its name, or -1. A variable of the same name hides it, and a clause's
+// name isn't a use of it.
+function definitionAt(text, offset) {
+  let start = offset
+  while (start > 0 && /\w/.test(text[start - 1])) start--
+  const name = /^[A-Za-z_]\w*/.exec(text.slice(start))?.[0]
+  if (!name || start + name.length < offset) return -1
+  if (/^\s*:(?![:=])/.test(text.slice(start + name.length))) return -1
+  const declarations = [...text.matchAll(/^[^\S\n]*(?:routine|predicate)\s+(\w+)/gm)]
+  const declaration = declarations.find(d => d[1] === name)
+  if (!declaration) return -1
+  const at = declaration.index + declaration[0].length - name.length
+  // As far as the end of the line, to see `count` bind `total` in `(total count : Int)`.
+  const end = text.indexOf('\n', start)
+  const around = declarations.filter(d => d.index <= start).pop()
+  if (at !== start && around && bound(text.slice(around.index, end < 0 ? text.length : end)).has(name)) return -1
+  return at
+}
+
+module.exports = {
+  character, definitionAt, findProof, mark, marks, places, problem, proofStub, restOfLine, summary, theoremsAt, wordAt
+}

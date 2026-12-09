@@ -8,6 +8,16 @@ async function tests() {
   assert.deepStrictEqual(report.restOfLine('  a: s = "😀 -- x" ∧ y  -- why', 3), [2, 22])
   assert.strictEqual(report.character('"😀" x', 5), 5)
   assert.strictEqual(report.findProof('theorem A.b.c.proof : x\ntheorem A.b.proof : y', 'A.b'), 24)
+  const declared = 'predicate total {T} (f : T → T → Bool) := ∀ x : T, f x x\n' +
+    'routine g (x : Int) : Bool\n  satisfies\n    total: total g\n  := x > 0\n' +
+    'routine h (total count : Int) : Int := let n := total; n\n'
+  const definitionOf = (needle, k = 1) => report.definitionAt(declared, declared.indexOf(needle) + k)
+  assert.strictEqual(definitionOf('total g'), 10)
+  assert.strictEqual(definitionOf('total g', 5), 10)
+  assert.strictEqual(definitionOf('total:'), -1)
+  assert.strictEqual(definitionOf('total count'), -1)
+  assert.strictEqual(definitionOf('total; n'), -1)
+  assert.strictEqual(definitionOf('f x x'), -1)
 
   const root = vscode.workspace.workspaceFolders[0].uri.fsPath
   const source = path.join(root, 'src', 'Demo.leafel')
@@ -42,6 +52,16 @@ async function tests() {
   const hovers = await vscode.commands.executeCommand('vscode.executeHoverProvider', document.uri, clause)
   const hover = hovers.flatMap(h => h.contents.map(c => c.value)).join('\n')
   assert(hover.includes('**Proved**') && hover.includes('a % r_2 = 0'), hover)
+
+  // A routine or predicate that is used leads to where it is declared.
+  const definitions = async needle => {
+    const at = document.positionAt(document.getText().indexOf(needle) + 1)
+    const found = await vscode.commands.executeCommand('vscode.executeDefinitionProvider', document.uri, at)
+    return found.map(d => document.lineAt((d.targetRange ?? d.range).start).text.trim().split(' (')[0])
+  }
+  assert.deepStrictEqual(await definitions('abs (x - y)'), ['routine abs'])
+  assert.deepStrictEqual(await definitions('transitive f ∧'), ['predicate transitive {T}'])
+  assert.deepStrictEqual(await definitions('transitive: transitive ge'), [])
 
   // Breaking the code breaks the proof, and what relies on it.
   await change('if x < 0 then -x', 'if x < 5 then -x')

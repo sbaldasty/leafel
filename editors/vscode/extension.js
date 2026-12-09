@@ -236,6 +236,16 @@ const hovers = {
   }
 }
 
+/** Going to where a routine or predicate is declared. Source files don't import each other. */
+const definitions = {
+  provideDefinition(document, position) {
+    const at = report.definitionAt(document.getText(), document.offsetAt(position))
+    if (at < 0) return undefined
+    const start = document.positionAt(at)
+    return new vscode.Location(document.uri, document.getWordRangeAtPosition(start) ?? start)
+  }
+}
+
 const fixes = {
   provideCodeActions(document, range, context) {
     return context.diagnostics.filter(d => d.source === 'leafel' && d.code).flatMap(d => {
@@ -336,6 +346,7 @@ exports.activate = context => {
     vscode.window.onDidChangeActiveTextEditor(() => { showStatusBar(); showMarkedLines() }),
     vscode.languages.registerCodeLensProvider('leafel', lenses),
     vscode.languages.registerHoverProvider('leafel', hovers),
+    vscode.languages.registerDefinitionProvider('leafel', definitions),
     vscode.languages.registerCodeActionsProvider('leafel', fixes),
     vscode.commands.registerCommand('leafel.check', () => onProject(p => p.refresh('gen'))),
     vscode.commands.registerCommand('leafel.prove', () => onProject(prove)),
