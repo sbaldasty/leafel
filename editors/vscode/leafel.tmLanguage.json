@@ -17,15 +17,22 @@
       }
     },
     {
+      "match": "\\b(record)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "keyword.other.leafel" },
+        "2": { "name": "entity.name.type.leafel" }
+      }
+    },
+    {
       "comment": "The name of a clause",
-      "match": "(?:^\\s*|\\b(requires|ensures|satisfies|assert)\\s+|(;)\\s*)([A-Za-z_][A-Za-z0-9_]*)\\s*(?=:(?![:=]))",
+      "match": "(?:^\\s*|\\b(requires|ensures|satisfies|invariant|assert)\\s+|(;)\\s*)([A-Za-z_][A-Za-z0-9_]*)\\s*(?=:(?![:=]))",
       "captures": {
         "1": { "name": "keyword.control.leafel" },
         "2": { "name": "punctuation.separator.leafel" },
         "3": { "name": "entity.name.tag.leafel" }
       }
     },
-    { "name": "keyword.control.leafel", "match": "\\b(requires|ensures|satisfies|assert|if|then|else|let|match|with)\\b" },
+    { "name": "keyword.control.leafel", "match": "\\b(requires|ensures|satisfies|invariant|assert|if|then|else|let|match|with)\\b" },
     { "name": "keyword.operator.word.leafel", "match": "\\b(and|or|not|in|forall|exists)\\b" },
     { "name": "constant.language.leafel", "match": "\\b(true|false)\\b" },
     { "name": "variable.language.leafel", "match": "\\bresult\\b" },

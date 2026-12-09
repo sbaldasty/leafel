@@ -236,7 +236,7 @@ const hovers = {
   }
 }
 
-/** Going to where a routine or predicate is declared. Source files don't import each other. */
+/** Going to where a routine, predicate or record is declared. Source files don't import each other. */
 const definitions = {
   provideDefinition(document, position) {
     const at = report.definitionAt(document.getText(), document.offsetAt(position))

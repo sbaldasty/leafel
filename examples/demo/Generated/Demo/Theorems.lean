@@ -337,11 +337,12 @@ def largest.terminates : Prop :=
 
 /-- `nth` returns a result, and the result satisfies its contract. -/
 def nth.Correct : Prop :=
-  ∀ (T : Type) [Nonempty T],
+  ∀ (T : Type) [Nonempty T] [Leafel.Valid T],
   ∀ xs : List T,
   ∀ i : Int,
+  (∀ x ∈ xs, Leafel.valid x) →
   0 ≤ i ∧ i < (xs.length : Int) →
-  ∃ result, Demo.nth xs i = pure result ∧ result ∈ xs
+  ∃ result, Demo.nth xs i = pure result ∧ Leafel.valid result ∧ result ∈ xs
 
 /-- `nth` omits the case `[]`, so it must be impossible -/
 def nth.omits.nil : Prop :=
@@ -593,12 +594,13 @@ noncomputable abbrev best.Value {T : Type} [Nonempty T] (f : T → T → Bool) (
 
 /-- `best` returns a result, and the result satisfies its contract. -/
 def best.Correct : Prop :=
-  ∀ (T : Type) [Nonempty T],
+  ∀ (T : Type) [Nonempty T] [Leafel.Valid T],
   ∀ f : T → T → Bool,
   ∀ xs : List T,
+  (∀ x ∈ xs, Leafel.valid x) →
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
-  ∃ result, Demo.best (fun x'1 x'2 => pure (f x'1 x'2)) xs = pure result ∧ result ∈ xs ∧ (∀ x ∈ xs, f x result = true)
+  ∃ result, Demo.best (fun x'1 x'2 => pure (f x'1 x'2)) xs = pure result ∧ Leafel.valid result ∧ result ∈ xs ∧ (∀ x ∈ xs, f x result = true)
 
 /-- `best` omits the case `[]`, so it must be impossible -/
 def best.omits.nil : Prop :=
@@ -812,5 +814,62 @@ def smallest.single : Prop :=
   (∀ xs : List Int, xs ≠ [] → smallest xs = best ge xs) →
   (∀ xs : List Int, xs ≠ [] → ∀ x ∈ xs, smallest xs ≤ x) →
   ∀ x : Int, ([x] : List Int) ≠ ([] : List Int) → smallest ([x] : List Int) = x
+
+/-- `widen` returns a result, and the result satisfies its contract. -/
+def widen.Correct : Prop :=
+  ∀ r : Range,
+  ∀ d : Int,
+  r.low ≤ r.high →
+  d ≥ 0 →
+  ∃ result, Demo.widen r d = pure result ∧ result.low ≤ result.high ∧ (result.low ≤ r.low ∧ r.high ≤ result.high)
+
+/-- `widen` makes a `Range`, which requires `ordered: low ≤ high` -/
+def widen.makes_Range.ordered : Prop :=
+  ∀ r : Range,
+  ∀ d : Int,
+  r.low ≤ r.high →
+  d ≥ 0 →
+  r.low - d ≤ r.high + d
+
+/-- `widen` ensures `contains: result.low ≤ r.low ∧ r.high ≤ result.high` -/
+def widen.contains : Prop :=
+  ∀ r : Range,
+  ∀ d : Int,
+  r.low ≤ r.high →
+  d ≥ 0 →
+  ∀ range : Range,
+  range = Range.mk (r.low - d) (r.high + d) →
+  range.low ≤ range.high →
+  range.low ≤ r.low ∧ r.high ≤ range.high
+
+/-- `width` returns a result, and the result satisfies its contract. -/
+def width.Correct : Prop :=
+  ∀ rs : List Range,
+  ∀ i : Int,
+  (∀ x ∈ rs, x.low ≤ x.high) →
+  0 ≤ i ∧ i < (rs.length : Int) →
+  ∃ result, Demo.width rs i = pure result ∧ result ≥ 0
+
+/-- `width` calls `nth`, which requires `in_range: 0 ≤ i ∧ i < length xs` -/
+def width.calls_nth.in_range : Prop :=
+  ∀ rs : List Range,
+  ∀ i : Int,
+  (∀ x ∈ rs, x.low ≤ x.high) →
+  0 ≤ i ∧ i < (rs.length : Int) →
+  0 ≤ i ∧ i < (rs.length : Int)
+
+/-- `width` ensures `nonnegative: result ≥ 0` -/
+def width.nonnegative : Prop :=
+  ∀ rs : List Range,
+  ∀ i : Int,
+  (∀ x ∈ rs, x.low ≤ x.high) →
+  0 ≤ i ∧ i < (rs.length : Int) →
+  ∀ r : Range,
+  r.low ≤ r.high →
+  r ∈ rs →
+  r.high - r.low ≥ 0
+
+/-- What it takes for a `Range` to be valid. -/
+noncomputable instance : Leafel.Valid Range := ⟨fun x => x.low ≤ x.high⟩
 
 end Demo

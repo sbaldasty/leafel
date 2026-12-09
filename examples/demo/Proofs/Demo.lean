@@ -163,3 +163,15 @@ theorem Demo.best.omits.nil.proof : Demo.best.omits.nil := by
 
 theorem Demo.smallest.single.proof : Demo.smallest.single := by
   leafel_auto
+
+theorem Demo.widen.makes_Range.ordered.proof : Demo.widen.makes_Range.ordered := by
+  leafel_auto
+
+theorem Demo.widen.contains.proof : Demo.widen.contains := by
+  leafel_auto
+
+theorem Demo.width.calls_nth.in_range.proof : Demo.width.calls_nth.in_range := by
+  leafel_auto
+
+theorem Demo.width.nonnegative.proof : Demo.width.nonnegative := by
+  leafel_auto

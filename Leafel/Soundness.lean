@@ -122,6 +122,32 @@ theorem list {m : List α → Run β} {v : List α → β} (xs : List α) (hn : 
 
 end Yields
 
+/-! What makes values valid. The soundness proofs build validity from these, following the
+shape of each value. `P` is always given, as what validity means for the elements. -/
+
+theorem valid_nil {α : Type} {P : α → Prop} : ∀ x ∈ ([] : List α), P x := by simp
+
+theorem valid_cons {α : Type} {P : α → Prop} {a : α} {as : List α} (ha : P a) (has : ∀ x ∈ as, P x) :
+    ∀ x ∈ a :: as, P x := by
+  simp only [List.mem_cons, forall_eq_or_imp]; exact ⟨ha, has⟩
+
+theorem valid_append {α : Type} {P : α → Prop} {as bs : List α} (ha : ∀ x ∈ as, P x) (hb : ∀ x ∈ bs, P x) :
+    ∀ x ∈ as ++ bs, P x := by
+  simp only [List.mem_append]; rintro x (h | h) <;> simp_all
+
+theorem valid_ite {α : Type} {P : α → Prop} {c : Prop} [Decidable c] {a b : α} (ha : P a) (hb : P b) :
+    P (if c then a else b) := by
+  split <;> assumption
+
+theorem valid_head {α : Type} {P : α → Prop} {xs rest : List α} {x : α} (h : xs = x :: rest)
+    (hv : ∀ y ∈ xs, P y) : P x := hv x (h ▸ List.mem_cons_self)
+
+theorem valid_tail {α : Type} {P : α → Prop} {xs rest : List α} {x : α} (h : xs = x :: rest)
+    (hv : ∀ y ∈ xs, P y) : ∀ y ∈ rest, P y := fun y hy => hv y (h ▸ List.mem_cons_of_mem x hy)
+
+/-- What is equal to a valid value is valid. -/
+theorem valid_eq {α : Type} {P : α → Prop} {x v : α} (h : x = v) (hv : P v) : P x := h ▸ hv
+
 /-- A measure that gets smaller with every call can't get smaller forever. -/
 theorem measure_step {m m' k : Nat} (h : m' < m) (hk : m < k + 1) : m' < k := by omega
 

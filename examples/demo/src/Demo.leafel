@@ -138,3 +138,27 @@ routine smallest (xs : List Int) : Int
   satisfies
     single: ∀ x : Int, smallest [x] = x
   := best ge xs
+
+-- Every `Range` has `low ≤ high`. Whatever makes one has to show that, and every routine
+-- can count on it of the ranges it is given.
+record Range
+  low : Int
+  high : Int
+  invariant
+    ordered: low ≤ high
+
+routine widen (r : Range) (d : Int) : Range
+  requires
+    nonnegative: d ≥ 0
+  ensures
+    contains: result.low ≤ r.low ∧ r.high ≤ result.high
+  := { r with low := r.low - d, high := r.high + d }
+
+-- `nth` knows nothing of ranges, but what it returns from a list of them is one.
+routine width (rs : List Range) (i : Int) : Int
+  requires
+    in_range: 0 ≤ i ∧ i < length rs
+  ensures
+    nonnegative: result ≥ 0
+  := let r := nth rs i
+     r.high - r.low

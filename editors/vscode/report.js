@@ -103,7 +103,7 @@ function definitionAt(text, offset) {
   const name = /^[A-Za-z_]\w*/.exec(text.slice(start))?.[0]
   if (!name || start + name.length < offset) return -1
   if (/^\s*:(?![:=])/.test(text.slice(start + name.length))) return -1
-  const declarations = [...text.matchAll(/^[^\S\n]*(?:routine|predicate)\s+(\w+)/gm)]
+  const declarations = [...text.matchAll(/^[^\S\n]*(?:routine|predicate|record)\s+(\w+)/gm)]
   const declaration = declarations.find(d => d[1] === name)
   if (!declaration) return -1
   const at = declaration.index + declaration[0].length - name.length

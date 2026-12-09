@@ -18,6 +18,9 @@ async function tests() {
   assert.strictEqual(definitionOf('total count'), -1)
   assert.strictEqual(definitionOf('total; n'), -1)
   assert.strictEqual(definitionOf('f x x'), -1)
+  const record = 'record Range\n  low high : Int\nroutine w (r : Range) : Int := r.high - r.low\n'
+  assert.strictEqual(report.definitionAt(record, record.indexOf(': Range') + 3), 7)
+  assert.strictEqual(report.definitionAt(record, record.indexOf('low')), -1)
 
   const root = vscode.workspace.workspaceFolders[0].uri.fsPath
   const source = path.join(root, 'src', 'Demo.leafel')
@@ -44,7 +47,7 @@ async function tests() {
   // Opening the file checks it.
   await project.queue
   assert.strictEqual(project.failure, undefined)
-  assert.deepStrictEqual(await lenses(), Array(14).fill('✓ verified'))
+  assert.deepStrictEqual(await lenses(), Array(16).fill('✓ verified'))
   assert.deepStrictEqual(problems(), [])
 
   // Hovering over a clause shows its theorem.

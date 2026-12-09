@@ -42,6 +42,23 @@ routine best {T} (f : T → T → Bool) (xs : List T) : T
 
 Calling `best le xs` requires a proof that `le` is an order, and its laws say so.
 
+A record can have an invariant, which every value of it satisfies:
+
+```
+record Range
+  low : Int
+  high : Int
+  invariant
+    ordered: low ≤ high
+
+routine widen (r : Range) (d : Int) : Range
+  requires
+    nonnegative: d ≥ 0
+  := { r with low := r.low - d, high := r.high + d }
+```
+
+`widen` can count on `r.low ≤ r.high`, and has to show it of the range it makes.
+
 ## A project
 
 `examples/demo` is one. All of this belongs in its repository:
@@ -81,6 +98,7 @@ Every clause has a name, and the theorems take their names from the clauses:
 | `Demo.gcd.calls_gcd.nonnegative` | every call to `gcd` inside `gcd` meets its `nonnegative` |
 | `Demo.gcd.calls_mod.nonzero` | every `%` inside `gcd` has a nonzero divisor (`calls_div` for `/`) |
 | `Demo.best.omits.nil` | the case `[]`, which a `match` in `best` omits, is impossible (`omits.cons` for `x :: rest`) |
+| `Demo.widen.makes_Range.ordered` | every `Range` that `widen` makes satisfies `ordered` |
 | `Demo.le.transitive` | `le` satisfies its law `transitive` |
 | `Demo.gcd.terminates` | some measure of the arguments gets smaller whenever `gcd` calls itself |
 
@@ -94,7 +112,7 @@ end of `examples/demo/Proofs/Demo.lean`.
 
 ## The language
 
-- Types: `Int`, `Bool`, `String` and `List T`. Type errors are reported at once, and
+- Types: `Int`, `Bool`, `String`, `List T` and records. Type errors are reported at once, and
   a program with type errors doesn't run. Anything finer is a contract: there are no
   natural numbers, only `requires n ≥ 0`.
 - Expressions: `if`, `let x := e`, `match xs with | [] => a | x :: rest => b`,
@@ -142,6 +160,24 @@ end of `examples/demo/Proofs/Demo.lean`.
   pass it a function and say in `requires` what that does.
 - A generic routine can only call itself with the types it was given. Passed as an
   argument, as in `map same xs`, it gets its types from what is known of the others.
+- A `record` lists its fields, as in `low high : Int`, and then may have an `invariant` of
+  `name: condition` clauses about them. Records are declared before they are used, and
+  can contain other records and lists of them, but not themselves.
+- `Range { low := 1, high := 2 }` makes a record, `r.low` is a field, and
+  `{ r with low := 3 }` is a copy with some fields changed. Code can compare records
+  with `=`.
+- Every record satisfies its invariant, and so does every record inside a value. Making
+  one has to prove that, once for each clause, and everything else can count on it: what
+  a routine is given, what its calls return, and the values that contracts and laws
+  quantify over. So a theorem has `r.low ≤ r.high` among its premises for a parameter
+  `r : Range`, and `∀ x ∈ rs, x.low ≤ x.high` for `rs : List Range`.
+- An invariant can use predicates, and call routines defined before the record that have
+  no `requires`. Then the theorems know those routines by their contracts and laws, and a
+  routine that uses the record relies on them being correct.
+- A type parameter can stand for a record. What a generic routine returns from valid
+  values is valid, and the generated proofs show that: nothing about it has to be proved.
+- A routine that takes a record with an invariant can't be the argument of another, just
+  as one with a `requires` can't, since whatever calls it wouldn't know to keep to it.
 - Dividing requires a nonzero divisor. In contracts, `x / 0` is `0` and `x % 0` is `x`,
   as in Lean.
 - Contracts may also use `∀ x ∈ xs, p` and `∀ x : Int, p` (and `∃`).
@@ -151,8 +187,8 @@ end of `examples/demo/Proofs/Demo.lean`.
 Programs don't test their contracts, so one that isn't proved can return wrong answers.
 It stops with a message only if it divides by zero or needs a case that a `match` omits.
 
-`leafel eval` does test the contracts of the calls in the expression you give it, though
-not of the calls that those make. It can't test contracts that quantify over a whole type,
+`leafel eval` does test the contracts of the calls in the expression you give it, and the
+invariants of the records it makes, though not of the calls that those make. It can't test contracts that quantify over a whole type,
 call routines or functions, or use predicates, and it never tests laws.
 
 ## VSCode
@@ -187,7 +223,9 @@ for `∧`. `npm test` in `editors/vscode` tests the plugin in a VSCode without a
 
 1. The generated files are exactly what the source generates.
 2. Lean accepts every proof, and together they prove `Correct` for every routine:
-   if `requires` holds, the code in `Code.lean` returns a result satisfying `ensures`.
+   if `requires` holds and the arguments are valid, the code in `Code.lean` returns a
+   valid result satisfying `ensures`. For a generic routine that holds whatever valid
+   means for each type parameter, as `Leafel.Valid`.
    For every routine with laws they also prove `Lawful`: what the code computes satisfies
    them. In these statements `Demo.le.Value` is what `Demo.le` returns, as a function.
 3. No proof uses `sorry` or any axiom beyond Lean's standard three.
@@ -204,8 +242,9 @@ a sandbox. `verify` isn't hardened against proof files written to deceive it.
 ## Not supported yet
 
 Type inference for parameters, loops, mutable state, input and output, mutual recursion,
-functions as results or in lists, anonymous functions, records, and
-imports between source files.
+functions as results, in lists or in records, anonymous functions, records with type
+parameters or that contain themselves, invariants that call routines with a `requires`,
+and imports between source files.
 
 ## This repository
 

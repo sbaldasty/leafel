@@ -11,7 +11,7 @@ namespace Leafel
 abbrev Types := List (String × Ty)
 
 def Ty.vars : Ty → List String
-  | .int | .bool | .string => []
+  | .int | .bool | .string | .record _ => []
   | .list t => t.vars
   | .fn a b => a.vars ++ b.vars
   | .var x => [x]
@@ -72,13 +72,20 @@ inductive Pure where
   | holds (predicate : String) (args : List Pure)
   /-- For all types: the type parameters of a law. -/
   | forallTypes (names : List String) (body : Pure)
+  /-- A new record, with its fields in the order they were declared. -/
+  | make (record : String) (fields : List Pure)
+  | field (e : Pure) (record name : String) (ty : Ty)
+  /-- That a value whose type is a type parameter is valid, whatever that means for the type. -/
+  | valid (e : Pure)
   deriving Inhabited, BEq
 
 partial def Pure.ty : Pure → Ty
   | var _ t | routine _ t | default t => t
   | int _ | neg _ | length _ => .int
-  | bool _ | not _ | quant .. | value _ | holds .. | forallTypes .. => .bool
+  | bool _ | not _ | quant .. | value _ | holds .. | forallTypes .. | valid _ => .bool
   | app _ t .. => t
+  | make r _ => .record r
+  | field _ _ _ t => t
   | cases _ a _ _ _ => a.ty
   | string _ => .string
   | list t _ => .list t
@@ -110,6 +117,9 @@ partial def Pure.instTypes (τ : Types) : Pure → Pure
   | forallTypes xs body => forallTypes xs (body.instTypes (τ.filter (!xs.contains ·.1)))
   | quant all x over body =>
     quant all x (match over with | .inl t => .inl (t.inst τ) | .inr xs => .inr (xs.instTypes τ)) (body.instTypes τ)
+  | make r es => make r (es.map (instTypes τ))
+  | field e r f t => field (e.instTypes τ) r f (t.inst τ)
+  | valid e => valid (e.instTypes τ)
 
 partial def Pure.mentions (x : String) : Pure → Bool
   | var y _ | routine y _ => x == y
@@ -122,8 +132,8 @@ partial def Pure.mentions (x : String) : Pure → Bool
     (match over with | .inl _ => false | .inr xs => xs.mentions x) || (x != y && body.mentions x)
   | cases xs a h t b => xs.mentions x || a.mentions x || (x != h && x != t && b.mentions x)
   | app f _ args _ => f.mentions x || args.any (mentions x)
-  | holds _ args => args.any (mentions x)
-  | forallTypes _ body => body.mentions x
+  | holds _ args | make _ args => args.any (mentions x)
+  | forallTypes _ body | field body .. | valid body => body.mentions x
 
 /-- Does this compare values of a type that might not have a test for equality? Comparing a
 list with `[]` doesn't need one. -/
@@ -136,9 +146,10 @@ def Pure.needsEquality (op : Op) (a b : Pure) : Bool :=
 /-- Can Lean decide whether this is true? -/
 partial def Pure.decidable : Pure → Bool
   | .var .. | .routine .. | .int _ | .bool _ | .string _ | .default _ => true
-  | .list _ es | .app _ _ es _ => es.all decidable
+  | .list _ es | .app _ _ es _ | .make _ es => es.all decidable
   | .bin op a b => a.decidable && b.decidable && !Pure.needsEquality op a b
-  | .not a | .neg a | .length a | .value a => a.decidable
+  | .not a | .neg a | .length a | .value a | .field a .. => a.decidable
+  | .valid _ => false
   | .ite c a b => c.decidable && a.decidable && b.decidable
   | .cases xs a _ _ b => xs.decidable && a.decidable && b.decidable
   | .quant _ _ (.inl _) _ | .holds .. | .forallTypes .. => false
@@ -148,8 +159,8 @@ partial def Pure.decidable : Pure → Bool
 partial def Pure.routines : Pure → List String
   | routine f _ => [f]
   | var .. | int _ | bool _ | string _ | default _ => []
-  | list _ es | holds _ es => es.flatMap routines
-  | forallTypes _ body => body.routines
+  | list _ es | holds _ es | make _ es => es.flatMap routines
+  | forallTypes _ body | field body .. | valid body => body.routines
   | app f _ args _ => f.routines ++ args.flatMap routines
   | bin _ a b => a.routines ++ b.routines
   | not a | neg a | length a | value a => a.routines
@@ -161,8 +172,8 @@ partial def Pure.routines : Pure → List String
 partial def Pure.calledVars : Pure → List String
   | app f _ args _ => (match f with | var g _ => [g] | _ => []) ++ args.flatMap calledVars
   | routine .. | var .. | int _ | bool _ | string _ | default _ => []
-  | list _ es | holds _ es => es.flatMap calledVars
-  | forallTypes _ body => body.calledVars
+  | list _ es | holds _ es | make _ es => es.flatMap calledVars
+  | forallTypes _ body | field body .. | valid body => body.calledVars
   | bin _ a b => a.calledVars ++ b.calledVars
   | not a | neg a | length a | value a => a.calledVars
   | ite c a b => c.calledVars ++ a.calledVars ++ b.calledVars
@@ -191,6 +202,9 @@ partial def Pure.renameRoutines (ρ : String → String) : Pure → Pure
   | cases xs a h t b => cases (xs.renameRoutines ρ) (a.renameRoutines ρ) h t (b.renameRoutines ρ)
   | quant all x over body =>
     quant all x (match over with | .inl t => .inl t | .inr xs => .inr (xs.renameRoutines ρ)) (body.renameRoutines ρ)
+  | make r es => make r (es.map (renameRoutines ρ))
+  | field e r f t => field (e.renameRoutines ρ) r f t
+  | valid e => valid (e.renameRoutines ρ)
   | e => e
 
 /-- Replace variables, renaming bound variables that would capture. -/
@@ -209,6 +223,9 @@ partial def Pure.subst (σ : List (String × Pure)) : Pure → Pure
   | app f t args pos => app (f.subst σ) t (args.map (subst σ)) pos
   | holds p args => holds p (args.map (subst σ))
   | forallTypes xs body => forallTypes xs (body.subst σ)
+  | make r es => make r (es.map (subst σ))
+  | field e r f t => field (e.subst σ) r f t
+  | valid e => valid (e.subst σ)
   | cases xs a h t b =>
     let elemTy := match xs.ty with | .list t => t | t => t
     let h' := fresh [h, t] [] b h
@@ -288,6 +305,53 @@ structure CheckedPredicate where
   body : Pure
   deriving Inhabited
 
+/-- The parameters and the result of a function. -/
+def Ty.uncurry : Ty → List Ty × Ty
+  | .fn a b => let (params, result) := b.uncurry; (a :: params, result)
+  | t => ([], t)
+
+structure CheckedRecord where
+  name : String
+  fields : List (String × Ty)
+  /-- Statements about the fields, which are variables named after them. -/
+  invariant : List Spec
+  /-- How many routines are declared before it. -/
+  after : Nat
+  deriving Inhabited
+
+/-- A name based on `x` that `e` doesn't mention. -/
+partial def Pure.freshFor (e : Pure) (x : String) : String :=
+  if e.mentions x then e.freshFor (x ++ "'") else x
+
+/-- What it takes for `e`, of type `t`, to be valid: every record in it satisfies its
+invariant. `none` if there is nothing to it. A type parameter makes this `Pure.valid`, which
+leaves the meaning open. -/
+partial def Ty.validity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option Pure :=
+  match t with
+  | .int | .bool | .string => none
+  | .var _ => some (.valid e)
+  | .list u =>
+    let x := e.freshFor "x"
+    (u.validity recs (.var x u)).map fun p => .quant true x (.inr e) p
+  | .record r => do
+    let some rd := recs.find? (·.name == r) | none
+    let fields := rd.fields.map fun (f, ft) => (f, Pure.field e r f ft)
+    let parts := rd.fields.filterMap (fun (f, ft) => ft.validity recs (Pure.field e r f ft)) ++
+      rd.invariant.map (·.prop.subst fields)
+    parts.getLast?.map fun last => parts.dropLast.foldr (.bin .and) last
+  | .fn .. =>
+    let (params, result) := t.uncurry
+    let xs := params.zipIdx.map fun (p, i) => (e.freshFor (["x", "y", "z"].getD i s!"x{i + 1}"), p)
+    let args := xs.map fun (x, p) => Pure.var x p
+    (result.validity recs (.app e result args)).map fun goal =>
+      let body := (xs.filterMap fun (x, p) => p.validity recs (.var x p)).foldr (.bin .imp) goal
+      xs.foldr (fun (x, p) b => .quant true x (.inl p) b) body
+
+/-- Validity as the theorems that people prove state it. They leave out what a type
+parameter is, since that could be anything. -/
+def Ty.visibleValidity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option Pure :=
+  if t.vars.isEmpty then t.validity recs e else none
+
 inductive Callee where
   | routine (sig : Signature)
   /-- A parameter that is a function. -/
@@ -307,6 +371,8 @@ inductive Core where
   | omitted (pos : Pos) (isNil : Bool) (ty : Ty)
   /-- `let x ← m`, where `m` branches. -/
   | join (x : String) (ty : Ty) (m k : Core)
+  /-- `let x := R { ... }`, which has to satisfy the invariant of `R`. -/
+  | make (pos : Pos) (x : String) (record : String) (fields : List Pure) (k : Core)
   deriving Inhabited
 
 structure CheckedRoutine where
@@ -321,12 +387,14 @@ structure CheckedRoutine where
 structure CheckedFile where
   predicates : List CheckedPredicate := []
   routines : List CheckedRoutine := []
+  records : List CheckedRecord := []
 
 /-! ## The checker -/
 
 private structure State where
   sigs : List Signature
   predicates : List CheckedPredicate := []
+  records : List CheckedRecord := []
   module : String
   /-- The routine being checked. -/
   self : String := ""
@@ -389,6 +457,7 @@ def Ty.show : Ty → String
   | .fn (.fn a b) c => s!"({(Ty.fn a b).show}) → {c.show}"
   | .fn a b => s!"{a.show} → {b.show}"
   | .var x => x
+  | .record x => x
 
 private def expectTy (pos : Pos) (wanted : Ty) (e : Pure) : M Unit := do
   unless e.ty == wanted do err pos s!"expected type {wanted.show}, but this has type {e.ty.show}"
@@ -409,7 +478,7 @@ private def mkBin (place : Place) (pos posA posB : Pos) (op : Op) (a b : Pure) :
   | .and | .or | .imp => expectTy posA .bool a; expectTy posB .bool b
   | .eq | .ne => expectTy posB a.ty b
   | .append =>
-    if a.ty matches .int | .bool | .var _ then err pos s!"`++` joins strings or lists, not {a.ty.show}"
+    if a.ty matches .int | .bool | .var _ | .record _ then err pos s!"`++` joins strings or lists, not {a.ty.show}"
     expectTy posB a.ty b
   | .cons | .mem =>
     expectTy posB (.list a.ty) b
@@ -436,8 +505,9 @@ private partial def isPure : Expr → Bool
   | .not _ a | .neg _ a => isPure a
   | .call _ f args => f == "length" && args.all isPure
   | .ite _ c a b => isPure c && isPure a && isPure b
-  | .letIn .. | .assert .. | .cases .. => false
+  | .letIn .. | .assert .. | .cases .. | .make .. | .update .. => false
   | .quant .. => true
+  | .field _ e _ => isPure e
 
 private def isEmptyList : Expr → Bool
   | .list _ [] => true
@@ -463,10 +533,25 @@ private def mustWait (env : Env) (τ : Types) (t : Ty) (a : Expr) : M Bool := do
   let .ident _ g := a | return false
   return (env.lookup g).isNone && (← get).sigs.any fun s => s.name == g && !s.types.isEmpty
 
-/-- The parameters and the result of a function. -/
-def Ty.uncurry : Ty → List Ty × Ty
-  | .fn a b => let (params, result) := b.uncurry; (a :: params, result)
-  | t => ([], t)
+/-- The record that `e` must be, to take its field `f`. -/
+private def recordOf (pos : Pos) (e : Pure) (f : String) : M (CheckedRecord × Ty) := do
+  let .record r := e.ty | err pos s!"`{f}` is a field, but this has type {e.ty.show}, which isn't a record"
+  let some rd := (← get).records.find? (·.name == r) | err pos s!"unknown record `{r}`"
+  let some (_, t) := rd.fields.find? (·.1 == f) | err pos s!"`{r}` has no field `{f}`"
+  return (rd, t)
+
+/-- The fields given when making a record, in the order they were declared. `old` supplies
+those not given, for a copy of a record. -/
+private def orderFields (pos : Pos) (rd : CheckedRecord) (supplied : List (Pos × String × Pure))
+    (old : Option Pure := none) : M (List Pure) := do
+  for ((p, f, _), i) in supplied.zipIdx do
+    unless rd.fields.any (·.1 == f) do err p s!"`{rd.name}` has no field `{f}`"
+    if (supplied.take i).any (·.2.1 == f) then err p s!"`{f}` is already given"
+  rd.fields.mapM fun (f, t) => do
+    if let some (_, _, v) := supplied.find? (·.2.1 == f) then return v
+    match old with
+    | some e => return .field e rd.name f t
+    | none => err pos s!"`{rd.name}` needs a value for its field `{f}`"
 
 mutual
 
@@ -534,6 +619,30 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
     expectTy b.pos pa.ty pb
     for (e, p) in [(a, pa), (b, pb)] do expectValue e.pos p "a branch of `if`"
     return .ite pc pa pb
+  | .make pos r fields => do
+    let some rd := (← get).records.find? (·.name == r) | err pos s!"unknown record `{r}`"
+    let supplied ← fields.mapM fun (p, f, e) => do
+      let want := (rd.fields.lookup f)
+      let v ← checkPure place env want e
+      if let some t := want then expectTy e.pos t v
+      expectValue e.pos v "a field"
+      return (p, f, v)
+    return .make r (← orderFields pos rd supplied)
+  | .field pos e f => do
+    let pe ← checkPure place env none e
+    let (rd, t) ← recordOf pos pe f
+    return .field pe rd.name f t
+  | .update pos e fields => do
+    let pe ← checkPure place env none e
+    let .record r := pe.ty | err e.pos s!"expected a record, but this has type {pe.ty.show}"
+    let some rd := (← get).records.find? (·.name == r) | err pos s!"unknown record `{r}`"
+    let supplied ← fields.mapM fun (p, f, e) => do
+      let want := (rd.fields.lookup f)
+      let v ← checkPure place env want e
+      if let some t := want then expectTy e.pos t v
+      expectValue e.pos v "a field"
+      return (p, f, v)
+    return .make r (← orderFields pos rd supplied pe)
   | .quant pos all x over body => do
     checkName pos x
     let (over, t) ← match over with
@@ -550,6 +659,10 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
     -- `y` is out of scope from here on, so something else may use the name.
     modify fun s => { s with used }
     expectTy body.pos .bool p
+    -- Only valid records count, as with the parameters of a routine.
+    let p := match over, t.visibleValidity (← get).records (.var y t) with
+      | .inl _, some v => .bin (if all then .imp else .and) v p
+      | _, _ => p
     return .quant all y over p
   | .letIn pos .. | .assert pos .. | .cases pos .. =>
     err pos "`let`, `assert` and `match` can't be used in a contract"
@@ -579,6 +692,9 @@ private partial def checkFunction (place : Place) (env : Env) (run : Bool) (τ :
   let τ ← bindTypes pos τ t (.routine g ty)
   if run && !sig.requires.isEmpty then
     err pos s!"`{g}` can't be an argument, because it has a `requires`: whatever calls it wouldn't know that"
+  if run then
+    if let some (x, t) := sig.params.find? fun (_, t) => (t.visibleValidity s.records (.var "x" t)).isSome then
+      err pos s!"`{g}` can't be an argument, because its parameter `{x}` has type {t.show}, which has an invariant: whatever calls it wouldn't know that"
   return (.routine g ty, τ)
 
 /-- Check the use of a function or a predicate. -/
@@ -750,6 +866,9 @@ private partial def guardProp (scope : List Bound) (positive : Bool) (known : Li
 private partial def guardValue (scope : List Bound) (known : List Pure) (e : Pure) : M (Guarded Pure) := do
   match e with
   | .var .. | .routine .. | .int _ | .bool _ | .string _ | .cases .. | .default _ => return { val := e }
+  | .valid _ => return { val := e }
+  | .make r es => return (← guardValues scope known es).map (.make r)
+  | .field a r f t => return (← guardValue scope known a).map (.field · r f t)
   | .list t es => return (← guardValues scope known es).map (.list t)
   | .neg a => return (← guardValue scope known a).map .neg
   | .length a => return (← guardValue scope known a).map .length
@@ -795,9 +914,10 @@ private def checkTypeNames (types : List (Pos × String)) : M (List String) := d
   for (pos, x) in types do
     unless x.front.isUpper do err pos s!"`{x}` must start with a capital letter, because it is a type"
     -- The generated files rely on these.
-    if (module :: "Int Bool String List Nat Type Prop Sort True False Leafel Predicate Nonempty".splitOn " ").contains x then
+    if (module :: "Int Bool String List Nat Type Prop Sort True False Leafel Predicate Nonempty Option Unit Except Valid".splitOn " ").contains x then
       err pos s!"`{x}` is reserved: choose another name"
     if out.contains x then err pos s!"`{x}` is already a type parameter"
+    if (← get).records.any (·.name == x) then err pos s!"`{x}` is a record: choose another name"
     out := out ++ [x]
   return out
 
@@ -871,6 +991,16 @@ private partial def lower (env : Env) (want : Option Ty) (name : String) (e : Ex
   | .assert pos x text p body => do
     let spec ← checkGoal env { pos, name := x, text, expr := p }
     return .assert spec (← lower env want name body k)
+  | .field pos e f => lower env none "r" e fun p => do
+    let (rd, t) ← recordOf pos p f
+    k (.field p rd.name f t)
+  | .make pos r fields => do
+    let some rd := (← get).records.find? (·.name == r) | err pos s!"unknown record `{r}`"
+    makeRecord pos rd fields none
+  | .update pos e fields => lower env none "r" e fun old => do
+    let .record r := old.ty | err e.pos s!"expected a record, but this has type {old.ty.show}"
+    let some rd := (← get).records.find? (·.name == r) | err pos s!"unknown record `{r}`"
+    makeRecord pos rd fields old
   -- A branch in the middle of an expression.
   | e => do
     let m ← lowerTail env want e
@@ -888,6 +1018,15 @@ where
       unless canFail do return ← k p
       let x ← fresh name
       return .call pos x (if op == .div then .div else .mod) [pa, pb] (← k (.var x .int))
+  /-- Make a record, evaluating the fields in the order they are written. -/
+  makeRecord (pos : Pos) (rd : CheckedRecord) (fields : List (Pos × String × Expr)) (old : Option Pure) : M Core := do
+    lowerAll env (fields.map fun (_, f, e) => (e, rd.fields.lookup f)) fun vs => do
+      let supplied := (fields.zip vs).map fun ((p, f, _), v) => (p, f, v)
+      for ((_, f, e), v) in fields.zip vs do
+        if let some t := rd.fields.lookup f then expectTy e.pos t v
+      let args ← orderFields pos rd supplied old
+      let x ← fresh (if name == "r" then rd.name.decapitalize else name)
+      return .make pos x rd.name args (← k (.var x (.record rd.name)))
 
 private partial def bindLet (x : String) (p : Pure) (k : Env → M Core) : M Core := do
   if let .var .. := p then return ← k [(x, p)]
@@ -963,7 +1102,7 @@ private partial def lowerTail (env : Env) (want : Option Ty) : Expr → M Core
 private partial def Core.resultTy : Core → Ty
   | .ret _ p => p.ty
   | .omitted _ _ t => t
-  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .join _ _ _ k | .ite _ k _
+  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .join _ _ _ k | .ite _ k _ | .make _ _ _ _ k
   | .cases _ k _ _ _ => k.resultTy
 
 end
@@ -971,7 +1110,7 @@ end
 private partial def Core.calls (f : String) : Core → Bool
   | .ret .. | .omitted .. => false
   | .call _ _ (.routine sig) _ k => sig.name == f || k.calls f
-  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k => k.calls f
+  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .make _ _ _ _ k => k.calls f
   | .ite _ a b | .cases _ a _ _ b | .join _ _ a b => a.calls f || b.calls f
 
 private def checkNewName (pos : Pos) (x : String) : M Unit := do
@@ -1004,10 +1143,44 @@ private def checkPredicate (p : Predicate) : M CheckedPredicate := do
   expectTy p.body.pos .bool body
   return { name := p.name, types, params, body }
 
-private def checkRoutine (module : String) (sigs : List Signature) (predicates : List CheckedPredicate) (r : Routine) :
-    Except SourceError CheckedRoutine := do
+/-- Names that Lean gives to things about a structure, which fields can't have. -/
+private def structureNames : List String :=
+  "mk rd recOn casesOn noConfusion noConfusionType below brecOn ibelow binductionOn ctorIdx toCtorIdx inj injEq ext ext_iff eta".splitOn " "
+
+private def checkRecord (r : Record) : M CheckedRecord := do
+  let s ← get
+  if s.records.any (·.name == r.name) then err r.pos s!"`{r.name}` is already defined"
+  unless r.name.front.isUpper do err r.pos s!"`{r.name}` must start with a capital letter, because it is a type"
+  if (s.module :: "Int Bool String List Nat Type Prop Sort True False Leafel Predicate Nonempty Option Unit Except Valid".splitOn " ").contains r.name then
+    err r.pos s!"`{r.name}` is reserved: choose another name"
+  if r.fields.isEmpty then err r.pos s!"`{r.name}` needs at least one field"
+  let mut fields := []
+  for (pos, f, t) in r.fields do
+    checkName pos f
+    if structureNames.contains f then err pos s!"`{f}` is reserved: choose another name"
+    if fields.any (·.1 == f) then err pos s!"`{f}` is already a field"
+    if t.element == .record r.name then err pos s!"`{r.name}` can't contain itself"
+    fields := fields ++ [(f, t)]
+  modify fun s => { s with used := fields.map (·.1) }
+  let env : Env := fields.map fun (f, t) => (f, .var f t)
+  let mut invariant := []
+  for c in r.invariant do
+    checkClauseName c (invariant.map (·.name))
+    let spec ← checkSpec env c
+    for f in spec.prop.routines do
+      if (s.sigs.find? (·.name == f)).any (!·.requires.isEmpty) then
+        err c.pos s!"an invariant can only call routines without a `requires`, and `{f}` has one"
+    invariant := invariant ++ [spec]
+  return { name := r.name, fields, invariant, after := s.sigs.length }
+
+private def checkRoutine (module : String) (sigs : List Signature) (predicates : List CheckedPredicate)
+    (records : List CheckedRecord) (r : Routine) : Except SourceError CheckedRoutine := do
   let go : M CheckedRoutine := do
     checkNewName r.pos r.name
+    for (pos, x, t) in r.params do
+      let (args, result) := t.uncurry
+      if (result.visibleValidity records (.var "x" result)).isSome && args.any (!·.vars.isEmpty) then
+        err pos s!"`{x}` can't be a function from a type parameter to {result.show}, which has an invariant, yet"
     -- The routine's own name is off limits for variables: the code has to refer to it.
     modify fun s => { s with used := ["result", r.name] ++ sigs.map (·.name) }
     let outside := (← get).used
@@ -1029,23 +1202,27 @@ private def checkRoutine (module : String) (sigs : List Signature) (predicates :
     modify fun s => { s with used }
     let body ← lowerTail env (some r.result) r.body
     return { sig, pos := r.pos, recursive := body.calls r.name, laws, body }
-  (·.1) <$> go.run { sigs, predicates, module, self := r.name }
+  (·.1) <$> go.run { sigs, predicates, records, module, self := r.name }
 
 def checkFile (module : String) (ds : List Decl) : Except SourceError CheckedFile := do
   let mut out : CheckedFile := {}
   for d in ds do
     let sigs := out.routines.map (·.sig)
+    let state : State := { sigs, module, predicates := out.predicates, records := out.records }
     match d with
     | .routine r =>
-      out := { out with routines := out.routines ++ [← checkRoutine module sigs out.predicates r] }
+      out := { out with routines := out.routines ++ [← checkRoutine module sigs out.predicates out.records r] }
     | .predicate p =>
-      let (p, _) ← (checkPredicate p).run { sigs, module, predicates := out.predicates }
+      let (p, _) ← (checkPredicate p).run state
       out := { out with predicates := out.predicates ++ [p] }
+    | .record r =>
+      let (r, _) ← (checkRecord r).run state
+      out := { out with records := out.records ++ [r] }
   return out
 
 /-- Check an expression to be evaluated on its own. -/
-def checkExpr (sigs : List Signature) (e : Expr) : Except SourceError (Core × Ty) := do
-  let core ← (·.1) <$> (lowerTail [] none e).run { sigs, module := "", used := sigs.map (·.name) }
+def checkExpr (sigs : List Signature) (records : List CheckedRecord) (e : Expr) : Except SourceError (Core × Ty) := do
+  let core ← (·.1) <$> (lowerTail [] none e).run { sigs, records, module := "", used := sigs.map (·.name) }
   return (core, core.resultTy)
 
 end Leafel

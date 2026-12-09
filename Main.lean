@@ -8,6 +8,7 @@ open Leafel System
 structure Module where
   name : String
   routines : List CheckedRoutine
+  records : List CheckedRecord
   output : Output
 
 def Module.source (m : Module) : String := s!"src/{m.name}.leafel"
@@ -38,7 +39,7 @@ def loadModule (name : String) : IO (Except SourceError Module) := do
   let text ← IO.FS.readFile s!"src/{name}.leafel"
   return do
     let file ← parseFile text >>= checkFile name
-    return { name, routines := file.routines, output := generate name file }
+    return { name, routines := file.routines, records := file.records, output := generate name file }
 
 def loadModules : IO (List Module) := do
   (← moduleNames).mapM fun name => do orFail s!"src/{name}.leafel" (← loadModule name)
@@ -139,7 +140,7 @@ where
     ps.foldl (init := #[]) fun out p => if out.any (·.pos == p.pos) then out else out.push p
 
 /-- The other routines that `r` and its laws depend on. -/
-def Module.reliesOn (m : Module) (r : CheckedRoutine) : List String := r.reliesOn m.routines
+def Module.reliesOn (m : Module) (r : CheckedRoutine) : List String := r.reliesOn m.records m.routines
 
 /-- A routine is verified when its theorems are proved and the routines it relies on
 are verified. -/
@@ -245,9 +246,10 @@ def verify (ms : List Module) : IO Unit := do
 
 def eval (ms : List Module) (name expr : String) : IO UInt32 := do
   let some m := ms.find? (·.name == name) | fail s!"there is no src/{name}.leafel"
-  let (core, t) ← orFail "expression" (parseExpr expr >>= checkExpr (m.routines.map (·.sig)))
+  let (core, t) ← orFail "expression"
+    (parseExpr expr (m.records.map (·.name)) >>= checkExpr (m.routines.map (·.sig)) m.records)
   build #[s!"Generated.{name}.Code"]
-  let out ← runLean "Eval" (generateEval name core t) #["--run"]
+  let out ← runLean "Eval" (generateEval name m.records core t) #["--run"]
   IO.print out.stdout
   IO.eprint out.stderr
   return out.exitCode

@@ -116,4 +116,17 @@ def ge (a : Int) (b : Int) : Leafel.Run Bool := do
 def smallest (xs : List Int) : Leafel.Run Int := do
   best ge xs
 
+structure Range where
+  low : Int
+  high : Int
+  deriving Nonempty, DecidableEq, Repr
+
+def widen (r : Range) (d : Int) : Leafel.Run Range := do
+  let range : Range := Range.mk (r.low - d) (r.high + d)
+  pure range
+
+def width (rs : List Range) (i : Int) : Leafel.Run Int := do
+  let r ← nth rs i
+  pure (r.high - r.low)
+
 end Demo

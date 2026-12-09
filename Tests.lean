@@ -6,6 +6,9 @@ scratch copies. -/
 
 open Leafel
 
+/-- A record with an invariant, for the tests below that need one. -/
+def rangeRecord : String := "record R\n  lo hi : Int\n  invariant\n    ok: lo ≤ hi\n"
+
 /-- Source text, and the error it must produce. -/
 def rejected : List (String × String) := [
   ("routine f (x : Int) : Int := x + \"a\"", "1:34: expected type Int, but this has type String"),
@@ -98,7 +101,28 @@ def rejected : List (String × String) := [
   ("routine f {T} (x : T) : T := x\nroutine g {A B} (h : A → B) (x : Int) : Int := 1\nroutine i (x : Int) : Int := g f x", "3:32: can't tell which types `f` is used with here"),
   ("routine f {T} (x : T) : T := x\nroutine g {A B} (h : A → B) (xs : List A) : List B := []\nroutine i (x : Int) : List Int := g f [g]", "3:40: `g` is a routine and needs arguments"),
   ("routine f (at : Int) : Int := 1", "1:12: `at` is reserved: choose another name"),
-  ("routine f (x : Int) : Int := (x", "1:32: expected `)`, found the end of the file")]
+  ("routine f (x : Int) : Int := (x", "1:32: expected `)`, found the end of the file"),
+  ("record A\n  x : A", "2:3: `A` can't contain itself"),
+  ("record a\n  x : Int", "1:1: `a` must start with a capital letter, because it is a type"),
+  ("record A\n  mk : Int", "2:3: `mk` is reserved: choose another name"),
+  ("record A\n  x : Int\n  x : Bool", "3:3: `x` is already a field"),
+  ("record A\n  x : Int\nrecord A\n  y : Int", "3:1: `A` is already defined"),
+  ("record Option\n  x : Int", "1:1: `Option` is reserved: choose another name"),
+  ("record A\n  x : Int\n  invariant\n    ok: y > 0", "4:9: unknown name `y`"),
+  ("record A\n  x : Int\n  invariant\n    ok: x", "4:9: expected type Bool, but this has type Int"),
+  ("routine h (x : Int) : Int requires p: x > 0 := x\nrecord A\n  x : Int\n  invariant\n    ok: h x > 0", "5:5: an invariant can only call routines without a `requires`, and `h` has one"),
+  (rangeRecord ++ "routine f (r : R) : Int := 1\nroutine g (h : R → Int) : Int := 1\nroutine k (x : Int) : Int := g f",
+    "7:32: `f` can't be an argument, because its parameter `r` has type R, which has an invariant: whatever calls it wouldn't know that"),
+  (rangeRecord ++ "routine f {T} (g : T → R) (x : T) : Int := 1", "5:16: `g` can't be a function from a type parameter to R, which has an invariant, yet"),
+  (rangeRecord ++ "routine f (x : Int) : R := R { lo := x }", "5:28: `R` needs a value for its field `hi`"),
+  (rangeRecord ++ "routine f (x : Int) : R := R { lo := x, hi := x, mid := x }", "5:50: `R` has no field `mid`"),
+  (rangeRecord ++ "routine f (x : Int) : R := R { lo := x, lo := x, hi := x }", "5:41: `lo` is already given"),
+  (rangeRecord ++ "routine f (x : Int) : R := R { lo := x, hi := true }", "5:47: expected type Int, but this has type Bool"),
+  (rangeRecord ++ "routine f (x : Int) : Int := x.lo", "5:32: `lo` is a field, but this has type Int, which isn't a record"),
+  (rangeRecord ++ "routine f (r : R) : Int := r.mid", "5:30: `R` has no field `mid`"),
+  (rangeRecord ++ "routine f (x : Int) : Int := { x with lo := 1 }", "5:32: expected a record, but this has type Int"),
+  (rangeRecord ++ "routine f (r : R) : R := r ++ r", "5:28: `++` joins strings or lists, not R"),
+  (rangeRecord ++ "routine f {R} (x : R) : Int := 1", "5:12: `R` is a record: choose another name")]
 
 def errorFor (src : String) : String :=
   match parseFile src >>= checkFile "Test" with
@@ -155,13 +179,18 @@ def main : IO UInt32 := do
       ("guarded [true]", "1"), ("nested [5] [6]", "1"), ("inline [] [6]", "0"), ("inline [5] []", "1"),
       ("middle 3 false", "10"), ("numerals 1", "true"), ("divides 0 3", "false"),
       ("noneOrDivides 0 3", "true"), ("shadow 1 2", "6"), ("capture 5 [3]", "5"),
-      ("evens [1, 2, 3, 4]", "[2, 4]"), ("quote \"x\"", "\"-/ \\\"x\\\\\""), ("1 - 2", "-1")] do
+      ("evens [1, 2, 3, 4]", "[2, 4]"), ("quote \"x\"", "\"-/ \\\"x\\\\\""), ("1 - 2", "-1"),
+      ("span 3 1", "{ start := 1, stop := 3 }"), ("(point 4).stop", "4"), ("{ point 1 with stop := 5 }", "{ start := 1, stop := 5 }"),
+      ("Pos { value := 0 }", "contract violation: the expression makes a Pos, which requires positive: value > 0"),
+      ("posValue (Pos { value := 2 })", "2"), ("points [1, 2] = [point 1, point 2]", "true")] do
     let out ← run odd ["eval", "Tricky", e]
     f.expect e value ((out.splitOn "\n").getLast!)
   discard <| run odd ["prove"]
   let status ← run odd ["status"]
-  for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less", "forgetful", "constant", "unguardedGeneric", "fusion"] do f.expectPart "status" s!"✗ {r} " status
-  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap", "map", "triples", "compose", "roundTrip", "assertions", "first", "onlyEmpty", "omissions", "nested", "inline", "ident", "idents", "append", "appends", "mapAny", "mapTwice", "flips", "contains", "containsFlag", "atLeastHalf", "callsAtLeastHalf", "fixedPoint", "same", "pair", "sameAll", "idents2", "guarded", "merge"] do
+  for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less", "forgetful", "constant", "unguardedGeneric", "fusion", "moved"] do f.expectPart "status" s!"✗ {r} " status
+  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap", "map", "triples", "compose", "roundTrip", "assertions", "first", "onlyEmpty", "omissions", "nested", "inline", "ident", "idents", "append", "appends", "mapAny", "mapTwice", "flips", "contains", "containsFlag", "atLeastHalf", "callsAtLeastHalf", "fixedPoint", "same", "pair", "sameAll", "idents2", "guarded", "merge",
+      "atMost", "span", "length2", "point", "points", "keep", "applied", "applyPoint", "spans", "firstSpan", "retitled",
+      "single", "shrink", "startOf", "posValue"] do
     f.expectPart "status" s!"✓ {r} " status
 
   f.expectPart "callee's body" "✗ lawless (0/1 theorems)" status
@@ -180,6 +209,8 @@ def main : IO UInt32 := do
   f.expectPart "blame" "Tricky.halves.calls_half.x_nonneg\n        not automatic: the call to `half` at 133:30\n  ✓" status
 
   f.expectPart "terminates" "unproved: `forever` terminates: some measure of its arguments gets smaller whenever it calls itself\n        Tricky.forever.terminates\n        not automatic: the call to `forever` at 25:6" status
+
+  f.expectPart "invariant" "unproved: `moved` makes a `Track`, which requires `covered: main ∈ spans`" status
 
   f.expectPart "omitted case" "`forgetful` omits the case `[]`, so it must be impossible\n        Tricky.forgetful.omits.nil\n        not automatic: the `match` at" status
 
@@ -239,7 +270,7 @@ def main : IO UInt32 := do
   edit s!"{demo}/src/Demo.leafel" "  := if b = 0 then a else gcd b" "  := if a = b then a else if b = 0 then a else gcd b"
   edit s!"{demo}/src/Demo.leafel" "    divides_a: a" "    at_least_one: result ≥ 1\n    divides_a: a"
   discard <| run demo ["prove"]
-  f.expectPart "new branch" "all 14 routines are correct" (← run demo ["verify"])
+  f.expectPart "new branch" "all 16 routines are correct" (← run demo ["verify"])
   for dir in [odd, demo] do discard <| IO.Process.run { cmd := "rm", args := #["-rf", dir] }
 
   let n ← f.count.get

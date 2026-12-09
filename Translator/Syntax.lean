@@ -18,6 +18,8 @@ inductive Ty where
   | fn (arg result : Ty)
   /-- A type parameter. It never stands for the type of a function. -/
   | var (name : String)
+  /-- A record type, declared earlier in the file. -/
+  | record (name : String)
   deriving Inhabited, BEq, Repr
 
 inductive Op where
@@ -45,15 +47,22 @@ inductive Expr where
   /-- A case may be left out if it can't happen, but not both. -/
   | cases (pos : Pos) (xs : Expr) (ifNil : Option Expr) (ifCons : Option (String × String × Expr))
   | quant (pos : Pos) (all : Bool) (x : String) (over : Ty ⊕ Expr) (body : Expr)
+  /-- A new record, as in `Range { low := 1, high := 2 }`. -/
+  | make (pos : Pos) (record : String) (fields : List (Pos × String × Expr))
+  /-- A field of a record, as in `r.low`. `pos` is the field's name. -/
+  | field (pos : Pos) (e : Expr) (name : String)
+  /-- A copy of a record with some fields changed, as in `{ r with low := 3 }`. -/
+  | update (pos : Pos) (e : Expr) (fields : List (Pos × String × Expr))
   deriving Inhabited
 
 def Expr.pos : Expr → Pos
   | ident p .. | int p .. | bool p .. | string p .. | list p .. | bin p .. | not p .. | neg p ..
-  | call p .. | ite p .. | letIn p .. | assert p .. | cases p .. | quant p .. => p
+  | call p .. | ite p .. | letIn p .. | assert p .. | cases p .. | quant p .. | make p .. | field p ..
+  | update p .. => p
 
 /-- Where the expression begins. (`pos` is the operator, for `a + b`.) -/
 partial def Expr.start : Expr → Pos
-  | bin _ _ a _ => a.start
+  | bin _ _ a _ | field _ a _ => a.start
   | e => e.pos
 
 /-- A contract clause, `name: expr`, with its source text for use in messages. -/
@@ -90,9 +99,18 @@ structure Predicate where
   body : Expr
   deriving Inhabited
 
+/-- A record type. Every value of it satisfies its invariant: making one has to prove that. -/
+structure Record where
+  pos : Pos
+  name : String
+  fields : List (Pos × String × Ty)
+  invariant : List Clause
+  deriving Inhabited
+
 inductive Decl where
   | routine (r : Routine)
   | predicate (p : Predicate)
+  | record (r : Record)
   deriving Inhabited
 
 /-! ## Tokens -/
@@ -110,14 +128,14 @@ structure Token where
   stop : Nat
   deriving Inhabited
 
-private def keywords := ["routine", "predicate", "requires", "ensures", "satisfies", "if", "then",
+private def keywords := ["routine", "predicate", "record", "invariant", "requires", "ensures", "satisfies", "if", "then",
   "else", "let", "assert", "match", "with", "true", "false", "and", "or", "not", "in", "forall", "exists"]
 
 /-- Longest first. Each ASCII spelling is turned into its Unicode equivalent. -/
 private def symbols : List (String × String) := [
   ("==>", "→"), (":=", ":="), ("=>", "=>"), ("::", "::"), ("++", "++"), ("<=", "≤"), (">=", "≥"),
   ("!=", "≠"), ("->", "→"), ("≤", "≤"), ("≥", "≥"), ("≠", "≠"), ("→", "→"), ("∧", "∧"), ("∨", "∨"),
-  ("¬", "¬"), ("∈", "∈"), ("∀", "∀"), ("∃", "∃"), ("(", "("), (")", ")"), ("[", "["), ("]", "]"), ("{", "{"), ("}", "}"),
+  ("¬", "¬"), ("∈", "∈"), ("∀", "∀"), ("∃", "∃"), (".", "."), ("(", "("), (")", ")"), ("[", "["), ("]", "]"), ("{", "{"), ("}", "}"),
   (",", ","), (";", ";"), (":", ":"), ("|", "|"), ("=", "="), ("<", "<"), (">", ">"), ("+", "+"),
   ("-", "-"), ("*", "*"), ("/", "/"), ("%", "%")]
 
@@ -192,6 +210,8 @@ private structure Ctx where
   columns : List Nat := []
   /-- The type parameters in scope. -/
   types : List String := []
+  /-- The records declared so far. -/
+  records : List String := []
 
 private abbrev P := ReaderT Ctx (StateT Nat (Except SourceError))
 
@@ -245,10 +265,11 @@ private partial def type : P Ty := do
   | .ident "List" => advance; return .list (← type)
   | .ident x =>
     if (← read).types.contains x then advance; return .var x
+    if (← read).records.contains x then advance; return .record x
     if x.front.isUpper then
       throw ⟨(← peek).pos, s!"unknown type `{x}` (a type parameter must be declared, as in `routine f \{{x}} ...`)"⟩
-    failHere "a type (`Int`, `Bool`, `String` or `List ...`)"
-  | _ => failHere "a type (`Int`, `Bool`, `String` or `List ...`)"
+    failHere "a type (`Int`, `Bool`, `String`, `List ...` or a record)"
+  | _ => failHere "a type (`Int`, `Bool`, `String`, `List ...` or a record)"
 
 /-- The type of a parameter or a quantified variable, which may be a function. -/
 private partial def paramType : P Ty := do
@@ -270,15 +291,46 @@ private def binary : String → Option (Op × Nat × Bool)
 
 private def startsAtom : Tok → Bool
   | .ident _ | .int _ | .string _ => true
-  | .sym s => ["(", "[", "true", "false"].contains s
+  | .sym s => ["(", "[", "{", "true", "false"].contains s
   | .eof => false
 
 mutual
 
+/-- An atom, and the fields taken from it, as in `r.low`. -/
 private partial def atom : P Expr := do
+  let mut e ← simpleAtom
+  while (← peek).tok == .sym "." do
+    advance
+    let (pos, f) ← ident "the name of a field"
+    e := .field pos e f
+  return e
+
+/-- `f := e, ...` and the closing `}`. -/
+private partial def fieldValues : P (List (Pos × String × Expr)) := do
+  if ← accept "}" then return []
+  let mut out := []
+  repeat
+    let (pos, f) ← ident "the name of a field"
+    expect ":="
+    out := out ++ [(pos, f, ← expr)]
+    unless ← accept "," do break
+  expect "}"
+  return out
+
+private partial def simpleAtom : P Expr := do
   let t ← peek
   match t.tok with
-  | .ident s => advance; return .ident t.pos s
+  | .ident s =>
+    advance
+    if (← read).records.contains s && (← peek).tok == .sym "{" then
+      advance
+      return .make t.pos s (← fieldValues)
+    return .ident t.pos s
+  | .sym "{" =>
+    advance
+    let e ← expr
+    expect "with"
+    return .update t.pos e (← fieldValues)
   | .int n => advance; return .int t.pos n
   | .string s => advance; return .string t.pos s
   | .sym "true" => advance; return .bool t.pos true
@@ -334,7 +386,8 @@ private partial def operand : P Expr := do
     expect ","
     return .quant t.pos (t.tok == .sym "∀") x over (← expr)
   | .ident f =>
-    advance
+    let head ← atom
+    unless head matches .ident .. do return head
     -- Arguments stay on the line of the call, so that the line after
     -- `let x := f a` isn't taken for another argument.
     let mut args := []
@@ -419,7 +472,7 @@ private partial def namedClause (law : Bool := false) : P Clause := do
 
 end
 
-/-- `requires`, `ensures` or `satisfies`, and the clauses under it. -/
+/-- `requires`, `ensures`, `satisfies` or `invariant`, and the clauses under it. -/
 private def block (keyword : String) : P (List Clause) := do
   unless ← accept keyword do return []
   let law := keyword == "satisfies"
@@ -471,23 +524,40 @@ private def routine : P Routine := do
     failHere "`requires`, `ensures`, `satisfies` (in that order, and once each) or `:=`"
   return { pos, name, types, params, result, requires, ensures, satisfies, body := ← expr }
 
+private def record : P Record := do
+  let pos := (← peek).pos
+  expect "record"
+  let (_, name) ← ident "a record name"
+  let mut fields := []
+  while (← peek).tok matches .ident _ do
+    let mut names := [← ident "a field name"]
+    while (← peek).tok != .sym ":" do names := names ++ [← ident "a field name or `:`"]
+    expect ":"
+    let t ← withReader (fun c => { c with records := c.records ++ [name] }) type
+    fields := fields ++ names.map fun (p, x) => (p, x, t)
+  let invariant ← block "invariant"
+  return { pos, name, fields, invariant }
+
 private partial def decls : P (List Decl) := do
   match (← peek).tok with
   | .eof => return []
   | .sym "predicate" => let p ← predicate; return .predicate p :: (← decls)
   | .sym "routine" => let r ← routine; return .routine r :: (← decls)
-  | _ => failHere "`routine` or `predicate`"
+  | .sym "record" =>
+    let r ← record
+    return .record r :: (← withReader (fun c => { c with records := c.records ++ [r.name] }) decls)
+  | _ => failHere "`routine`, `predicate` or `record`"
 
 def parseFile (src : String) : Except SourceError (List Decl) := do
   let src := src.toList.toArray
   (·.1) <$> (decls.run { src, toks := ← tokenize src }).run 0
 
-def parseExpr (src : String) : Except SourceError Expr := do
+def parseExpr (src : String) (records : List String := []) : Except SourceError Expr := do
   let src := src.toList.toArray
   let whole : P Expr := do
     let e ← expr
     unless (← peek).tok == .eof do failHere "the end of the expression"
     return e
-  (·.1) <$> (whole.run { src, toks := ← tokenize src }).run 0
+  (·.1) <$> (whole.run { src, toks := ← tokenize src, records }).run 0
 
 end Leafel

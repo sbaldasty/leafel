@@ -28,6 +28,23 @@ def omitted {α : Type} (message : String) : Run α := throw message
 /-- Some value of a type, where it doesn't matter which. Every Leafel type has one. -/
 noncomputable def arbitrary {α : Type} [Nonempty α] : α := Classical.ofNonempty
 
+/-- What it takes for a value of a type to be one that a program can make: every record in
+it satisfies its invariant. Generic routines are proved correct for any choice of this,
+so that a type parameter can stand for a record. -/
+class Valid (α : Type) where
+  valid : α → Prop
+
+export Valid (valid)
+
+instance : Valid Int := ⟨fun _ => True⟩
+instance : Valid Bool := ⟨fun _ => True⟩
+instance : Valid String := ⟨fun _ => True⟩
+instance {α : Type} [Valid α] : Valid (List α) := ⟨fun xs => ∀ x ∈ xs, valid x⟩
+
+/-- Every value is valid. Facts about a generic routine that hold for this choice hold for
+any value at all. -/
+@[reducible] def Valid.trivial (α : Type) : Valid α := ⟨fun _ => True⟩
+
 /-- The value that `m` produces, if it produces one. Contracts and laws use this to
 speak of a routine as a function. -/
 noncomputable def value {α : Type} [Nonempty α] (m : Run α) : α :=

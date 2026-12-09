@@ -626,3 +626,107 @@ routine merge (xs ys : List Int) : List Int
        match ys with
        | [] => xs
        | y :: others => if x ≤ y then x :: merge rest ys else y :: merge xs others
+
+-- Records. An invariant may call routines that have no `requires`: what is known of them
+-- is their contract.
+routine atMost (a b : Int) : Bool
+  ensures
+    meaning: result = (a ≤ b)
+  := a ≤ b
+
+record Span
+  start stop : Int
+  invariant
+    ordered: atMost start stop
+
+-- A record inside a record, and a list of them.
+record Track
+  name : String
+  spans : List Span
+  main : Span
+  invariant
+    nonempty: spans ≠ []
+    covered: main ∈ spans
+
+-- An invariant with nothing that can go wrong.
+record Pos
+  value : Int
+  invariant
+    positive: value > 0
+
+-- Each branch makes its own `Span`.
+routine span (a b : Int) : Span
+  ensures
+    fits: result.start ≤ result.stop
+  := if a ≤ b then Span { start := a, stop := b } else Span { stop := a, start := b }
+
+-- A `Span` made in the middle of an expression.
+routine length2 (a b : Int) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := let s := (if a ≤ b then Span { start := a, stop := b } else span a b)
+     s.stop - s.start
+
+routine point (x : Int) : Span := Span { start := x, stop := x }
+
+-- Generic routines and function arguments, at a record type.
+routine points (xs : List Int) : List Span
+  ensures
+    size: length result = length xs
+  := mapAny point xs
+
+routine keep (s : Span) : Span
+  ensures
+    ordered: result.start ≤ result.stop
+  := same s
+
+routine applied (f : Int → Span) (x : Int) : Span
+  ensures
+    ordered: result.start ≤ result.stop
+  := f x
+
+routine applyPoint (x : Int) : Span := applied point x
+
+-- Lists of records, built and taken apart.
+routine spans (s t : Span) : List Span
+  ensures
+    size: length result = 3
+  := [s, t] ++ (s :: [])
+
+routine firstSpan (ss : List Span) : Span
+  requires
+    nonempty: ss ≠ []
+  ensures
+    ordered: result.start ≤ result.stop
+  := match ss with
+     | s :: _ => s
+
+-- A copy with one field changed has to satisfy the invariant again.
+routine retitled (t : Track) (name : String) : Track
+  ensures
+    same_main: result.main = t.main
+  := { t with name := name }
+
+routine single (s : Span) : Track := Track { name := "one", spans := [s], main := s }
+
+-- Wrong: the new main span needn't be one of the spans.
+routine moved (t : Track) (a : Int) : Track := { t with main := point a }
+
+-- Recursion, with a record that has to stay valid on every call.
+routine shrink (s : Span) (n : Int) : Span
+  requires
+    nonnegative: n ≥ 0
+  ensures
+    ordered: result.start ≤ result.stop
+  := if n = 0 then s else shrink s (n - 1)
+
+-- A law about records assumes they are valid.
+routine startOf (s : Span) : Int
+  satisfies
+    ordered: ∀ s : Span, startOf s ≤ s.stop
+  := s.start
+
+routine posValue (p : Pos) : Int
+  ensures
+    positive: result > 0
+  := p.value
