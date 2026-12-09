@@ -248,12 +248,17 @@ def largest.Correct : Prop :=
   xs ≠ [] →
   ∃ result, Demo.largest xs = pure result ∧ result ∈ xs ∧ (∀ x ∈ xs, x ≤ result)
 
+/-- `largest` omits the case `[]`, so it must be impossible -/
+def largest.omits.nil : Prop :=
+  ∀ xs : List Int,
+  xs ≠ [] →
+  xs = [] →
+  False
+
 /-- `largest` ensures `member: result ∈ xs` -/
 def largest.member : Prop :=
   ∀ xs : List Int,
   xs ≠ [] →
-  (xs = [] →
-    (0 : Int) ∈ xs) ∧
   (∀ x : Int,
     ∀ rest : List Int,
     xs = x :: rest →
@@ -282,8 +287,6 @@ def largest.member : Prop :=
 def largest.upper_bound : Prop :=
   ∀ xs : List Int,
   xs ≠ [] →
-  (xs = [] →
-    ∀ x ∈ xs, x ≤ 0) ∧
   (∀ x : Int,
     ∀ rest : List Int,
     xs = x :: rest →
@@ -335,13 +338,19 @@ def nth.Correct : Prop :=
   0 ≤ i ∧ i < (xs.length : Int) →
   ∃ result, Demo.nth xs i = pure result ∧ result ∈ xs
 
+/-- `nth` omits the case `[]`, so it must be impossible -/
+def nth.omits.nil : Prop :=
+  ∀ xs : List String,
+  ∀ i : Int,
+  0 ≤ i ∧ i < (xs.length : Int) →
+  xs = [] →
+  False
+
 /-- `nth` ensures `member: result ∈ xs` -/
 def nth.member : Prop :=
   ∀ xs : List String,
   ∀ i : Int,
   0 ≤ i ∧ i < (xs.length : Int) →
-  (xs = [] →
-    "" ∈ xs) ∧
   (∀ x : String,
     ∀ rest : List String,
     xs = x :: rest →
@@ -451,6 +460,18 @@ def greatest.Correct : Prop :=
   xs ≠ [] →
   ∃ result, Demo.greatest xs = pure result ∧ result ∈ xs ∧ (∀ x ∈ xs, Demo.le.Value x result = true)
 
+/-- `greatest` omits the case `[]`, so it must be impossible -/
+def greatest.omits.nil : Prop :=
+  ∀ le : Int → Int → Bool,
+  Predicate.reflexive le →
+  Predicate.antisymmetric le →
+  Predicate.transitive le →
+  Predicate.total le →
+  ∀ xs : List Int,
+  xs ≠ [] →
+  xs = [] →
+  False
+
 /-- `greatest` ensures `member: result ∈ xs` -/
 def greatest.member : Prop :=
   ∀ le : Int → Int → Bool,
@@ -460,8 +481,6 @@ def greatest.member : Prop :=
   Predicate.total le →
   ∀ xs : List Int,
   xs ≠ [] →
-  (xs = [] →
-    (0 : Int) ∈ xs) ∧
   (∀ x : Int,
     ∀ rest : List Int,
     xs = x :: rest →
@@ -499,8 +518,6 @@ def greatest.upper_bound : Prop :=
   Predicate.total le →
   ∀ xs : List Int,
   xs ≠ [] →
-  (xs = [] →
-    ∀ x ∈ xs, le x 0 = true) ∧
   (∀ x : Int,
     ∀ rest : List Int,
     xs = x :: rest →
@@ -567,14 +584,21 @@ def best.Correct : Prop :=
   xs ≠ [] →
   ∃ result, Demo.best (fun x'1 x'2 => pure (f x'1 x'2)) xs = pure result ∧ result ∈ xs ∧ (∀ x ∈ xs, f x result = true)
 
+/-- `best` omits the case `[]`, so it must be impossible -/
+def best.omits.nil : Prop :=
+  ∀ f : Int → Int → Bool,
+  ∀ xs : List Int,
+  Predicate.transitive f ∧ Predicate.total f →
+  xs ≠ [] →
+  xs = [] →
+  False
+
 /-- `best` ensures `member: result ∈ xs` -/
 def best.member : Prop :=
   ∀ f : Int → Int → Bool,
   ∀ xs : List Int,
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
-  (xs = [] →
-    (0 : Int) ∈ xs) ∧
   (∀ x : Int,
     ∀ rest : List Int,
     xs = x :: rest →
@@ -609,8 +633,6 @@ def best.upper_bound : Prop :=
   ∀ xs : List Int,
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
-  (xs = [] →
-    ∀ x ∈ xs, f x 0 = true) ∧
   (∀ x : Int,
     ∀ rest : List Int,
     xs = x :: rest →

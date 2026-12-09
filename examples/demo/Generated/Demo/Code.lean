@@ -8,108 +8,68 @@ namespace Demo
 set_option linter.unusedVariables false
 
 def abs (x : Int) : Leafel.Run Int := do
-  let result ← (do
-      if x < 0 then do
-        pure (-x)
-      else do
-        pure x
-    : Leafel.Run Int)
-  Leafel.check (result ≥ 0) "abs ensures nonnegative: result ≥ 0"
-  Leafel.check (result = x ∨ result = -x) "abs ensures same_size: result = x ∨ result = -x"
-  pure result
+  if x < 0 then do
+    pure (-x)
+  else do
+    pure x
 
 def distance (x : Int) (y : Int) : Leafel.Run Int := do
-  let result ← (do
-      abs (x - y)
-    : Leafel.Run Int)
-  Leafel.check (result ≥ 0) "distance ensures nonnegative: result ≥ 0"
-  Leafel.check (x = y → result = 0) "distance ensures zero_if_same: x = y → result = 0"
-  pure result
+  abs (x - y)
 
 def average (total : Int) (count : Int) : Leafel.Run Int := do
-  Leafel.check (count ≥ 0) "average requires count_nonnegative: count ≥ 0"
   if count = 0 then do
     pure 0
   else do
     Leafel.div total count
 
 def sumTo (n : Int) : Leafel.Run Int := do
-  Leafel.check (n ≥ 0) "sumTo requires nonnegative: n ≥ 0"
-  let result ← (do
-      if n = 0 then do
-        pure 0
-      else do
-        let r ← sumTo (n - 1)
-        pure (n + r)
-    : Leafel.Run Int)
-  Leafel.check (2 * result = n * (n + 1)) "sumTo ensures closed_form: 2 * result = n * (n + 1)"
-  pure result
+  if n = 0 then do
+    pure 0
+  else do
+    let r ← sumTo (n - 1)
+    pure (n + r)
 partial_fixpoint
 
 def mccarthy (n : Int) : Leafel.Run Int := do
-  let result ← (do
-      if n > 100 then do
-        pure (n - 10)
-      else do
-        let r ← mccarthy (n + 11)
-        mccarthy r
-    : Leafel.Run Int)
-  Leafel.check (n ≤ 100 → result = 91) "mccarthy ensures small: n ≤ 100 → result = 91"
-  Leafel.check (n > 100 → result = n - 10) "mccarthy ensures large: n > 100 → result = n - 10"
-  pure result
+  if n > 100 then do
+    pure (n - 10)
+  else do
+    let r ← mccarthy (n + 11)
+    mccarthy r
 partial_fixpoint
 
 def gcd (a : Int) (b : Int) : Leafel.Run Int := do
-  Leafel.check (a ≥ 0 ∧ b ≥ 0) "gcd requires nonnegative: a ≥ 0 ∧ b ≥ 0"
-  Leafel.check (a > 0 ∨ b > 0) "gcd requires not_both_zero: a > 0 ∨ b > 0"
-  let result ← (do
-      if b = 0 then do
-        pure a
-      else do
-        let r ← Leafel.mod a b
-        gcd b r
-    : Leafel.Run Int)
-  Leafel.check (result > 0) "gcd ensures positive: result > 0"
-  Leafel.check (a % result = 0) "gcd ensures divides_a: a % result = 0"
-  Leafel.check (b % result = 0) "gcd ensures divides_b: b % result = 0"
-  pure result
+  if b = 0 then do
+    pure a
+  else do
+    let r ← Leafel.mod a b
+    gcd b r
 partial_fixpoint
 
 def largest (xs : List Int) : Leafel.Run Int := do
-  Leafel.check (xs ≠ []) "largest requires nonempty: xs ≠ []"
-  let result ← (do
-      match xs with
-      | [] => do
-        pure 0
-      | x :: rest => do
-        if rest = [] then do
-          pure x
-        else do
-          let m ← largest rest
-          if x ≤ m then do
-            pure m
-          else do
-            pure x
-    : Leafel.Run Int)
-  Leafel.check (result ∈ xs) "largest ensures member: result ∈ xs"
-  Leafel.check (∀ x ∈ xs, x ≤ result) "largest ensures upper_bound: ∀ x ∈ xs, x ≤ result"
-  pure result
+  match xs with
+  | [] => do
+    Leafel.omitted "largest has no case for []"
+  | x :: rest => do
+    if rest = [] then do
+      pure x
+    else do
+      let m ← largest rest
+      if x ≤ m then do
+        pure m
+      else do
+        pure x
 partial_fixpoint
 
 def nth (xs : List String) (i : Int) : Leafel.Run String := do
-  Leafel.check (0 ≤ i ∧ i < (xs.length : Int)) "nth requires in_range: 0 ≤ i ∧ i < length xs"
-  let result ← (do
-      match xs with
-      | [] => do
-        pure ""
-      | x :: rest => do
-        if i = 0 then do
-          pure x
-        else do
-          nth rest (i - 1)
-    : Leafel.Run String)
-  Leafel.check (result ∈ xs) "nth ensures member: result ∈ xs"
-  pure result
+  match xs with
+  | [] => do
+    Leafel.omitted "nth has no case for []"
+  | x :: rest => do
+    if i = 0 then do
+      pure x
+    else do
+      nth rest (i - 1)
 partial_fixpoint
 
 def le (a : Int) (b : Int) : Leafel.Run Bool := do
@@ -119,63 +79,41 @@ def lt (a : Int) (b : Int) : Leafel.Run Bool := do
   pure (decide (a < b))
 
 def greatest (xs : List Int) : Leafel.Run Int := do
-  Leafel.check (xs ≠ []) "greatest requires nonempty: xs ≠ []"
-  let result ← (do
-      match xs with
-      | [] => do
-        pure 0
-      | x :: rest => do
-        if rest = [] then do
-          pure x
-        else do
-          let m ← greatest rest
-          let c ← le x m
-          if c = true then do
-            pure m
-          else do
-            pure x
-    : Leafel.Run Int)
-  Leafel.check (result ∈ xs) "greatest ensures member: result ∈ xs"
-  -- Can't be tested at run time: ensures upper_bound: ∀ x ∈ xs, le x result
-  pure result
+  match xs with
+  | [] => do
+    Leafel.omitted "greatest has no case for []"
+  | x :: rest => do
+    if rest = [] then do
+      pure x
+    else do
+      let m ← greatest rest
+      let c ← le x m
+      if c = true then do
+        pure m
+      else do
+        pure x
 partial_fixpoint
 
 def best (f : Int → Int → Leafel.Run Bool) (xs : List Int) : Leafel.Run Int := do
-  -- Can't be tested at run time: requires order: transitive f ∧ total f
-  Leafel.check (xs ≠ []) "best requires nonempty: xs ≠ []"
-  let result ← (do
-      match xs with
-      | [] => do
-        pure 0
-      | x :: rest => do
-        if rest = [] then do
-          pure x
-        else do
-          let m ← best f rest
-          let c ← f x m
-          if c = true then do
-            pure m
-          else do
-            pure x
-    : Leafel.Run Int)
-  Leafel.check (result ∈ xs) "best ensures member: result ∈ xs"
-  -- Can't be tested at run time: ensures upper_bound: ∀ x ∈ xs, f x result
-  pure result
+  match xs with
+  | [] => do
+    Leafel.omitted "best has no case for []"
+  | x :: rest => do
+    if rest = [] then do
+      pure x
+    else do
+      let m ← best f rest
+      let c ← f x m
+      if c = true then do
+        pure m
+      else do
+        pure x
 partial_fixpoint
 
 def ge (a : Int) (b : Int) : Leafel.Run Bool := do
-  let result ← (do
-      pure (decide (a ≥ b))
-    : Leafel.Run Bool)
-  Leafel.check ((result = true ↔ a ≥ b)) "ge ensures meaning: result = (a ≥ b)"
-  pure result
+  pure (decide (a ≥ b))
 
 def smallest (xs : List Int) : Leafel.Run Int := do
-  Leafel.check (xs ≠ []) "smallest requires nonempty: xs ≠ []"
-  let result ← (do
-      best ge xs
-    : Leafel.Run Int)
-  Leafel.check (∀ x ∈ xs, result ≤ x) "smallest ensures lower_bound: ∀ x ∈ xs, result ≤ x"
-  pure result
+  best ge xs
 
 end Demo

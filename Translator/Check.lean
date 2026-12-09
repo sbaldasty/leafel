@@ -21,6 +21,8 @@ inductive Pure where
   | value (a : Pure)
   | quant (all : Bool) (x : String) (over : Ty ⊕ Pure) (body : Pure)
   | cases (xs ifNil : Pure) (head tail : String) (ifCons : Pure)
+  /-- Some value, where it doesn't matter which: for a case that can't happen. -/
+  | default (ty : Ty)
   /-- A routine as a function. Other functions are variables. -/
   | routine (f : String) (ty : Ty)
   /-- The value of a function. In contracts and laws, every routine is a function. -/
@@ -29,7 +31,7 @@ inductive Pure where
   deriving Inhabited, BEq
 
 partial def Pure.ty : Pure → Ty
-  | var _ t | routine _ t => t
+  | var _ t | routine _ t | default t => t
   | int _ | neg _ | length _ => .int
   | bool _ | not _ | quant .. | value _ | holds .. => .bool
   | app _ t .. => t
@@ -45,7 +47,7 @@ partial def Pure.ty : Pure → Ty
 
 partial def Pure.mentions (x : String) : Pure → Bool
   | var y _ | routine y _ => x == y
-  | int _ | bool _ | string _ => false
+  | int _ | bool _ | string _ | default _ => false
   | list _ es => es.any (mentions x)
   | bin _ a b => a.mentions x || b.mentions x
   | not a | neg a | length a | value a => a.mentions x
@@ -58,7 +60,7 @@ partial def Pure.mentions (x : String) : Pure → Bool
 
 /-- Can Lean decide whether this is true? -/
 partial def Pure.decidable : Pure → Bool
-  | .var .. | .routine .. | .int _ | .bool _ | .string _ => true
+  | .var .. | .routine .. | .int _ | .bool _ | .string _ | .default _ => true
   | .list _ es | .app _ _ es _ => es.all decidable
   | .bin _ a b => a.decidable && b.decidable
   | .not a | .neg a | .length a | .value a => a.decidable
@@ -70,7 +72,7 @@ partial def Pure.decidable : Pure → Bool
 /-- The routines that are mentioned, whether or not they are called. -/
 partial def Pure.routines : Pure → List String
   | routine f _ => [f]
-  | var .. | int _ | bool _ | string _ => []
+  | var .. | int _ | bool _ | string _ | default _ => []
   | list _ es | holds _ es => es.flatMap routines
   | app f _ args _ => f.routines ++ args.flatMap routines
   | bin _ a b => a.routines ++ b.routines
@@ -82,7 +84,7 @@ partial def Pure.routines : Pure → List String
 /-- The variables that are called as functions. -/
 partial def Pure.calledVars : Pure → List String
   | app f _ args _ => (match f with | var g _ => [g] | _ => []) ++ args.flatMap calledVars
-  | routine .. | var .. | int _ | bool _ | string _ => []
+  | routine .. | var .. | int _ | bool _ | string _ | default _ => []
   | list _ es | holds _ es => es.flatMap calledVars
   | bin _ a b => a.calledVars ++ b.calledVars
   | not a | neg a | length a | value a => a.calledVars
@@ -93,7 +95,7 @@ partial def Pure.calledVars : Pure → List String
 /-- Does this depend on a routine, or on what a function returns? -/
 def Pure.calls (p : Pure) : Bool := !p.routines.isEmpty || !p.calledVars.isEmpty
 
-/-- Can this contract be tested at run time? A function it calls might fail, or never return. -/
+/-- Can `leafel eval` test this contract? A function it calls might fail, or never return. -/
 def Pure.testable (p : Pure) : Bool := p.decidable && !p.calls
 
 /-- Rename the routines. -/
@@ -201,6 +203,8 @@ inductive Core where
   | assert (p : Spec) (k : Core)
   | ite (c : Pure) (a b : Core)
   | cases (xs : Pure) (ifNil : Core) (head tail : String) (ifCons : Core)
+  /-- A case that was left out of the `match` at `pos`, because it can't happen. -/
+  | omitted (pos : Pos) (isNil : Bool) (ty : Ty)
   /-- `let x ← m`, where `m` branches. -/
   | join (x : String) (ty : Ty) (m k : Core)
   deriving Inhabited
@@ -333,7 +337,7 @@ def Ty.uncurry : Ty → List Ty × Ty
   | .fn a b => let (params, result) := b.uncurry; (a :: params, result)
   | t => ([], t)
 
-/-- Where an expression is. Only `code` runs; a contract may be tested at run time. -/
+/-- Where an expression is. Only `code` runs. -/
 private inductive Place where
   | code | contract | law | predicate
   deriving BEq
@@ -591,7 +595,7 @@ private partial def guardProp (scope : List Bound) (positive : Bool) (known : Li
 /-- Go through an operand, which is neither asserted nor denied. -/
 private partial def guardValue (scope : List Bound) (known : List Pure) (e : Pure) : M (Guarded Pure) := do
   match e with
-  | .var .. | .routine .. | .int _ | .bool _ | .string _ | .cases .. => return { val := e }
+  | .var .. | .routine .. | .int _ | .bool _ | .string _ | .cases .. | .default _ => return { val := e }
   | .list t es => return (← guardValues scope known es).map (.list t)
   | .neg a => return (← guardValue scope known a).map .neg
   | .length a => return (← guardValue scope known a).map .length
@@ -743,14 +747,25 @@ private partial def lowerTail (env : Env) (want : Option Ty) : Expr → M Core
   | .assert pos x text p body => do
     let spec ← checkGoal env { pos, name := x, text, expr := p }
     return .assert spec (← lowerTail env want body)
-  | .cases pos xs ifNil head tail ifCons => do
-    for x in [head, tail] do unless x == "_" do checkName pos x
+  | .cases pos xs ifNil ifCons => do
+    if let some (head, tail, _) := ifCons then
+      for x in [head, tail] do unless x == "_" do checkName pos x
     lower env none "xs" xs fun pxs => do
       let .list t := pxs.ty | err xs.pos s!"`match` needs a list, but this has type {pxs.ty.show}"
-      let cn ← lowerTail env want ifNil
+      let cn ← ifNil.mapM (lowerTail env want)
+      let some (head, tail, ifCons) := ifCons | do
+        let some cn := cn | err pos "`match` needs at least one case"
+        -- Nothing else sees these names, so they can be used again.
+        let used := (← get).used
+        let h ← fresh "x"
+        let r ← fresh "rest"
+        modify fun s => { s with used }
+        return .cases pxs cn h r (.omitted pos false cn.resultTy)
       let h ← fresh head
       let r ← fresh tail
-      let cc ← lowerTail ((tail, .var r (.list t)) :: (head, .var h t) :: env) (some cn.resultTy) ifCons
+      let want := (cn.map (·.resultTy)).or want
+      let cc ← lowerTail ((tail, .var r (.list t)) :: (head, .var h t) :: env) want ifCons
+      let some cn := cn | return .cases pxs (.omitted pos true cc.resultTy) h r cc
       unless cn.resultTy == cc.resultTy do
         err ifCons.pos s!"expected type {cn.resultTy.show}, but this has type {cc.resultTy.show}"
       return .cases pxs cn h r cc
@@ -760,13 +775,14 @@ private partial def lowerTail (env : Env) (want : Option Ty) : Expr → M Core
 
 private partial def Core.resultTy : Core → Ty
   | .ret _ p => p.ty
+  | .omitted _ _ t => t
   | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .join _ _ _ k | .ite _ k _
   | .cases _ k _ _ _ => k.resultTy
 
 end
 
 private partial def Core.calls (f : String) : Core → Bool
-  | .ret .. => false
+  | .ret .. | .omitted .. => false
   | .call _ _ (.routine sig) _ k => sig.name == f || k.calls f
   | .call _ _ _ _ k | .letIn _ _ k | .assert _ k => k.calls f
   | .ite _ a b | .cases _ a _ _ b | .join _ _ a b => a.calls f || b.calls f

@@ -80,6 +80,7 @@ Every clause has a name, and the theorems take their names from the clauses:
 | `Demo.gcd.divides_a` | `gcd` ensures `divides_a`, whichever branch it takes |
 | `Demo.gcd.calls_gcd.nonnegative` | every call to `gcd` inside `gcd` meets its `nonnegative` |
 | `Demo.gcd.calls_mod.nonzero` | every `%` inside `gcd` has a nonzero divisor (`calls_div` for `/`) |
+| `Demo.best.omits.nil` | the case `[]`, which a `match` in `best` omits, is impossible (`omits.cons` for `x :: rest`) |
 | `Demo.le.transitive` | `le` satisfies its law `transitive` |
 | `Demo.gcd.decreases` | every recursive call makes `decreases` smaller |
 
@@ -98,6 +99,9 @@ end of `examples/demo/Proofs/Demo.lean`.
   natural numbers, only `requires n ≥ 0`.
 - Expressions: `if`, `let x := e`, `match xs with | [] => a | x :: rest => b`,
   `assert name: p`, and calls such as `gcd a (b - 1)`. A call's arguments stay on its line.
+- A `match` can omit a case that is impossible, which then has to be proved. Cases on
+  separate lines must line up. On one line, a case belongs to the innermost `match` that
+  doesn't have it yet.
 - `requires`, `ensures` and `satisfies` each take one or more `name: condition` clauses, on separate
   lines or separated by `;`. A name has to be unique only within its own block, except that
   `assert`, `ensures` and `satisfies` share their names.
@@ -128,9 +132,12 @@ end of `examples/demo/Proofs/Demo.lean`.
 - Every symbol has an ASCII spelling: `<=`, `>=`, `!=`, `and`, `or`, `not`, `==>`, `in`,
   `forall`, `exists`.
 
-Contracts are tested at run time, proved or not, except those that quantify over a whole
-type, call routines or functions, or use predicates. A violation stops the program with a
-message. Laws are never tested.
+Programs don't test their contracts, so one that isn't proved can return wrong answers.
+It stops with a message only if it divides by zero or needs a case that a `match` omits.
+
+`leafel eval` does test the contracts of the calls in the expression you give it, though
+not of the calls that those make. It can't test contracts that quantify over a whole type,
+call routines or functions, or use predicates, and it never tests laws.
 
 ## VSCode
 
@@ -177,8 +184,8 @@ a sandbox. `verify` isn't hardened against proof files written to deceive it.
 ## Not supported yet
 
 Type inference for parameters, loops, mutable state, input and output, mutual recursion,
-generic routines, functions as results or in lists, anonymous functions, records, imports
-between source files, and leaving out run-time checks that have been proved redundant.
+generic routines, functions as results or in lists, anonymous functions, records, and
+imports between source files.
 
 ## This repository
 

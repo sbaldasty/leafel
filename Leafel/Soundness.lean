@@ -20,9 +20,11 @@ theorem bind {m : Run α} {k : α → Run β} {P : α → Prop}
   obtain ⟨a, rfl, ha⟩ := hm
   simpa using hk a ha
 
-theorem imp {m : Run β} {P : β → Prop} (hm : Returns m P) (h : ∀ a, P a → Q a) : Returns m Q := by
+/-- For the last step, which has nothing after it but `pure`. -/
+theorem last {m : Run β} {P : β → Prop} (hm : Returns m P) (hk : ∀ a, P a → Returns (pure a) Q) :
+    Returns m Q := by
   obtain ⟨a, rfl, ha⟩ := hm
-  exact ret (h a ha)
+  exact hk a ha
 
 /-- For a call to a parameter, which is a function that always returns. -/
 theorem apply {a : β} : Returns (pure a) fun result => result = a := ret rfl
@@ -36,9 +38,12 @@ theorem value [Inhabited β] {m : Run β} (hm : Returns m Q) : Returns m fun a =
 
 /-- For a branch in the middle of an expression: each path through `m` carries
 on into `k` separately. -/
-theorem join {m : Run α} {k : α → Run β}
+theorem bindJoin {m : Run α} {k : α → Run β}
     (h : Returns m fun a => ∀ x, x = a → Returns (k x) Q) : Returns (m >>= k) Q :=
   bind h fun a ha => ha a rfl
+
+theorem lastJoin {m : Run β} (h : Returns m fun a => ∀ x, x = a → Returns (pure x) Q) : Returns m Q :=
+  last h fun a ha => ha a rfl
 
 theorem check {p : Prop} [Decidable p] {message : String} {k : Unit → Run β}
     (hp : p) (hk : Returns (k ()) Q) : Returns (Leafel.check p message >>= k) Q := by
@@ -81,6 +86,10 @@ theorem returns {m : Run α} {v : α} {Q : α → Prop} (h : Yields m v) (hm : R
   exact h a ha ▸ ⟨ha, hq⟩
 
 theorem ret {a : α} : Yields (pure a) a := fun _ h => (Except.ok.inj (Option.some.inj h)).symm
+
+/-- A case that was left out produces no value, so any value will do. -/
+theorem omitted {message : String} {a : α} : Yields (Leafel.omitted message) a :=
+  fun _ h => nomatch Option.some.inj h
 
 theorem of_eq {m m' : Run α} {a : α} (h : m = m') (hm : Yields m' a) : Yields m a := h ▸ hm
 

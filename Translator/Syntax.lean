@@ -38,7 +38,8 @@ inductive Expr where
   | ite (pos : Pos) (c a b : Expr)
   | letIn (pos : Pos) (x : String) (value body : Expr)
   | assert (pos : Pos) (name text : String) (p body : Expr)
-  | cases (pos : Pos) (xs ifNil : Expr) (head tail : String) (ifCons : Expr)
+  /-- A case may be left out if it can't happen, but not both. -/
+  | cases (pos : Pos) (xs : Expr) (ifNil : Option Expr) (ifCons : Option (String × String × Expr))
   | quant (pos : Pos) (all : Bool) (x : String) (over : Ty ⊕ Expr) (body : Expr)
   deriving Inhabited
 
@@ -179,6 +180,8 @@ partial def tokenize (src : Array Char) : Except SourceError (Array Token) := do
 private structure Ctx where
   src : Array Char
   toks : Array Token
+  /-- The columns of the cases of each `match` that we are inside. -/
+  columns : List Nat := []
 
 private abbrev P := ReaderT Ctx (StateT Nat (Except SourceError))
 
@@ -299,14 +302,8 @@ private partial def operand : P Expr := do
     advance
     let xs ← expr
     expect "with"
-    expect "|"; expect "["; expect "]"; expect "=>"
-    let ifNil ← expr
-    expect "|"
-    let (_, head) ← ident "a name for the first element"
-    expect "::"
-    let (_, tail) ← ident "a name for the rest of the list"
-    expect "=>"
-    return .cases t.pos xs ifNil head tail (← expr)
+    let (ifNil, ifCons) ← cases
+    return .cases t.pos xs ifNil ifCons
   | .sym "∀" | .sym "∃" =>
     advance
     let (_, x) ← ident "a variable name"
@@ -321,6 +318,40 @@ private partial def operand : P Expr := do
     while startsAtom (← peek).tok && !(← peek).first do args := args ++ [← atom]
     return if args.isEmpty then .ident t.pos f else .call t.pos f args
   | _ => atom
+
+/-- The cases of a `match`. One that begins a line belongs to the `match` whose cases
+begin in that column, and any other to the innermost `match` that has no such case yet. -/
+private partial def cases : P (Option Expr × Option (String × String × Expr)) := do
+  let outer := (← read).columns
+  let start ← peek
+  unless start.tok == .sym "|" do failHere "a case, such as `| [] => ...`"
+  if start.first && outer.contains start.pos.col then
+    throw ⟨start.pos, "this lines up with the cases of another `match`: indent it differently"⟩
+  let inside {α : Type} : P α → P α := withReader fun c => { c with columns := start.pos.col :: outer }
+  let mut ifNil := none
+  let mut ifCons := none
+  repeat
+    let bar ← peek
+    unless bar.tok == .sym "|" do break
+    if bar.first then
+      if outer.contains bar.pos.col then break
+      unless bar.pos.col == start.pos.col do
+        throw ⟨bar.pos, "this case doesn't line up with the others of its `match`"⟩
+    let isNil := (← read).toks[(← get) + 1]?.any (·.tok == .sym "[")
+    if if isNil then ifNil.isSome else ifCons.isSome then
+      if !bar.first && !outer.isEmpty then break
+      throw ⟨bar.pos, s!"there is already a case for `{if isNil then "[]" else "x :: rest"}`"⟩
+    advance
+    if ← accept "[" then
+      expect "]"; expect "=>"
+      ifNil := some (← inside expr)
+    else
+      let (_, head) ← ident "`[]` or a name for the first element"
+      expect "::"
+      let (_, tail) ← ident "a name for the rest of the list"
+      expect "=>"
+      ifCons := some (head, tail, ← inside expr)
+  return (ifNil, ifCons)
 
 /-- Parse operators of at least the given precedence. -/
 private partial def exprAt (min : Nat) : P Expr := do

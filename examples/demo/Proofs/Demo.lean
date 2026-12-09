@@ -148,3 +148,15 @@ theorem Demo.smallest.calls_best.nonempty.proof : Demo.smallest.calls_best.nonem
 
 theorem Demo.smallest.lower_bound.proof : Demo.smallest.lower_bound := by
   leafel_auto
+
+theorem Demo.largest.omits.nil.proof : Demo.largest.omits.nil := by
+  leafel_auto
+
+theorem Demo.nth.omits.nil.proof : Demo.nth.omits.nil := by
+  leafel_auto
+
+theorem Demo.greatest.omits.nil.proof : Demo.greatest.omits.nil := by
+  leafel_auto
+
+theorem Demo.best.omits.nil.proof : Demo.best.omits.nil := by
+  leafel_auto

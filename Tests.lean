@@ -56,6 +56,15 @@ def rejected : List (String × String) := [
   ("routine g (x : Int) : Int requires a: x > 0 := x\nroutine h (f : Int → Int) : Int := f 1\nroutine f (x : Int) : Int := h f", "3:32: `f` can't be an argument in its own body or contract"),
   ("routine g (x : Int) : Int requires a: x > 0 := x\nroutine h (f : Int → Int) : Int := f 1\nroutine f (x : Int) : Int := h 3", "3:32: expected the name of a function of type Int → Int"),
   ("routine g (x : Int) : Int requires a: x > 0 := x\nroutine h (f : Int → Int) : Int := f 1\nroutine f (x : Int) : Int := h h", "3:32: expected type Int → Int, but this has type (Int → Int) → Int"),
+  ("routine f (xs : List Int) : Int := match xs with", "1:49: expected a case, such as `| [] => ...`, found the end of the file"),
+  ("routine f (xs : List Int) : Int := match xs with | 0 => 1", "1:52: expected `[]` or a name for the first element, found `0`"),
+  ("routine f (xs : List Int) : Int := match xs with | [] => 1 | [] => 2", "1:60: there is already a case for `[]`"),
+  ("routine f (xs : List Int) : Int := match xs with | [] => match xs with | x :: _ => 1 | x :: _ => 2 | x :: _ => 3", "1:100: there is already a case for `x :: rest`"),
+  ("routine f (xs : List Int) : Int := match xs with\n  | [] => 1\n  | [] => 2", "3:3: there is already a case for `[]`"),
+  ("routine f (xs : List Int) : Int := match xs with\n  | [] => 1\n | x :: _ => 2", "3:2: this case doesn't line up with the others of its `match`"),
+  ("routine f (xs : List Int) : Int := match xs with\n  | [] => match xs with\n  | [] => 2\n  | x :: _ => 3", "3:3: this lines up with the cases of another `match`: indent it differently"),
+  ("routine f (xs : List Int) : Int := match xs with | x :: _ => true", "1:62: expected type Int, but this has type Bool"),
+  ("routine f (xs : List Int) : Int := match xs with | [] => 1 | x :: _ => true", "1:72: expected type Int, but this has type Bool"),
   ("routine f (at : Int) : Int := 1", "1:12: `at` is reserved: choose another name"),
   ("routine f (x : Int) : Int := (x", "1:32: expected `)`, found the end of the file")]
 
@@ -99,8 +108,16 @@ def main : IO UInt32 := do
   copyProject "tests/project" odd
   for (e, value) in [
       ("careless 4 0", "contract violation: division by zero"),
-      ("careless (-4) 1", "contract violation: half requires x_nonneg: x >= 0"),
+      -- Only the calls in the expression itself are tested.
+      ("careless (-4) 1", "-6"),
+      ("half (-4)", "contract violation: half requires x_nonneg: x >= 0"),
+      ("1 + half (half 2 - 3)", "contract violation: half requires x_nonneg: x >= 0"),
       ("wrongAbs (-3)", "contract violation: wrongAbs ensures nonneg: result ≥ 0"),
+      ("assert small: 2 < 1; 5", "contract violation: the expression asserts small: 2 < 1"),
+      ("forgetful []", "contract violation: forgetful has no case for []"), ("forgetful [\"b\"]", "\"ab\""),
+      ("match [1] with | [] => 2", "contract violation: the expression has no case for x :: rest"),
+      ("first []", "contract violation: first requires nonempty: xs ≠ []"),
+      ("omissions 1 [2, 3]", "6"), ("nested [5] [6]", "1"), ("inline [] [6]", "0"), ("inline [5] []", "1"),
       ("middle 3 false", "10"), ("numerals 1", "true"), ("divides 0 3", "false"),
       ("noneOrDivides 0 3", "true"), ("shadow 1 2", "6"), ("capture 5 [3]", "5"),
       ("evens [1, 2, 3, 4]", "[2, 4]"), ("quote \"x\"", "\"-/ \\\"x\\\\\""), ("1 - 2", "-1")] do
@@ -108,8 +125,8 @@ def main : IO UInt32 := do
     f.expect e value ((out.splitOn "\n").getLast!)
   discard <| run odd ["prove"]
   let status ← run odd ["status"]
-  for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less"] do f.expectPart "status" s!"✗ {r} " status
-  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap", "map", "triples", "compose", "roundTrip"] do
+  for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less", "forgetful"] do f.expectPart "status" s!"✗ {r} " status
+  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap", "map", "triples", "compose", "roundTrip", "assertions", "first", "onlyEmpty", "omissions", "nested", "inline"] do
     f.expectPart "status" s!"✓ {r} " status
 
   f.expectPart "callee's body" "✗ lawless (0/1 theorems)" status
@@ -126,6 +143,8 @@ def main : IO UInt32 := do
 
   -- Only the third call to `half` is to blame.
   f.expectPart "blame" "Tricky.halves.calls_half.x_nonneg\n        not automatic: the call to `half` at 137:30\n  ✓" status
+
+  f.expectPart "omitted case" "`forgetful` omits the case `[]`, so it must be impossible\n        Tricky.forgetful.omits.nil\n        not automatic: the `match` at" status
 
   -- The example verifies, and stops verifying when someone meddles with it.
   let demo := "examples/demo-copy"
@@ -156,7 +175,7 @@ def main : IO UInt32 := do
   f.expectPart "changed law" "✗ le (2/4 theorems)" status
   f.expectPart "changed law" "broken: `le` satisfies `reflexive: reflexive le`" status
   f.expectPart "changed law" "✗ lt (2/2 theorems)\n      relies on `le`, which isn't verified" status
-  f.expectPart "caller" "✗ greatest (4/4 theorems)\n      relies on `le`, which isn't verified" status
+  f.expectPart "caller" "✗ greatest (5/5 theorems)\n      relies on `le`, which isn't verified" status
   -- Without those laws, `le` is fine, but `lt` has a law that sees the body of `le`.
   for law in ["reflexive", "total"] do edit s!"{demo}/src/Demo.leafel" s!"    {law}: {law} le\n" ""
   let status ← run demo ["status"]

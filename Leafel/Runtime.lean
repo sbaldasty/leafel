@@ -3,11 +3,12 @@
 namespace Leafel
 
 /-- The outcome of running a routine whose contracts may not have been proved:
-a value, a contract violation (with a message), or no answer because it never
+a value, no way to go on (with a message), or no answer because it never
 terminates. A verified routine always produces a value. -/
 abbrev Run := ExceptT String Option
 
-/-- Test a contract at run time. -/
+/-- Stop unless `p` holds. Routines don't test their contracts, but division tests its
+divisor, and `leafel eval` tests the contracts of the calls it is given. -/
 def check (p : Prop) [Decidable p] (message : String) : Run Unit :=
   if p then pure () else throw message
 
@@ -20,6 +21,9 @@ def div (x y : Int) : Run Int := do
 def mod (x y : Int) : Run Int := do
   check (y ≠ 0) "division by zero"
   pure (x % y)
+
+/-- A case that was left out of a `match`. -/
+def omitted {α : Type} (message : String) : Run α := throw message
 
 /-- The value that `m` produces, if it produces one. Contracts and laws use this to
 speak of a routine as a function. -/
