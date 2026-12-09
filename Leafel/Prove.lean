@@ -30,7 +30,8 @@ private partial def splitPaths (goal : MVarId) : MetaM (List MVarId) := do
     return (← (← goal.apply (mkConst ``And.intro)).mapM splitPaths).flatten
   return [goal]
 
-/-- Unfold a theorem's statement and split it into its paths. -/
+/-- Unfold a theorem's statement and split it into its paths. A theorem that a routine
+terminates stops at `∃ measure`: once a measure is chosen, split it again. -/
 elab "leafel_split" : tactic => withMainContext do
   let goal ← getMainGoal
   let goal ← match (← goal.getType).getAppFn with
@@ -38,6 +39,8 @@ elab "leafel_split" : tactic => withMainContext do
       if (← getConstInfo statement).hasValue && (← inferType (mkConst statement)).isProp
       then goal.change (← instantiateValueLevelParams (← getConstInfo statement) []) else pure goal
     | _ => pure goal
+  -- A measure that was just chosen is a `fun`, applied to arguments.
+  let goal ← goal.change (← Core.betaReduce (← instantiateMVars (← goal.getType)))
   replaceMainGoal (← splitPaths goal)
 
 end Leafel
@@ -45,9 +48,76 @@ end Leafel
 /-- Prove one goal, or fail. -/
 macro "leafel_solve" : tactic => `(tactic| first | trivial | omega | grind [Int.emod_self, Int.zero_emod])
 
+namespace Leafel
+open Lean Meta Elab Tactic
+
+/-- The integer literals in `e`. -/
+private partial def intLiterals (e : Expr) : StateM (Array Int) Unit := do
+  if e.isAppOfArity ``OfNat.ofNat 3 && (e.getArg! 0).isConstOf ``Int then
+    if let .lit (.natVal n) := e.getArg! 1 then
+      unless (← get).contains n do modify (·.push n)
+    return
+  match e with
+  | .app f a => intLiterals f; intLiterals a
+  | .lam _ t b _ | .forallE _ t b _ => intLiterals t; intLiterals b
+  | .letE _ t v b _ => intLiterals t; intLiterals v; intLiterals b
+  | .mdata _ b | .proj _ _ b => intLiterals b
+  | _ => pure ()
+
+/-- Measures worth trying, of type `τ`, for a theorem that says `p` of some measure:
+the length of a list argument, the lengths of all of them together, an integer argument,
+or the distance from an integer argument to a number in `p`. -/
+private def guesses (τ p : Expr) : MetaM (Array Term) := forallTelescope τ fun xs _ => do
+  let names := (List.range xs.size).toArray.map fun i => mkIdent (.mkSimple s!"x'{i}")
+  let mut ints : Array Ident := #[]
+  let mut bodies : Array Term := #[]
+  for (x, name) in xs.zip names do
+    let t ← whnf (← inferType x)
+    if t.isConstOf ``Int then ints := ints.push name
+    else if t.isAppOfArity ``List 1 then bodies := bodies.push (← `(List.length $name))
+  if bodies.size > 1 then
+    bodies := bodies.push (← bodies.pop.foldrM (init := bodies.back!) fun a b => `($a + $b))
+  for x in ints do bodies := bodies.push (← `(Int.toNat $x))
+  -- A bound in a test, as in `if n > 100`, may be the number itself or the next one.
+  let numbers := (intLiterals p |>.run #[]).2.flatMap fun n => #[n, n + 1]
+  for n in numbers.toList.eraseDups do
+    let n : Term ← if n < 0 then `(-$(Syntax.mkNumLit (toString n.natAbs))) else pure (Syntax.mkNumLit (toString n))
+    for x in ints do
+      bodies := bodies.push (← `(Int.toNat (($n : Int) - $x)))
+      bodies := bodies.push (← `(Int.toNat ($x - ($n : Int))))
+  bodies.mapM fun body => `(fun $names* => $body)
+
+/-- Prove `∃ measure, ...` by guessing a measure that gets smaller on every path. -/
+elab "leafel_terminates" : tactic => withMainContext do
+  let_expr Exists τ p := (← instantiateMVars (← getMainTarget)).consumeMData
+    | throwError "leafel_terminates: the goal isn't `∃ measure, ...`"
+  for m in ← guesses τ p do
+    let saved ← saveState
+    try
+      evalTactic (← `(tactic| (refine ⟨$m, ?_⟩; leafel_split <;> leafel_solve)))
+      return
+    catch _ => saved.restore
+  throwError "leafel_terminates: no measure I tried gets smaller on every path. \
+    Choose one with `leafel_measure fun ... => ...`."
+
+/-- Prove one path of a theorem, or fail. The theorem that a routine terminates is the
+only one with `∃ measure`, because Leafel doesn't let anything else be called `measure`. -/
+elab "leafel_path" : tactic => withMainContext do
+  let measured := match (← instantiateMVars (← getMainTarget)).consumeMData with
+    | .app (.app (.const ``Exists _) _) (.lam `measure ..) => true
+    | _ => false
+  evalTactic (← if measured then `(tactic| leafel_terminates) else `(tactic| leafel_solve))
+
+end Leafel
+
 /-- Prove a theorem on every path, or fail. -/
-macro "leafel_auto" : tactic => `(tactic| (leafel_split <;> leafel_solve))
+macro "leafel_auto" : tactic => `(tactic| (leafel_split <;> leafel_path))
 
 /-- Split a theorem into its paths, and leave those that can't be proved automatically.
 A proof that begins this way survives changes to the easy paths. -/
-macro "leafel_paths" : tactic => `(tactic| (leafel_split <;> try leafel_solve))
+macro "leafel_paths" : tactic => `(tactic| (leafel_split <;> try leafel_path))
+
+/-- Prove that a routine terminates, with `measure` as its measure: split the theorem into
+its paths, and leave those that can't be proved automatically. -/
+macro "leafel_measure " measure:term : tactic =>
+  `(tactic| (leafel_split; refine ⟨$measure, ?_⟩; leafel_split <;> try leafel_solve))

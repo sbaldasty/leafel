@@ -25,7 +25,7 @@ theorem Demo.sumTo.closed_form.proof : Demo.sumTo.closed_form := by
 theorem Demo.sumTo.calls_sumTo.nonnegative.proof : Demo.sumTo.calls_sumTo.nonnegative := by
   leafel_auto
 
-theorem Demo.sumTo.decreases.proof : Demo.sumTo.decreases := by
+theorem Demo.sumTo.terminates.proof : Demo.sumTo.terminates := by
   leafel_auto
 
 theorem Demo.mccarthy.small.proof : Demo.mccarthy.small := by
@@ -34,7 +34,7 @@ theorem Demo.mccarthy.small.proof : Demo.mccarthy.small := by
 theorem Demo.mccarthy.large.proof : Demo.mccarthy.large := by
   leafel_auto
 
-theorem Demo.mccarthy.decreases.proof : Demo.mccarthy.decreases := by
+theorem Demo.mccarthy.terminates.proof : Demo.mccarthy.terminates := by
   leafel_auto
 
 theorem Demo.gcd.positive.proof : Demo.gcd.positive := by
@@ -52,7 +52,7 @@ theorem Demo.gcd.calls_gcd.nonnegative.proof : Demo.gcd.calls_gcd.nonnegative :=
 theorem Demo.gcd.calls_gcd.not_both_zero.proof : Demo.gcd.calls_gcd.not_both_zero := by
   leafel_auto
 
-theorem Demo.gcd.decreases.proof : Demo.gcd.decreases := by
+theorem Demo.gcd.terminates.proof : Demo.gcd.terminates := by
   leafel_auto
 
 theorem Demo.largest.member.proof : Demo.largest.member := by
@@ -64,7 +64,7 @@ theorem Demo.largest.upper_bound.proof : Demo.largest.upper_bound := by
 theorem Demo.largest.calls_largest.nonempty.proof : Demo.largest.calls_largest.nonempty := by
   leafel_auto
 
-theorem Demo.largest.decreases.proof : Demo.largest.decreases := by
+theorem Demo.largest.terminates.proof : Demo.largest.terminates := by
   leafel_auto
 
 theorem Demo.nth.member.proof : Demo.nth.member := by
@@ -73,7 +73,7 @@ theorem Demo.nth.member.proof : Demo.nth.member := by
 theorem Demo.nth.calls_nth.in_range.proof : Demo.nth.calls_nth.in_range := by
   leafel_auto
 
-theorem Demo.nth.decreases.proof : Demo.nth.decreases := by
+theorem Demo.nth.terminates.proof : Demo.nth.terminates := by
   leafel_auto
 
 -- By hand: whatever divides both `b` and `a % b` also divides `a`.
@@ -113,7 +113,7 @@ theorem Demo.greatest.upper_bound.proof : Demo.greatest.upper_bound := by
 theorem Demo.greatest.calls_greatest.nonempty.proof : Demo.greatest.calls_greatest.nonempty := by
   leafel_auto
 
-theorem Demo.greatest.decreases.proof : Demo.greatest.decreases := by
+theorem Demo.greatest.terminates.proof : Demo.greatest.terminates := by
   leafel_auto
 
 theorem Demo.best.member.proof : Demo.best.member := by
@@ -128,7 +128,7 @@ theorem Demo.best.calls_best.order.proof : Demo.best.calls_best.order := by
 theorem Demo.best.calls_best.nonempty.proof : Demo.best.calls_best.nonempty := by
   leafel_auto
 
-theorem Demo.best.decreases.proof : Demo.best.decreases := by
+theorem Demo.best.terminates.proof : Demo.best.terminates := by
   leafel_auto
 
 theorem Demo.ge.meaning.proof : Demo.ge.meaning := by

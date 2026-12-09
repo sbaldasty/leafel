@@ -25,7 +25,7 @@
         "3": { "name": "entity.name.tag.leafel" }
       }
     },
-    { "name": "keyword.control.leafel", "match": "\\b(requires|ensures|satisfies|decreases|assert|if|then|else|let|match|with)\\b" },
+    { "name": "keyword.control.leafel", "match": "\\b(requires|ensures|satisfies|assert|if|then|else|let|match|with)\\b" },
     { "name": "keyword.operator.word.leafel", "match": "\\b(and|or|not|in|forall|exists)\\b" },
     { "name": "constant.language.leafel", "match": "\\b(true|false)\\b" },
     { "name": "variable.language.leafel", "match": "\\bresult\\b" },

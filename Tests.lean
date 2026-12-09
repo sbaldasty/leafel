@@ -13,12 +13,10 @@ def rejected : List (String × String) := [
   ("routine f (x : Int) : Int := if x then 1 else 2", "1:33: expected type Bool, but this has type Int"),
   ("routine f (x : Int) : Int := y", "1:30: unknown name `y`"),
   ("routine f (x : Int) : Int := g x", "1:30: unknown routine `g` (routines must be defined before they are used)"),
-  ("routine f (x : Int) : Int := f x", "1:1: `f` is recursive, so it needs a `decreases` clause"),
-  ("routine f (x y : Int) : Int decreases x := f x", "1:44: `f` takes 2 argument(s), but is given 1"),
+  ("routine f (x y : Int) : Int := f x", "1:32: `f` takes 2 argument(s), but is given 1"),
   ("routine f (x : Int) : Int requires a: f x > 0 := x", "1:39: contracts can only call routines defined before this one, and `f` isn't"),
   ("routine f (x : Int) : Int := assert a: f x > 0; x", "1:40: contracts can only call routines defined before this one, and `f` isn't"),
   ("routine g (x : Int) : Int := x\nroutine f (x : Int) : Bool := ∀ y ∈ [x], g y = y", "2:42: a quantifier can't call routines such as `g`, except in a contract"),
-  ("routine g (x : Int) : Int := x\nroutine f (x : Int) : Int decreases g x := if x > 0 then f 0 else 1", "2:37: `decreases` can't call routines or functions"),
   ("routine f (x : Int) : Int requires a: result > 0 := x", "1:39: `result` can only be used in `ensures`"),
   ("routine f (x : Int) : Int requires a: x := x", "1:39: expected type Bool, but this has type Int"),
   ("routine f (x : Int) : Bool := 0 < x < 5", "1:37: comparisons can't be chained: join them with `∧`"),
@@ -29,7 +27,10 @@ def rejected : List (String × String) := [
   ("routine f (x : Int) : Int requires a: x > 0; a: x > 1 := x", "1:46: there is already a clause named `a`"),
   ("routine f (x : Int) : Int ensures a: x = x := assert a: x = x; x", "1:54: there is already a clause named `a`"),
   ("routine f (x : Int) : Int ensures eq_1: x = x := x", "1:35: `eq_1` is reserved: choose another name"),
-  ("routine f (x : Int) : Int requires a: x > 0 requires b: x > 1 := x", "1:45: expected `requires`, `ensures`, `satisfies`, `decreases` (in that order, and once each) or `:=`, found `requires`"),
+  -- The theorem that a routine terminates is named `terminates`, and its measure `measure`.
+  ("routine f (x : Int) : Int ensures terminates: x = x := x", "1:35: `terminates` is reserved: choose another name"),
+  ("routine f (measure : Int) : Int := 1", "1:12: `measure` is reserved: choose another name"),
+  ("routine f (x : Int) : Int requires a: x > 0 requires b: x > 1 := x", "1:45: expected `requires`, `ensures`, `satisfies` (in that order, and once each) or `:=`, found `requires`"),
   ("routine f (x : Int) : Int satisfies a: f x = x := x", "1:42: unknown name `x` (a law can't use the parameters, but it can begin with `∀ x : ...`)"),
   ("routine f (x : Int) : Int satisfies a: ∀ y : Int, f y := x", "1:51: expected type Bool, but this has type Int"),
   ("routine f (x : Int) : Int ensures a: x = x satisfies a: f 1 = 1 := x", "1:54: there is already a clause named `a`"),
@@ -44,7 +45,6 @@ def rejected : List (String × String) := [
   ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine p (x : Int) : Int := x", "2:1: `p` is already defined"),
   ("routine g (x : Int) : Int := x\npredicate p (x : Int) := g x = x", "2:26: predicates can't call routines such as `g`, but they can have functions as parameters"),
   ("predicate p (f g : Int → Int) := f = g", "1:34: `f` is a function and needs arguments"),
-  ("routine f (g : Int → Int) (x : Int) : Int decreases g x := if x > 0 then f g 0 else 1", "1:53: `decreases` can't call routines or functions"),
   ("predicate p (x : Int) := x", "1:26: expected type Bool, but this has type Int"),
   ("predicate p (x : Int) := p x", "1:26: unknown function or predicate `p`"),
   ("routine f (g : Int → Int) : Int := g", "1:36: `g` is a function and needs arguments"),
@@ -88,7 +88,7 @@ def rejected : List (String × String) := [
   ("routine f {T} (x : List T) : Int := 1\nroutine g (x : Int) : Int := f x", "2:32: expected type List T, but this has type Int"),
   ("routine f {T} (x : T) : T := x\nroutine g (x : Int) : Int := f g", "2:32: `g` is a routine and needs arguments"),
   ("routine f {T U} (h : T → U) (x : T) : Int := 1\nroutine g (x y : Int) : Int := x\nroutine i (x : Int) : Int := f g x", "3:32: expected type T → U, but this has type Int → Int → Int"),
-  ("routine f {T} (x : T) (n : Int) : Int decreases n := if n = 0 then 0 else f [x] (n - 1)", "1:77: expected type T, but this has type List T"),
+  ("routine f {T} (x : T) (n : Int) : Int := if n = 0 then 0 else f [x] (n - 1)", "1:65: expected type T, but this has type List T"),
   ("routine f {T} (x : T) : T := x\nroutine g (x : Int) : Int ensures a: f x = true := x", "2:44: expected type Int, but this has type Bool"),
   ("routine f {T} (x : T) : T satisfies a: ∀ x : T, f x = x := x", "1:46: unknown type `T` (a type parameter must be declared, as in `routine f {T} ...`)"),
   ("routine f {T} (x : T) : T ensures a {U}: true := x", "1:37: only a law can have type parameters"),
@@ -161,7 +161,7 @@ def main : IO UInt32 := do
   discard <| run odd ["prove"]
   let status ← run odd ["status"]
   for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less", "forgetful", "constant", "unguardedGeneric", "fusion"] do f.expectPart "status" s!"✗ {r} " status
-  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap", "map", "triples", "compose", "roundTrip", "assertions", "first", "onlyEmpty", "omissions", "nested", "inline", "ident", "idents", "append", "appends", "mapAny", "mapTwice", "flips", "contains", "containsFlag", "atLeastHalf", "callsAtLeastHalf", "fixedPoint", "same", "pair", "sameAll", "idents2", "guarded"] do
+  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap", "map", "triples", "compose", "roundTrip", "assertions", "first", "onlyEmpty", "omissions", "nested", "inline", "ident", "idents", "append", "appends", "mapAny", "mapTwice", "flips", "contains", "containsFlag", "atLeastHalf", "callsAtLeastHalf", "fixedPoint", "same", "pair", "sameAll", "idents2", "guarded", "merge"] do
     f.expectPart "status" s!"✓ {r} " status
 
   f.expectPart "callee's body" "✗ lawless (0/1 theorems)" status
@@ -177,7 +177,9 @@ def main : IO UInt32 := do
   f.expectPart "guards" "∃ x : Int, x ≥ 0 ∧ half x = -5" (← IO.FS.readFile s!"{odd}/Generated/Tricky/Theorems.lean")
 
   -- Only the third call to `half` is to blame.
-  f.expectPart "blame" "Tricky.halves.calls_half.x_nonneg\n        not automatic: the call to `half` at 137:30\n  ✓" status
+  f.expectPart "blame" "Tricky.halves.calls_half.x_nonneg\n        not automatic: the call to `half` at 133:30\n  ✓" status
+
+  f.expectPart "terminates" "unproved: `forever` terminates: some measure of its arguments gets smaller whenever it calls itself\n        Tricky.forever.terminates\n        not automatic: the call to `forever` at 25:6" status
 
   f.expectPart "omitted case" "`forgetful` omits the case `[]`, so it must be impossible\n        Tricky.forgetful.omits.nil\n        not automatic: the `match` at" status
 

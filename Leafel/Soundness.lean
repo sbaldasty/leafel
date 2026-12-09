@@ -122,9 +122,8 @@ theorem list {m : List α → Run β} {v : List α → β} (xs : List α) (hn : 
 
 end Yields
 
-/-- A variant `m` that is nonnegative whenever it has to shrink can't shrink forever. -/
-theorem variant_step {m m' : Int} {k : Nat} (h : 0 ≤ m ∧ m' < m) (hk : (m + 1).toNat < k + 1) :
-    (m' + 1).toNat < k := by omega
+/-- A measure that gets smaller with every call can't get smaller forever. -/
+theorem measure_step {m m' k : Nat} (h : m' < m) (hk : m < k + 1) : m' < k := by omega
 
 open Lean Meta Elab Tactic in
 /-- Turn the goal `Returns (let x := v; k) Q` into `∀ x, x = v → Returns k Q`. -/

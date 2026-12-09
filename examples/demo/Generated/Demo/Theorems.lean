@@ -98,12 +98,13 @@ def sumTo.calls_sumTo.nonnegative : Prop :=
   ¬(n = 0) →
   n - 1 ≥ 0
 
-/-- `sumTo` calls itself, so `decreases` must be nonnegative, and smaller for the call -/
-def sumTo.decreases : Prop :=
+/-- `sumTo` terminates: some measure of its arguments gets smaller whenever it calls itself -/
+def sumTo.terminates : Prop :=
+  ∃ measure : Int → Nat,
   ∀ n : Int,
   n ≥ 0 →
   ¬(n = 0) →
-  0 ≤ n ∧ n - 1 < n
+  measure (n - 1) < measure n
 
 /-- `mccarthy` returns a result, and the result satisfies its contract. -/
 def mccarthy.Correct : Prop :=
@@ -138,16 +139,17 @@ def mccarthy.large : Prop :=
     (r > 100 → r_2 = r - 10) →
     n > 100 → r_2 = n - 10)
 
-/-- `mccarthy` calls itself, so `decreases` must be nonnegative, and smaller for the call -/
-def mccarthy.decreases : Prop :=
+/-- `mccarthy` terminates: some measure of its arguments gets smaller whenever it calls itself -/
+def mccarthy.terminates : Prop :=
+  ∃ measure : Int → Nat,
   ∀ n : Int,
   (¬(n > 100) →
-    0 ≤ 101 - n ∧ 101 - (n + 11) < 101 - n) ∧
+    measure (n + 11) < measure n) ∧
   (¬(n > 100) →
     ∀ r : Int,
     (n + 11 ≤ 100 → r = 91) →
     (n + 11 > 100 → r = n + 11 - 10) →
-    0 ≤ 101 - n ∧ 101 - r < 101 - n)
+    measure r < measure n)
 
 /-- `gcd` returns a result, and the result satisfies its contract. -/
 def gcd.Correct : Prop :=
@@ -232,15 +234,16 @@ def gcd.calls_gcd.not_both_zero : Prop :=
   r = a % b →
   b > 0 ∨ r > 0
 
-/-- `gcd` calls itself, so `decreases` must be nonnegative, and smaller for the call -/
-def gcd.decreases : Prop :=
+/-- `gcd` terminates: some measure of its arguments gets smaller whenever it calls itself -/
+def gcd.terminates : Prop :=
+  ∃ measure : Int → Int → Nat,
   ∀ a b : Int,
   a ≥ 0 ∧ b ≥ 0 →
   a > 0 ∨ b > 0 →
   ¬(b = 0) →
   ∀ r : Int,
   r = a % b →
-  0 ≤ b ∧ r < b
+  measure b r < measure a b
 
 /-- `largest` returns a result, and the result satisfies its contract. -/
 def largest.Correct : Prop :=
@@ -321,15 +324,16 @@ def largest.calls_largest.nonempty : Prop :=
   ¬(rest = []) →
   rest ≠ []
 
-/-- `largest` calls itself, so `decreases` must be nonnegative, and smaller for the call -/
-def largest.decreases : Prop :=
+/-- `largest` terminates: some measure of its arguments gets smaller whenever it calls itself -/
+def largest.terminates : Prop :=
+  ∃ measure : List Int → Nat,
   ∀ xs : List Int,
   xs ≠ [] →
   ∀ x : Int,
   ∀ rest : List Int,
   xs = x :: rest →
   ¬(rest = []) →
-  0 ≤ (xs.length : Int) ∧ (rest.length : Int) < (xs.length : Int)
+  measure rest < measure xs
 
 /-- `nth` returns a result, and the result satisfies its contract. -/
 def nth.Correct : Prop :=
@@ -379,9 +383,10 @@ def nth.calls_nth.in_range : Prop :=
   ¬(i = 0) →
   0 ≤ i - 1 ∧ i - 1 < (rest.length : Int)
 
-/-- `nth` calls itself, so `decreases` must be nonnegative, and smaller for the call -/
-def nth.decreases : Prop :=
+/-- `nth` terminates: some measure of its arguments gets smaller whenever it calls itself -/
+def nth.terminates : Prop :=
   ∀ (T : Type) [Nonempty T],
+  ∃ measure : List T → Int → Nat,
   ∀ xs : List T,
   ∀ i : Int,
   0 ≤ i ∧ i < (xs.length : Int) →
@@ -389,7 +394,7 @@ def nth.decreases : Prop :=
   ∀ rest : List T,
   xs = x :: rest →
   ¬(i = 0) →
-  0 ≤ i ∧ i - 1 < i
+  measure rest (i - 1) < measure xs i
 
 /-- What `le` returns, as a function. -/
 noncomputable abbrev le.Value (a : Int) (b : Int) : Bool :=
@@ -566,20 +571,21 @@ def greatest.calls_greatest.nonempty : Prop :=
   ¬(rest = []) →
   rest ≠ []
 
-/-- `greatest` calls itself, so `decreases` must be nonnegative, and smaller for the call -/
-def greatest.decreases : Prop :=
+/-- `greatest` terminates: some measure of its arguments gets smaller whenever it calls itself -/
+def greatest.terminates : Prop :=
   ∀ le : Int → Int → Bool,
   Predicate.reflexive le →
   Predicate.antisymmetric le →
   Predicate.transitive le →
   Predicate.total le →
+  ∃ measure : List Int → Nat,
   ∀ xs : List Int,
   xs ≠ [] →
   ∀ x : Int,
   ∀ rest : List Int,
   xs = x :: rest →
   ¬(rest = []) →
-  0 ≤ (xs.length : Int) ∧ (rest.length : Int) < (xs.length : Int)
+  measure rest < measure xs
 
 /-- What `best` returns, as a function. -/
 noncomputable abbrev best.Value {T : Type} [Nonempty T] (f : T → T → Bool) (xs : List T) : T :=
@@ -700,9 +706,10 @@ def best.calls_best.nonempty : Prop :=
   ¬(rest = []) →
   rest ≠ []
 
-/-- `best` calls itself, so `decreases` must be nonnegative, and smaller for the call -/
-def best.decreases : Prop :=
+/-- `best` terminates: some measure of its arguments gets smaller whenever it calls itself -/
+def best.terminates : Prop :=
   ∀ (T : Type) [Nonempty T],
+  ∃ measure : (T → T → Bool) → List T → Nat,
   ∀ f : T → T → Bool,
   ∀ xs : List T,
   Predicate.transitive f ∧ Predicate.total f →
@@ -711,7 +718,7 @@ def best.decreases : Prop :=
   ∀ rest : List T,
   xs = x :: rest →
   ¬(rest = []) →
-  0 ≤ (xs.length : Int) ∧ (rest.length : Int) < (xs.length : Int)
+  measure f rest < measure f xs
 
 /-- What `ge` returns, as a function. -/
 noncomputable abbrev ge.Value (a : Int) (b : Int) : Bool :=

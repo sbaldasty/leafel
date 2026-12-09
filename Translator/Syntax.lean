@@ -56,8 +56,7 @@ partial def Expr.start : Expr → Pos
   | bin _ _ a _ => a.start
   | e => e.pos
 
-/-- A contract clause, `name: expr`, with its source text for use in messages.
-The `decreases` clause has no name. -/
+/-- A contract clause, `name: expr`, with its source text for use in messages. -/
 structure Clause where
   pos : Pos
   name : String := ""
@@ -78,7 +77,6 @@ structure Routine where
   ensures : List Clause
   /-- The routine's laws. -/
   satisfies : List Clause
-  decreases : Option Clause
   body : Expr
   deriving Inhabited
 
@@ -112,7 +110,7 @@ structure Token where
   stop : Nat
   deriving Inhabited
 
-private def keywords := ["routine", "predicate", "requires", "ensures", "satisfies", "decreases", "if", "then",
+private def keywords := ["routine", "predicate", "requires", "ensures", "satisfies", "if", "then",
   "else", "let", "assert", "match", "with", "true", "false", "and", "or", "not", "in", "forall", "exists"]
 
 /-- Longest first. Each ASCII spelling is turned into its Unicode equivalent. -/
@@ -465,14 +463,13 @@ private def routine : P Routine := do
   let requires ← block "requires"
   let ensures ← block "ensures"
   let satisfies ← block "satisfies"
-  let decreases ← if ← accept "decreases" then some <$> clause else pure none
   unless ← accept ":=" do
     -- The likeliest mistake is another clause, without its name.
     let t ← peek
-    if t.first && decreases.isNone && !(requires ++ ensures ++ satisfies).isEmpty && !(t.tok matches .sym _ | .eof) then
+    if t.first && !(requires ++ ensures ++ satisfies).isEmpty && !(t.tok matches .sym _ | .eof) then
       throw ⟨t.pos, "this needs a name, as in `positive: x > 0`"⟩
-    failHere "`requires`, `ensures`, `satisfies`, `decreases` (in that order, and once each) or `:=`"
-  return { pos, name, types, params, result, requires, ensures, satisfies, decreases, body := ← expr }
+    failHere "`requires`, `ensures`, `satisfies` (in that order, and once each) or `:=`"
+  return { pos, name, types, params, result, requires, ensures, satisfies, body := ← expr }
 
 private partial def decls : P (List Decl) := do
   match (← peek).tok with

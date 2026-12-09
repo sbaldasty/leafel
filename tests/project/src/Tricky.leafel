@@ -18,11 +18,10 @@ routine wrongAbs (x : Int) : Int
     nonneg: result ≥ 0
   := x
 
--- Wrong: never terminates, and its `decreases` can't be proved.
+-- Wrong: never terminates, so `terminates` can't be proved.
 routine forever (n : Int) : Int
   ensures
     impossible: false
-  decreases n
   := forever (n + 1)
 
 -- Branches and steps in the middle of an expression.
@@ -77,7 +76,6 @@ routine upperBound (xs : List Int) : Int
     covers: ∀ x ∈ xs, x ≤ result
     exceeded: ∃ y : Int, y > result
     nothing_above: ∀ x : Int, x > result → ¬(x ∈ xs)
-  decreases length xs
   := match xs with
      | [] => 0
      | x :: rest => let m := upperBound rest
@@ -101,7 +99,6 @@ routine shadow (x half : Int) : Int
      + half
 
 routine concat (xss : List (List String)) : List String
-  decreases length xss
   := match xss with
      | [] => []
      | xs :: _ => match xss with
@@ -117,7 +114,6 @@ routine evens (xs : List Int) : List Int
   ensures
     no_longer: length result ≤ length xs
     all_even: ∀ x ∈ result, x % 2 = 0 ∧ x ∈ xs
-  decreases length xs
   := match xs with
      | [] => []
      | x :: rest => if divides 2 x ∧ ¬divides 0 x then x :: evens rest else evens rest
@@ -226,7 +222,6 @@ routine count (xs : List Int) : Int
   satisfies
     one: ∀ x : Int, count [x] = 1
     agrees: ∀ x : Int, ∀ xs : List Int, count (x :: xs) = 1 + count xs
-  decreases length xs
   := match xs with
      | [] => 0
      | _ :: rest => 1 + count rest
@@ -292,7 +287,6 @@ routine map (triple : Int → Int) (xs : List Int) : List Int
   satisfies
     one: ∀ f : Int → Int, ∀ x : Int, map f [x] = [f x]
     ours: map double [3, 4] = map double [3, 4]
-  decreases length xs
   := match xs with
      | [] => []
      | x :: rest => triple x :: map triple rest
@@ -459,7 +453,6 @@ routine append {T} (xs ys : List T) : List T
     size: length result = length xs + length ys
     members: ∀ x ∈ result, x ∈ xs ∨ x ∈ ys
     empty: (if ys = [] then length xs else 0) ≤ length result
-  decreases length xs
   := match xs with
      | [] => ys
      | x :: rest => x :: append rest ys
@@ -477,7 +470,6 @@ routine mapAny {T U} (f : T → U) (xs : List T) : List U
   ensures
     same_length: length result = length xs
     images: ∀ y ∈ result, ∃ x ∈ xs, related f x y
-  decreases length xs
   := match xs with
      | [] => []
      | x :: rest => f x :: mapAny f rest
@@ -513,7 +505,6 @@ routine contains {T} (eq : T → T → Bool) (x : T) (xs : List T) : Bool
     equality: equality eq
   ensures
     meaning: result = (x ∈ xs)
-  decreases length xs
   := match xs with
      | [] => false
      | y :: rest => eq x y or contains eq x rest
@@ -624,3 +615,14 @@ routine everything (x : Int) : Int
     rest: ∀ x : Int, shadow x x = 2 * x + 3 ∧ swapped x x false = swapped x x false ∧ everything x = x ∧ chain x = chain x ∧ swap x x = swap x x ∧ careful x [] = x ∧ nested [x] [] = nested [x] [] ∧ inline [x] [] = inline [x] [] ∧ idents2 true x = idents2 true x
     omitted: ∀ xs : List String, forgetful xs = forgetful xs
   := x
+
+-- Each call shortens one list or the other, so only their lengths together get smaller.
+routine merge (xs ys : List Int) : List Int
+  ensures
+    size: length result = length xs + length ys
+  := match xs with
+     | [] => ys
+     | x :: rest =>
+       match ys with
+       | [] => xs
+       | y :: others => if x ≤ y then x :: merge rest ys else y :: merge xs others

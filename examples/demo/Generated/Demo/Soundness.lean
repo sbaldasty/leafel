@@ -60,9 +60,10 @@ theorem average.sound
 theorem sumTo.sound
     (o'closed_form : Demo.sumTo.closed_form)
     (o'calls_sumTo'nonnegative : Demo.sumTo.calls_sumTo.nonnegative)
-    (o'decreases : Demo.sumTo.decreases)
+    (o'terminates : Demo.sumTo.terminates)
     : Demo.sumTo.Correct := by
-  suffices main' : ∀ k' : Nat, ∀ n : Int, (n + 1).toNat < k' →
+  obtain ⟨measure', o'terminates⟩ := o'terminates
+  suffices main' : ∀ k' : Nat, ∀ n : Int, measure' n < k' →
       n ≥ 0 → Leafel.Returns (Demo.sumTo n) fun result => 2 * result = n * (n + 1) from
     fun n => main' _ n (Nat.lt_succ_self _)
   intro k'
@@ -72,14 +73,14 @@ theorem sumTo.sound
     intro n k'lt h'1
     have ⟨o'closed_form'1, o'closed_form'2⟩ := o'closed_form n h'1
     have o'calls_sumTo'nonnegative'1 := o'calls_sumTo'nonnegative n h'1
-    have o'decreases'1 := o'decreases n h'1
+    have o'terminates'1 := o'terminates n h'1
     unfold Demo.sumTo
     refine Leafel.Returns.ite ?_ ?_
     · intro h'2
       refine Leafel.Returns.ret ?_
       exact (o'closed_form'1 h'2)
     · intro h'3
-      refine Leafel.Returns.bind (ih' (n - 1) (Leafel.variant_step (o'decreases'1 h'3) k'lt) (o'calls_sumTo'nonnegative'1 h'3)) ?_
+      refine Leafel.Returns.bind (ih' (n - 1) (Leafel.measure_step (o'terminates'1 h'3) k'lt) (o'calls_sumTo'nonnegative'1 h'3)) ?_
       intro r h'4
       refine Leafel.Returns.ret ?_
       exact (o'closed_form'2 h'3 r h'4)
@@ -87,9 +88,10 @@ theorem sumTo.sound
 theorem mccarthy.sound
     (o'small : Demo.mccarthy.small)
     (o'large : Demo.mccarthy.large)
-    (o'decreases : Demo.mccarthy.decreases)
+    (o'terminates : Demo.mccarthy.terminates)
     : Demo.mccarthy.Correct := by
-  suffices main' : ∀ k' : Nat, ∀ n : Int, (101 - n + 1).toNat < k' →
+  obtain ⟨measure', o'terminates⟩ := o'terminates
+  suffices main' : ∀ k' : Nat, ∀ n : Int, measure' n < k' →
        Leafel.Returns (Demo.mccarthy n) fun result => (n ≤ 100 → result = 91) ∧ (n > 100 → result = n - 10) from
     fun n => main' _ n (Nat.lt_succ_self _)
   intro k'
@@ -99,16 +101,16 @@ theorem mccarthy.sound
     intro n k'lt
     have ⟨o'small'1, o'small'2⟩ := o'small n
     have ⟨o'large'1, o'large'2⟩ := o'large n
-    have ⟨o'decreases'1, o'decreases'2⟩ := o'decreases n
+    have ⟨o'terminates'1, o'terminates'2⟩ := o'terminates n
     unfold Demo.mccarthy
     refine Leafel.Returns.ite ?_ ?_
     · intro h'1
       refine Leafel.Returns.ret ?_
       exact ⟨(o'small'1 h'1), (o'large'1 h'1)⟩
     · intro h'2
-      refine Leafel.Returns.bind (ih' (n + 11) (Leafel.variant_step (o'decreases'1 h'2) k'lt)) ?_
+      refine Leafel.Returns.bind (ih' (n + 11) (Leafel.measure_step (o'terminates'1 h'2) k'lt)) ?_
       intro r ⟨h'3, h'4⟩
-      refine Leafel.Returns.last (ih' r (Leafel.variant_step (o'decreases'2 h'2 r h'3 h'4) k'lt)) ?_
+      refine Leafel.Returns.last (ih' r (Leafel.measure_step (o'terminates'2 h'2 r h'3 h'4) k'lt)) ?_
       intro r_2 ⟨h'5, h'6⟩
       refine Leafel.Returns.ret ?_
       exact ⟨(o'small'2 h'2 r h'3 h'4 r_2 h'5 h'6), (o'large'2 h'2 r h'3 h'4 r_2 h'5 h'6)⟩
@@ -120,9 +122,10 @@ theorem gcd.sound
     (o'calls_mod'nonzero : Demo.gcd.calls_mod.nonzero)
     (o'calls_gcd'nonnegative : Demo.gcd.calls_gcd.nonnegative)
     (o'calls_gcd'not_both_zero : Demo.gcd.calls_gcd.not_both_zero)
-    (o'decreases : Demo.gcd.decreases)
+    (o'terminates : Demo.gcd.terminates)
     : Demo.gcd.Correct := by
-  suffices main' : ∀ k' : Nat, ∀ a : Int, ∀ b : Int, (b + 1).toNat < k' →
+  obtain ⟨measure', o'terminates⟩ := o'terminates
+  suffices main' : ∀ k' : Nat, ∀ a : Int, ∀ b : Int, measure' a b < k' →
       a ≥ 0 ∧ b ≥ 0 → a > 0 ∨ b > 0 → Leafel.Returns (Demo.gcd a b) fun result => result > 0 ∧ a % result = 0 ∧ b % result = 0 from
     fun a b => main' _ a b (Nat.lt_succ_self _)
   intro k'
@@ -136,7 +139,7 @@ theorem gcd.sound
     have o'calls_mod'nonzero'1 := o'calls_mod'nonzero a b h'1 h'2
     have o'calls_gcd'nonnegative'1 := o'calls_gcd'nonnegative a b h'1 h'2
     have o'calls_gcd'not_both_zero'1 := o'calls_gcd'not_both_zero a b h'1 h'2
-    have o'decreases'1 := o'decreases a b h'1 h'2
+    have o'terminates'1 := o'terminates a b h'1 h'2
     unfold Demo.gcd
     refine Leafel.Returns.ite ?_ ?_
     · intro h'3
@@ -145,7 +148,7 @@ theorem gcd.sound
     · intro h'4
       refine Leafel.Returns.bind (Leafel.mod_returns (o'calls_mod'nonzero'1 h'4)) ?_
       intro r h'5
-      refine Leafel.Returns.last (ih' b r (Leafel.variant_step (o'decreases'1 h'4 r h'5) k'lt) (o'calls_gcd'nonnegative'1 h'4 r h'5) (o'calls_gcd'not_both_zero'1 h'4 r h'5)) ?_
+      refine Leafel.Returns.last (ih' b r (Leafel.measure_step (o'terminates'1 h'4 r h'5) k'lt) (o'calls_gcd'nonnegative'1 h'4 r h'5) (o'calls_gcd'not_both_zero'1 h'4 r h'5)) ?_
       intro r_2 ⟨h'6, h'7, h'8⟩
       refine Leafel.Returns.ret ?_
       exact ⟨(o'positive'2 h'4 r h'5 r_2 h'6 h'7 h'8), (o'divides_a'2 h'4 r h'5 r_2 h'6 h'7 h'8), (o'divides_b'2 h'4 r h'5 r_2 h'6 h'7 h'8)⟩
@@ -155,9 +158,10 @@ theorem largest.sound
     (o'member : Demo.largest.member)
     (o'upper_bound : Demo.largest.upper_bound)
     (o'calls_largest'nonempty : Demo.largest.calls_largest.nonempty)
-    (o'decreases : Demo.largest.decreases)
+    (o'terminates : Demo.largest.terminates)
     : Demo.largest.Correct := by
-  suffices main' : ∀ k' : Nat, ∀ xs : List Int, ((xs.length : Int) + 1).toNat < k' →
+  obtain ⟨measure', o'terminates⟩ := o'terminates
+  suffices main' : ∀ k' : Nat, ∀ xs : List Int, measure' xs < k' →
       xs ≠ [] → Leafel.Returns (Demo.largest xs) fun result => result ∈ xs ∧ (∀ x ∈ xs, x ≤ result) from
     fun xs => main' _ xs (Nat.lt_succ_self _)
   intro k'
@@ -169,7 +173,7 @@ theorem largest.sound
     have ⟨o'member'1, o'member'2, o'member'3⟩ := o'member xs h'1
     have ⟨o'upper_bound'1, o'upper_bound'2, o'upper_bound'3⟩ := o'upper_bound xs h'1
     have o'calls_largest'nonempty'1 := o'calls_largest'nonempty xs h'1
-    have o'decreases'1 := o'decreases xs h'1
+    have o'terminates'1 := o'terminates xs h'1
     unfold Demo.largest
     returns_match
     · intro h'2
@@ -180,7 +184,7 @@ theorem largest.sound
         refine Leafel.Returns.ret ?_
         exact ⟨(o'member'1 x rest h'3 h'4), (o'upper_bound'1 x rest h'3 h'4)⟩
       · intro h'5
-        refine Leafel.Returns.bind (ih' rest (Leafel.variant_step (o'decreases'1 x rest h'3 h'5) k'lt) (o'calls_largest'nonempty'1 x rest h'3 h'5)) ?_
+        refine Leafel.Returns.bind (ih' rest (Leafel.measure_step (o'terminates'1 x rest h'3 h'5) k'lt) (o'calls_largest'nonempty'1 x rest h'3 h'5)) ?_
         intro m ⟨h'6, h'7⟩
         refine Leafel.Returns.ite ?_ ?_
         · intro h'8
@@ -194,10 +198,11 @@ theorem nth.sound
     (o'omits'nil : Demo.nth.omits.nil)
     (o'member : Demo.nth.member)
     (o'calls_nth'in_range : Demo.nth.calls_nth.in_range)
-    (o'decreases : Demo.nth.decreases)
+    (o'terminates : Demo.nth.terminates)
     : Demo.nth.Correct := by
   intro T _
-  suffices main' : ∀ k' : Nat, ∀ xs : List T, ∀ i : Int, (i + 1).toNat < k' →
+  obtain ⟨measure', o'terminates⟩ := o'terminates T
+  suffices main' : ∀ k' : Nat, ∀ xs : List T, ∀ i : Int, measure' xs i < k' →
       0 ≤ i ∧ i < (xs.length : Int) → Leafel.Returns (Demo.nth xs i) fun result => result ∈ xs from
     fun xs i => main' _ xs i (Nat.lt_succ_self _)
   intro k'
@@ -208,7 +213,7 @@ theorem nth.sound
     have o'omits'nil'1 := o'omits'nil T xs i h'1
     have ⟨o'member'1, o'member'2⟩ := o'member T xs i h'1
     have o'calls_nth'in_range'1 := o'calls_nth'in_range T xs i h'1
-    have o'decreases'1 := o'decreases T xs i h'1
+    have o'terminates'1 := o'terminates xs i h'1
     unfold Demo.nth
     returns_match
     · intro h'2
@@ -219,7 +224,7 @@ theorem nth.sound
         refine Leafel.Returns.ret ?_
         exact (o'member'1 x rest h'3 h'4)
       · intro h'5
-        refine Leafel.Returns.last (ih' rest (i - 1) (Leafel.variant_step (o'decreases'1 x rest h'3 h'5) k'lt) (o'calls_nth'in_range'1 x rest h'3 h'5)) ?_
+        refine Leafel.Returns.last (ih' rest (i - 1) (Leafel.measure_step (o'terminates'1 x rest h'3 h'5) k'lt) (o'calls_nth'in_range'1 x rest h'3 h'5)) ?_
         intro r h'6
         refine Leafel.Returns.ret ?_
         exact (o'member'2 x rest h'3 h'5 r h'6)
@@ -288,14 +293,15 @@ theorem greatest.sound
     (o'member : Demo.greatest.member)
     (o'upper_bound : Demo.greatest.upper_bound)
     (o'calls_greatest'nonempty : Demo.greatest.calls_greatest.nonempty)
-    (o'decreases : Demo.greatest.decreases)
+    (o'terminates : Demo.greatest.terminates)
     (c'le : Demo.le.Correct)
     (l'le : Demo.le.Lawful)
     : Demo.greatest.Correct := by
   have e'le : ∀ a b : Int, Demo.le a b = pure (Demo.le.Value a b) ∧ True :=
     fun a b => have h' := Leafel.Yields.value.returns (c'le a b); h'
   have ⟨l'le'1'1, l'le'2'1, l'le'3'1, l'le'4'1⟩ := l'le
-  suffices main' : ∀ k' : Nat, ∀ xs : List Int, ((xs.length : Int) + 1).toNat < k' →
+  obtain ⟨measure', o'terminates⟩ := o'terminates Demo.le.Value l'le'1'1 l'le'2'1 l'le'3'1 l'le'4'1
+  suffices main' : ∀ k' : Nat, ∀ xs : List Int, measure' xs < k' →
       xs ≠ [] → Leafel.Returns (Demo.greatest xs) fun result => result ∈ xs ∧ (∀ x ∈ xs, Demo.le.Value x result = true) from
     fun xs => main' _ xs (Nat.lt_succ_self _)
   intro k'
@@ -307,7 +313,7 @@ theorem greatest.sound
     have ⟨o'member'1, o'member'2, o'member'3⟩ := o'member Demo.le.Value l'le'1'1 l'le'2'1 l'le'3'1 l'le'4'1 xs h'1
     have ⟨o'upper_bound'1, o'upper_bound'2, o'upper_bound'3⟩ := o'upper_bound Demo.le.Value l'le'1'1 l'le'2'1 l'le'3'1 l'le'4'1 xs h'1
     have o'calls_greatest'nonempty'1 := o'calls_greatest'nonempty Demo.le.Value l'le'1'1 l'le'2'1 l'le'3'1 l'le'4'1 xs h'1
-    have o'decreases'1 := o'decreases Demo.le.Value l'le'1'1 l'le'2'1 l'le'3'1 l'le'4'1 xs h'1
+    have o'terminates'1 := o'terminates xs h'1
     unfold Demo.greatest
     returns_match
     · intro h'2
@@ -318,7 +324,7 @@ theorem greatest.sound
         refine Leafel.Returns.ret ?_
         exact ⟨(o'member'1 x rest h'3 h'4), (o'upper_bound'1 x rest h'3 h'4)⟩
       · intro h'5
-        refine Leafel.Returns.bind (ih' rest (Leafel.variant_step (o'decreases'1 x rest h'3 h'5) k'lt) (o'calls_greatest'nonempty'1 x rest h'3 h'5)) ?_
+        refine Leafel.Returns.bind (ih' rest (Leafel.measure_step (o'terminates'1 x rest h'3 h'5) k'lt) (o'calls_greatest'nonempty'1 x rest h'3 h'5)) ?_
         intro m ⟨h'6, h'7⟩
         refine Leafel.Returns.bind (Leafel.Returns.value (c'le x m)) ?_
         intro c ⟨h'8, _⟩
@@ -336,10 +342,11 @@ theorem best.sound
     (o'upper_bound : Demo.best.upper_bound)
     (o'calls_best'order : Demo.best.calls_best.order)
     (o'calls_best'nonempty : Demo.best.calls_best.nonempty)
-    (o'decreases : Demo.best.decreases)
+    (o'terminates : Demo.best.terminates)
     : Demo.best.Correct := by
   intro T _
-  suffices main' : ∀ k' : Nat, ∀ f : T → T → Bool, ∀ xs : List T, ((xs.length : Int) + 1).toNat < k' →
+  obtain ⟨measure', o'terminates⟩ := o'terminates T
+  suffices main' : ∀ k' : Nat, ∀ f : T → T → Bool, ∀ xs : List T, measure' f xs < k' →
       Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Leafel.Returns (Demo.best (fun x'1 x'2 => pure (f x'1 x'2)) xs) fun result => result ∈ xs ∧ (∀ x ∈ xs, f x result = true) from
     fun f xs => main' _ f xs (Nat.lt_succ_self _)
   intro k'
@@ -352,7 +359,7 @@ theorem best.sound
     have ⟨o'upper_bound'1, o'upper_bound'2, o'upper_bound'3⟩ := o'upper_bound T f xs h'1 h'2
     have o'calls_best'order'1 := o'calls_best'order T f xs h'1 h'2
     have o'calls_best'nonempty'1 := o'calls_best'nonempty T f xs h'1 h'2
-    have o'decreases'1 := o'decreases T f xs h'1 h'2
+    have o'terminates'1 := o'terminates f xs h'1 h'2
     unfold Demo.best
     returns_match
     · intro h'3
@@ -363,7 +370,7 @@ theorem best.sound
         refine Leafel.Returns.ret ?_
         exact ⟨(o'member'1 x rest h'4 h'5), (o'upper_bound'1 x rest h'4 h'5)⟩
       · intro h'6
-        refine Leafel.Returns.bind (ih' f rest (Leafel.variant_step (o'decreases'1 x rest h'4 h'6) k'lt) (o'calls_best'order'1 x rest h'4 h'6) (o'calls_best'nonempty'1 x rest h'4 h'6)) ?_
+        refine Leafel.Returns.bind (ih' f rest (Leafel.measure_step (o'terminates'1 x rest h'4 h'6) k'lt) (o'calls_best'order'1 x rest h'4 h'6) (o'calls_best'nonempty'1 x rest h'4 h'6)) ?_
         intro m ⟨h'7, h'8⟩
         refine Leafel.Returns.bind Leafel.Returns.apply ?_
         intro c h'9

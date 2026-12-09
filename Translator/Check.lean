@@ -257,7 +257,6 @@ structure Signature where
   result : Ty
   requires : List Spec
   ensures : List Spec
-  decreases : Option Pure
   deriving Inhabited
 
 /-- The type of a routine as a function. -/
@@ -273,8 +272,7 @@ def Signature.instTypes (τ : Types) (sig : Signature) : Signature := { sig with
   params := sig.params.map fun (x, t) => (x, t.inst τ)
   result := sig.result.inst τ
   requires := sig.requires.map (·.instTypes τ)
-  ensures := sig.ensures.map (·.instTypes τ)
-  decreases := sig.decreases.map (·.instTypes τ) }
+  ensures := sig.ensures.map (·.instTypes τ) }
 
 /-- The signature at a call, with the type parameters filled in from the arguments. -/
 def Signature.instFor (sig : Signature) (args : List Pure) : Signature :=
@@ -314,7 +312,6 @@ inductive Core where
 structure CheckedRoutine where
   sig : Signature
   pos : Pos
-  decreasesPos : Pos
   recursive : Bool
   /-- Closed statements about this routine and earlier ones, as functions. -/
   laws : List Spec
@@ -353,7 +350,7 @@ private def reserved : List String := "abbrev at attribute axiom bif break by ca
    partial_fixpoint postfix prefix private protected public recall renaming repeat reprove return \
    scoped seal section set_option show simproc sorry structure suffices syntax termination_by \
    decreasing_by theorem try universe unless unsafe unseal until using variable where while check \
-   decide div length mod pure result".splitOn " "
+   decide div length measure mod pure result".splitOn " "
 
 private def checkName (pos : Pos) (x : String) : M Unit := do
   if reserved.contains x then err pos s!"`{x}` is reserved: choose another name"
@@ -362,7 +359,7 @@ private def checkName (pos : Pos) (x : String) : M Unit := do
 
 /-- Names that Lean or the generated files give to facts about a routine. -/
 private def isTakenByLean (x : String) : Bool :=
-  ["proof", "sound", "lawful", "eq_def", "eq_unfold", "congr_simp", "induct", "induct_unfolding", "mutual_induct",
+  ["proof", "sound", "lawful", "terminates", "eq_def", "eq_unfold", "congr_simp", "induct", "induct_unfolding", "mutual_induct",
    "fixpoint_induct", "partial_correctness", "fun_cases", "fun_cases_unfolding"].contains x ||
   ["eq_", "hcongr_", "match_"].any fun p =>
     x.startsWith p && x.length > p.length && (x.drop p.length).all Char.isDigit
@@ -1022,13 +1019,8 @@ private def checkRoutine (module : String) (sigs : List Signature) (predicates :
     for (c, i) in r.requires.zipIdx do checkClauseName c ((r.requires.take i).map (·.name))
     let requires ← r.requires.mapM (checkSpec env)
     let ensures ← r.ensures.mapM (checkGoal (("result", .var "result" r.result) :: env) · (known := requires))
-    let decreases ← r.decreases.mapM fun c => do
-      let p ← checkPure .contract env none c.expr
-      expectTy c.expr.pos .int p
-      if p.calls then err c.pos "`decreases` can't call routines or functions"
-      return p
     let sig : Signature := { name := r.name, types := types.map .var, params := renamed.map (·.2), result := r.result,
-                             requires, ensures, decreases }
+                             requires, ensures }
     modify fun s => { s with sigs := sigs ++ [sig] }
     -- The parameters aren't in scope in the laws, which may use their names.
     let used := (← get).used
@@ -1036,13 +1028,7 @@ private def checkRoutine (module : String) (sigs : List Signature) (predicates :
     let laws ← r.satisfies.mapM (checkGoal [] · .law)
     modify fun s => { s with used }
     let body ← lowerTail env (some r.result) r.body
-    let recursive := body.calls r.name
-    if recursive && decreases.isNone then
-      err r.pos s!"`{r.name}` is recursive, so it needs a `decreases` clause"
-    if !recursive && decreases.isSome then
-      err r.pos s!"`{r.name}` isn't recursive, so it can't have a `decreases` clause"
-    return { sig, pos := r.pos, decreasesPos := (r.decreases.map (·.pos)).getD r.pos, recursive,
-             laws, body }
+    return { sig, pos := r.pos, recursive := body.calls r.name, laws, body }
   (·.1) <$> go.run { sigs, predicates, module, self := r.name }
 
 def checkFile (module : String) (ds : List Decl) : Except SourceError CheckedFile := do

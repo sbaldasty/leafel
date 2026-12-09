@@ -13,7 +13,6 @@ routine gcd (a b : Int) : Int
     positive: result > 0
     divides_a: a % result = 0
     divides_b: b % result = 0
-  decreases b
   := if b = 0 then a else gcd b (a % b)
 ```
 
@@ -83,7 +82,7 @@ Every clause has a name, and the theorems take their names from the clauses:
 | `Demo.gcd.calls_mod.nonzero` | every `%` inside `gcd` has a nonzero divisor (`calls_div` for `/`) |
 | `Demo.best.omits.nil` | the case `[]`, which a `match` in `best` omits, is impossible (`omits.cons` for `x :: rest`) |
 | `Demo.le.transitive` | `le` satisfies its law `transitive` |
-| `Demo.gcd.decreases` | every recursive call makes `decreases` smaller |
+| `Demo.gcd.terminates` | some measure of the arguments gets smaller whenever `gcd` calls itself |
 
 One theorem covers every path through the routine, so adding a branch or a call doesn't
 rename anything. The proof of `Demo.gcd.divides_a` is called `Demo.gcd.divides_a.proof`.
@@ -110,8 +109,12 @@ end of `examples/demo/Proofs/Demo.lean`.
   A caller knows only the contract and the laws of what it calls, never the body.
 - Contracts may call routines defined earlier, as in `∀ x ∈ xs, le x result`. Those calls
   must be allowed too, which the `calls_` theorems cover.
-- `decreases` is an `Int` that must be nonnegative at each recursive call, and smaller
-  for the call (Eiffel's `variant`).
+- A recursive routine must terminate, but the source doesn't say why. Its `terminates`
+  theorem asks for a `measure` of its arguments, a natural number, that gets smaller
+  whenever it calls itself. `leafel_auto` tries the length of a list argument, the lengths
+  of all of them together, an integer argument, and the distance from an integer argument
+  to a number in the routine, as in `101 - n` for `if n > 100`. Otherwise, give one in
+  the proof: `leafel_measure fun a b => b.toNat`.
 - `satisfies` lists laws: statements about the routine and earlier ones as functions, such
   as `∀ x : Int, decode (encode x) = x`. The parameters and `result` aren't in scope, and
   nor are the type parameters: a law declares its own, as in

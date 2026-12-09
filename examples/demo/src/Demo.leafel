@@ -23,7 +23,6 @@ routine sumTo (n : Int) : Int
     nonnegative: n ≥ 0
   ensures
     closed_form: 2 * result = n * (n + 1)
-  decreases n
   := if n = 0 then 0 else n + sumTo (n - 1)
 
 -- The outer call terminates only because of what the contract says about the
@@ -32,7 +31,6 @@ routine mccarthy (n : Int) : Int
   ensures
     small: n ≤ 100 → result = 91
     large: n > 100 → result = n - 10
-  decreases 101 - n
   := if n > 100 then n - 10 else mccarthy (mccarthy (n + 11))
 
 routine gcd (a b : Int) : Int
@@ -43,7 +41,6 @@ routine gcd (a b : Int) : Int
     positive: result > 0
     divides_a: a % result = 0
     divides_b: b % result = 0
-  decreases b
   := if b = 0 then a else gcd b (a % b)
 
 -- There is no case for `[]`, so it has to be impossible.
@@ -53,7 +50,6 @@ routine largest (xs : List Int) : Int
   ensures
     member: result ∈ xs
     upper_bound: ∀ x ∈ xs, x ≤ result
-  decreases length xs
   := match xs with
      | x :: rest =>
        if rest = [] then x else
@@ -66,7 +62,6 @@ routine nth {T} (xs : List T) (i : Int) : T
     in_range: 0 ≤ i ∧ i < length xs
   ensures
     member: result ∈ xs
-  decreases i
   := match xs with
      | x :: rest => if i = 0 then x else nth rest (i - 1)
 
@@ -104,7 +99,6 @@ routine greatest (xs : List Int) : Int
   ensures
     member: result ∈ xs
     upper_bound: ∀ x ∈ xs, le x result
-  decreases length xs
   := match xs with
      | x :: rest =>
        if rest = [] then x else
@@ -120,7 +114,6 @@ routine best {T} (f : T → T → Bool) (xs : List T) : T
   ensures
     member: result ∈ xs
     upper_bound: ∀ x ∈ xs, f x result
-  decreases length xs
   := match xs with
      | x :: rest =>
        if rest = [] then x else

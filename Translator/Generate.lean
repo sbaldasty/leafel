@@ -184,11 +184,11 @@ private def CheckedRoutine.code (r : CheckedRoutine) : Array String :=
 /-! ## Theorems -/
 
 inductive Kind where
-  | requires | ensures | satisfies | decreases | assert
+  | requires | ensures | satisfies | terminates | assert
   deriving BEq
 
 def Kind.show : Kind → String
-  | .requires => "requires" | .ensures => "ensures" | .satisfies => "satisfies" | .decreases => "decreases" | .assert => "assert"
+  | .requires => "requires" | .ensures => "ensures" | .satisfies => "satisfies" | .terminates => "terminates" | .assert => "assert"
 
 /-- One way for a program to reach something that must hold there. -/
 structure Path where
@@ -494,16 +494,26 @@ private def hypotheses (callees : List String) (ss : List Subject) : List (Strin
 def CheckedRoutine.reliesOn (rs : List CheckedRoutine) (r : CheckedRoutine) : List String :=
   (r.callees ++ (r.subjects rs ++ r.lawSubjects rs r.laws).map (·.routine.sig.name)).eraseDups.filter (· != r.sig.name)
 
-/-- Record that something must hold at this point. Returns the term that proves it here. -/
+/-- The type of a measure of a routine's arguments. -/
+private def measureTy (sig : Signature) : String :=
+  " → ".intercalate (sig.params.map (fun (_, t) => paren (t matches .fn ..) t.lean) ++ ["Nat"])
+
+/-- Record that something must hold at this point. Returns the term that proves it here.
+With `measured`, the theorem is that some `measure` of the arguments makes it hold. -/
 private def oblige (r : CheckedRoutine) (name : String) (kind : Kind) (clausePos : Pos)
-    (description : String) (pos : Pos) (note : String) (known : Array Known) (goal : String) :
-    G String := do
+    (description : String) (pos : Pos) (note : String) (known : Array Known) (goal : String)
+    (measured : Bool := false) : G String := do
   let (os, n) ← get
   let name := s!"{r.sig.name}.{name}"
-  let (common, here) := known.toList.splitAt (r.sig.types.length + r.sig.params.length + r.sig.requires.length)
+  let (types, rest) := known.toList.splitAt r.sig.types.length
+  let (params, here) := rest.splitAt (r.sig.params.length + r.sig.requires.length)
+  let functions ← read
+  let common := if measured
+    then premises (functions ++ types) ++ [s!"∃ measure : {measureTy r.sig},"] ++ premises params
+    else premises (functions ++ types ++ params)
   let i := (os.findIdx? (·.name == name)).getD os.size
   let o := os[i]?.getD { routine := r.sig.name, name, kind, pos := clausePos, description,
-                         common := premises ((← read) ++ common), paths := #[] }
+                         common, paths := #[] }
   let o := { o with paths := o.paths.push { pos, note, premises := premises here, goal } }
   set (if i < os.size then os.set! i o else os.push o, n)
   return s!"({applied (o.pathHyp o.paths.size) (here.map (·.name))})"
@@ -566,12 +576,12 @@ private partial def walk (module : String) (r : CheckedRoutine) (known : Array K
     let args := args.map fun a => (a.real module).term 1024
     let mut callee := applied s!"c'{sig.name}" (sig.types.map fun t => paren (t matches .list _) t.lean)
     if sig.name == r.sig.name then
-      let m := r.sig.decreases.get!
-      let smaller ← oblige r "decreases" .decreases r.decreasesPos
-        s!"`{sig.name}` calls itself, so `decreases` must be nonnegative, and smaller for the call"
-        pos note known s!"{(Pure.bin .le (.int 0) m).prop 36} ∧ {(Pure.bin .lt (m.subst σ) m).prop 35}"
+      let smaller ← oblige r "terminates" .terminates r.pos
+        s!"`{sig.name}` terminates: some measure of its arguments gets smaller whenever it calls itself"
+        pos note known (measured := true)
+        s!"{applied "measure" (passed.map (·.term 1024))} < {applied "measure" (paramNames r.sig)}"
       callee := "ih'"
-      proofs := s!"(Leafel.variant_step {smaller} k'lt)" :: proofs
+      proofs := s!"(Leafel.measure_step {smaller} k'lt)" :: proofs
     let mut call := s!"({applied callee (args ++ proofs)})"
     let σ := ("result", Pure.var x sig.result) :: σ
     let mut facts ← sig.ensures.mapM fun p => freshFact ((p.prop.subst σ).prop 26)
@@ -630,16 +640,19 @@ private def CheckedRoutine.prove (module : String) (rs : List CheckedRoutine) (r
     sig.ensures.forM (obligeCalls r after.toArray)
     let xs := sig.params.map (·.1)
     let hs := pres.map (·.name)
-    -- Split each theorem into its paths.
+    let functions := ss.flatMap (·.args module) ++ sig.typeNames
+    -- Split each theorem into its paths. The measure has been chosen already.
     let split := (← get).1.map fun o =>
       let parts := (List.range o.paths.size).map fun i => o.pathHyp (i + 1)
-      s!"have {tuple parts} := {applied o.hyp (ss.flatMap (·.args module) ++ sig.typeNames ++ xs ++ hs)}"
+      s!"have {tuple parts} := {applied o.hyp ((if o.kind == .terminates then [] else functions) ++ xs ++ hs)}"
     let steps := split ++ #[s!"unfold {self}"] ++ body
-    let some m := if r.recursive then sig.decreases else none
-      | return setup ++ (if (xs ++ hs).isEmpty then #[] else #[applied "intro" (xs ++ hs)]) ++
+    if !r.recursive then
+      return setup ++ (if (xs ++ hs).isEmpty then #[] else #[applied "intro" (xs ++ hs)]) ++
           #[s!"show Leafel.Returns ({sig.run module}) fun result => {postcondition module sig}"] ++ steps
-    let size := s!"({(Pure.bin .add m (.int 1)).typed 0}).toNat"
-    return setup ++ #[s!"suffices main' : ∀ k' : Nat, {" ".intercalate (sig.params.map fun (x, t) => s!"∀ {x} : {t.lean},")} {size} < k' →",
+    -- Induction on the measure.
+    let size := applied "measure'" xs
+    return setup ++ #[s!"obtain ⟨measure', o'terminates⟩ := {applied "o'terminates" functions}",
+        s!"suffices main' : ∀ k' : Nat, {" ".intercalate (sig.params.map fun (x, t) => s!"∀ {x} : {t.lean},")} {size} < k' →",
         s!"    {" ".intercalate (sig.requires.map fun p => s!"{(p.prop.real module).prop 26} →")} Leafel.Returns ({sig.run module}) fun result => {postcondition module sig} from",
         s!"  {if xs.isEmpty then "" else s!"fun {" ".intercalate xs} => "}{applied "main' _" xs} (Nat.lt_succ_self _)",
         "intro k'",
