@@ -61,6 +61,8 @@ The `decreases` clause has no name. -/
 structure Clause where
   pos : Pos
   name : String := ""
+  /-- A law's own type parameters. -/
+  types : List (Pos × String) := []
   text : String
   expr : Expr
   deriving Inhabited
@@ -220,10 +222,18 @@ private def ident (what : String) : P (Pos × String) := do
   | .ident s => advance; return (t.pos, s)
   | _ => failHere what
 
-/-- Is this the `name:` that begins a clause? -/
+/-- Is this the `name:` that begins a clause, or the `name {` that begins a law? -/
 private def atName : P Bool := do
   let next := (← read).toks[(← get) + 1]?.map (·.tok)
-  return (← peek).tok matches .ident _ && next == some (.sym ":")
+  return (← peek).tok matches .ident _ && (next == some (.sym ":") || next == some (.sym "{"))
+
+/-- Type parameters, as in `{T U}`. -/
+private def typeParameters : P (List (Pos × String)) := do
+  unless ← accept "{" do return []
+  let mut types := [← ident "a type parameter"]
+  while (← peek).tok != .sym "}" do types := types ++ [← ident "a type parameter or `}`"]
+  advance
+  return types
 
 private partial def type : P Ty := do
   if ← accept "(" then
@@ -397,33 +407,30 @@ private partial def clause : P Clause := do
   let words := words.toList.map (·.toString) |>.filter (· != "")
   return { pos, text := " ".intercalate words, expr := e }
 
-private partial def namedClause : P Clause := do
+/-- A clause with a name. A law has type parameters of its own, and no others. -/
+private partial def namedClause (law : Bool := false) : P Clause := do
   unless ← atName do
     throw ⟨(← peek).pos, "this needs a name, as in `positive: x > 0`"⟩
   let (pos, name) ← ident "a name"
+  if !law && (← peek).tok == .sym "{" then throw ⟨(← peek).pos, "only a law can have type parameters"⟩
+  let types ← typeParameters
   expect ":"
-  let c ← clause
-  return { c with pos, name, text := s!"{name}: {c.text}" }
+  let c ← if law then withReader ({ · with types := types.map (·.2) }) clause else clause
+  let declared := if types.isEmpty then "" else s!" \{{" ".intercalate (types.map (·.2))}}"
+  return { c with pos, name, types, text := s!"{name}{declared}: {c.text}" }
 
 end
 
 /-- `requires`, `ensures` or `satisfies`, and the clauses under it. -/
 private def block (keyword : String) : P (List Clause) := do
   unless ← accept keyword do return []
-  let mut clauses := [← namedClause]
+  let law := keyword == "satisfies"
+  let mut clauses := [← namedClause law]
   discard <| accept ";"
   while ← atName do
-    clauses := clauses ++ [← namedClause]
+    clauses := clauses ++ [← namedClause law]
     discard <| accept ";"
   return clauses
-
-/-- Type parameters, as in `{T U}`. -/
-private def typeParameters : P (List (Pos × String)) := do
-  unless ← accept "{" do return []
-  let mut types := [← ident "a type parameter"]
-  while (← peek).tok != .sym "}" do types := types ++ [← ident "a type parameter or `}`"]
-  advance
-  return types
 
 private def parameters (type : P Ty) : P (List (Pos × String × Ty)) := do
   let mut params := []

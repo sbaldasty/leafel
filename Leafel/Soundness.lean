@@ -32,7 +32,7 @@ theorem apply {a : β} : Returns (pure a) fun result => result = a := ret rfl
 theorem of_eq {m m' : Run β} (h : m = m') (hm : Returns m' Q) : Returns m Q := h ▸ hm
 
 /-- What `m` returns is its value. -/
-theorem value [Inhabited β] {m : Run β} (hm : Returns m Q) : Returns m fun a => a = value m ∧ Q a := by
+theorem value [Nonempty β] {m : Run β} (hm : Returns m Q) : Returns m fun a => a = value m ∧ Q a := by
   obtain ⟨a, rfl, ha⟩ := hm
   exact ret ⟨rfl, ha⟩
 
@@ -78,7 +78,7 @@ def Yields {α : Type} (m : Run α) (v : α) : Prop := ∀ result, m = pure resu
 namespace Yields
 variable {α β : Type}
 
-theorem value [Inhabited α] {m : Run α} : Yields m (value m) := by
+theorem value [Nonempty α] {m : Run α} : Yields m (value m) := by
   rintro a rfl; rfl
 
 theorem returns {m : Run α} {v : α} {Q : α → Prop} (h : Yields m v) (hm : Returns m Q) : m = pure v ∧ Q v := by

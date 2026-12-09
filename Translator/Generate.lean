@@ -42,6 +42,9 @@ private partial def Pure.anchored : Pure → Bool
 
 private def paren (need : Bool) (s : String) : String := if need then s!"({s})" else s
 
+/-- Bind types in a theorem. They have values, as every Leafel type does. -/
+def typeBinder (xs : List String) : String := " ".intercalate (xs.map fun x => s!"({x} : Type) [Nonempty {x}]")
+
 mutual
 
 /-- Print as a Lean value. A `Bool` comes out as a `Bool`. -/
@@ -54,17 +57,19 @@ partial def Pure.term (prec : Nat := 0) (e : Pure) : String :=
   | .list t es => s!"([{", ".intercalate (es.map fun e => e.term)}] : List {paren (t matches .list _) t.lean})"
   | .neg a => paren (prec > 75) s!"-{a.term 76}"
   | .value a => a.term prec
-  | .default t => s!"(default : {t.lean})"
+  | .default t => s!"(Leafel.arbitrary : {t.lean})"
   | .length a => s!"({a.term 1024}.length : Int)"
   | .ite c a b => s!"(if {c.prop} then {a.term} else {b.term} : {a.ty.lean})"
   | .cases xs a h t b => s!"(match {xs.term} with | [] => {a.term} | {h} :: {t} => {b.term} : {a.ty.lean})"
-  | .app f _ args _ => paren (prec > 1023) (" ".intercalate (f.term 1024 :: args.map (·.term 1024)))
+  -- The arguments have to say what their types are, in case the routine is generic.
+  | .app f _ args _ => paren (prec > 1023) (" ".intercalate (f.term 1024 :: args.map fun a =>
+    if f matches .routine .. then a.typed 1024 else a.term 1024))
   | .bin .cons a b => paren (prec > 67) s!"{a.typed 68} :: {b.term 67}"
   | .bin op a b =>
     if e.ty == .bool then s!"decide ({e.prop})" |> paren (prec > 1023) else
     let (p, l, r) := op.prec
     paren (prec > p) s!"{a.term l} {op.lean} {b.term r}"
-  | .not _ | .quant .. | .holds .. => paren (prec > 1023) s!"decide ({e.prop})"
+  | .not _ | .quant .. | .holds .. | .forallTypes .. => paren (prec > 1023) s!"decide ({e.prop})"
 
 /-- Print a value where Lean can't tell its type from the context. -/
 partial def Pure.typed (prec : Nat) (e : Pure) : String :=
@@ -77,6 +82,7 @@ partial def Pure.prop (prec : Nat := 0) (e : Pure) : String :=
   | .not a => paren (prec > 1023) s!"¬{a.prop 1024}"
   -- Predicates have a namespace of their own, because a law may share a predicate's name.
   | .holds p args => paren (prec > 1023) (" ".intercalate (s!"Predicate.{p}" :: args.map (·.typed 1024)))
+  | .forallTypes xs body => paren (prec > 0) s!"∀ {typeBinder xs}, {body.prop}"
   | .quant all x over body =>
     let range := match over with
       | .inl t => s!" : {t.lean}"
@@ -101,7 +107,9 @@ end
 /-- Declare type parameters. Lean works out what they stand for. -/
 private def typeBinders (types : List String) : List String := types.map fun x => s!"\{{x} : Type}"
 
-private def Signature.typeNames (sig : Signature) : List String := sig.types.flatMap (·.vars)
+/-- The type parameters as functions in theorems see them. -/
+private def implicitTypes (types : List String) : List String :=
+  typeBinders types ++ types.map fun x => s!"[Nonempty {x}]"
 
 private def binders (xs : List (String × Ty)) : String :=
   " ".intercalate (xs.map fun (x, t) => s!"({x} : {t.lean})")
@@ -206,6 +214,8 @@ structure Obligation where
 /-- What is known at a point in a routine. -/
 private inductive Known where
   | type (x : String)
+  /-- A routine as a function, which may be generic. -/
+  | fn (x : String) (types : List String) (t : Ty)
   | var (x : String) (t : Ty)
   | fact (name : String) (prop : String)
 
@@ -233,7 +243,7 @@ private def equation (x : String) (p : Pure) : String := s!"{x} = {p.term 51}"
 private def freshFact (p : String) : G Known := modifyGet fun (os, n) => (.fact s!"h'{n + 1}" p, os, n + 1)
 
 private def Known.name : Known → String
-  | .type x | .var x _ | .fact x _ => x
+  | .type x | .fn x .. | .var x _ | .fact x _ => x
 
 /-- What is known, as the premises of a theorem. -/
 private def premises (known : List Known) : List String :=
@@ -241,7 +251,9 @@ private def premises (known : List Known) : List String :=
     | .var x t :: .var y t' :: rest =>
       if t == t' then go (names ++ [x]) (.var y t' :: rest) else binder (names ++ [x]) t :: go [] (.var y t' :: rest)
     | .var x t :: rest => binder (names ++ [x]) t :: go [] rest
-    | .type x :: rest => s!"∀ {x} : Type," :: go [] rest
+    | .type x :: rest => s!"∀ {typeBinder [x]}," :: go [] rest
+    | .fn x [] t :: rest => go names (.var x t :: rest)
+    | .fn x types t :: rest => s!"∀ {x} : {" → ".intercalate (implicitTypes types ++ [t.lean])}," :: go [] rest
     | .fact _ p :: rest => s!"{p} →" :: go [] rest
     | [] => []
   go [] known
@@ -306,7 +318,7 @@ private def Pure.real (module : String) (p : Pure) : Pure := p.renameRoutines fu
 
 /-- `∀ params, requires → p`, on one line. -/
 private def Signature.always (sig : Signature) (p : Pure → String) (which : Pure → Pure := id) : String :=
-  " ".intercalate (premises (sig.params.map (fun (x, t) => .var x t) ++
+  " ".intercalate (premises (sig.typeNames.map .type ++ sig.params.map (fun (x, t) => .var x t) ++
     sig.requires.map fun q => .fact "" ((which q.prop).prop 26)) ++ [p sig.app])
 
 /-- What a routine ensures, as a function. -/
@@ -390,7 +402,7 @@ private def Subject.known (s : Subject) : List Known :=
   let always (p : String) := s!"({sig.always fun _ => p})"
   let facts := (if s.open_ then [always s.routine.equation] else []) ++ sig.ensured.map (always ·.prop) ++
     if s.lawful then s.routine.laws.flatMap fun law => law.paths.map fun (_, p) => p.prop 26 else []
-  .var sig.name sig.ty :: facts.map (.fact "")
+  .fn sig.name sig.typeNames sig.ty :: facts.map (.fact "")
 
 /-- A fact about a call to a routine, where `fact` is about the same call with the real
 functions as arguments instead of routines. `p'f` says that those are the same. -/
@@ -422,6 +434,14 @@ private partial def Core.yields (module : String) (σ : List (String × Pure)) :
     let v := m.value σ
     #[s!"refine Leafel.Yields.bind (a := {(v.real module).term}) ?_ ?_"] ++ bullet (m.yields module σ) ++ bullet (k.yields module ((x, v) :: σ))
 
+/-- What a fact about all calls to the function is about: its types, its parameters, and its
+`requires`. `binders` names them in a `fun`, and `given` applies a fact to them. -/
+private def Subject.binders (s : Subject) : List String :=
+  s.routine.sig.typeNames.flatMap ([·, "_"]) ++ paramNames s.routine.sig ++
+    (s.routine.sig.requires.zipIdx 1).map fun (_, i) => s!"h'{i}"
+private def Subject.given (s : Subject) : List String :=
+  s.routine.sig.typeNames ++ paramNames s.routine.sig ++ (s.routine.sig.requires.zipIdx 1).map fun (_, i) => s!"h'{i}"
+
 /-- Steps that establish `Subject.known` for the real function: `e'f` says that the code of
 `f` computes it and meets its contract, `b'f` that it does what the body says, and `l'f'1'1`
 and so on are the laws. This uses `c'f`, which says that `f` is correct, and `l'f`. -/
@@ -435,32 +455,33 @@ private def Subject.establish (module : String) (s : Subject) : Array String :=
     s!"{self} = pure {(real app).term 1024} ∧ {conj (sig.ensured.map fun q => (real q).prop 36)}"
   let laws := s.routine.laws.zipIdx 1 |>.map fun (law, i) =>
     tuple ((law.paths.zipIdx 1).map fun (_, j) => s!"l'{f}'{i}'{j}")
+  let types := sig.typeNames
+  -- The routine at the types in scope.
+  let at_ (g : String) := applied g (types.map fun x => s!"({x} := {x})")
   #[s!"have e'{f} : {returns} :=",
     -- Without the `have`, Lean might run the code to make the types match.
-    s!"  fun {" ".intercalate (given sig)} => have h' := Leafel.Yields.value.returns ({applied s!"c'{f}" (given sig)}); h'"] ++
+    s!"  fun {" ".intercalate (s.binders)} => have h' := Leafel.Yields.value.returns ({applied s!"c'{f}" s.given}); h'"] ++
   (if !s.passed then #[] else
     let xs := " ".intercalate (paramNames sig)
-    #[s!"have p'{f} : {module}.{f} = fun {xs} => pure ({module}.{f}.Value {xs}) := by",
-      s!"  funext {xs}; exact (e'{f} {xs}).1"]) ++
+    let generic := if types.isEmpty then "" else s!"∀ {" ".intercalate (implicitTypes types)}, "
+    #[s!"have p'{f} : {generic}{at_ s!"{module}.{f}"} = fun {xs} => pure ({at_ s!"{module}.{f}.Value"} {xs}) := by",
+      s!"  {if types.isEmpty then "" else s!"{applied "intro" (types.flatMap ([·, "_"]))}; "}funext {xs}; exact ({applied s!"e'{f}" (types ++ paramNames sig)}).1"]) ++
   (if !s.open_ then #[] else
-    let params := premises (sig.params.map fun (x, t) => .var x t)
+    let params := premises (types.map .type ++ sig.params.map fun (x, t) => .var x t)
     #[s!"have y'{f} : {" ".intercalate params} Leafel.Yields ({self}) {value.term 1024} := by",
-      s!"  {applied "intro" (paramNames sig)}",
+      s!"  {applied "intro" (types.flatMap ([·, "_"]) ++ paramNames sig)}",
       s!"  unfold {module}.{f}"] ++ indent (s.routine.body.yields module []) ++
     #[s!"have b'{f} : {sig.always (which := real) fun app => s!"{(real app).term 51} = {value.term 51}"} :=",
-      s!"  fun {" ".intercalate (given sig)} => {applied s!"y'{f}" (paramNames sig)} _ ({applied s!"e'{f}" (given sig)}).1"]) ++
+      s!"  fun {" ".intercalate s.binders} => {applied s!"y'{f}" (types ++ paramNames sig)} _ ({applied s!"e'{f}" s.given}).1"]) ++
   if s.lawful then #[s!"have {tuple laws} := l'{f}"] else #[]
-where
-  given (sig : Signature) : List String := paramNames sig ++ (sig.requires.zipIdx 1).map fun (_, i) => s!"h'{i}"
 
 /-- The real function and the proofs of what is known about it, to apply a theorem to. -/
 private def Subject.args (module : String) (s : Subject) : List String :=
   let sig := s.routine.sig
   let f := sig.name
-  let given := paramNames sig ++ (sig.requires.zipIdx 1).map fun (_, i) => s!"h'{i}"
   let qs := (sig.ensures.zipIdx 1).map fun (_, i) => s!"q'{i}"
   s!"{module}.{f}.Value" :: (if s.open_ then [s!"b'{f}"] else []) ++
-  qs.map (fun q => s!"(fun {" ".intercalate given} => have {tuple qs} := ({applied s!"e'{f}" given}).2; {q})") ++
+  qs.map (fun q => s!"(fun {" ".intercalate s.binders} => have {tuple qs} := ({applied s!"e'{f}" s.given}).2; {q})") ++
   if s.lawful then (s.routine.laws.zipIdx 1).flatMap fun (law, i) =>
     (law.paths.zipIdx 1).map fun (_, j) => s!"l'{f}'{i}'{j}" else []
 
@@ -594,7 +615,7 @@ private def CheckedRoutine.prove (module : String) (rs : List CheckedRoutine) (r
   let sig := r.sig
   let ss := r.subjects rs
   let setup := ss.toArray.flatMap (·.establish module) ++
-    if sig.types.isEmpty then #[] else #[applied "intro" sig.typeNames]
+    if sig.types.isEmpty then #[] else #[applied "intro" (sig.typeNames.flatMap ([·, "_"]))]
   let self := s!"{module}.{sig.name}"
   let go : G (Array String) := do
     let pres ← sig.requires.mapM fun p => freshFact (p.prop.prop 26)
@@ -697,7 +718,7 @@ def generate (module : String) (source : CheckedFile) : Output := Id.run do
       [s!"Generated.{module}.Code"] <| source.predicates.map (·.lean) ++ proved.flatMap fun (r, os, _) =>
         (if functions.contains r.sig.name then
           [lines #[s!"/-- What `{r.sig.name}` returns, as a function. -/",
-            s!"abbrev {r.sig.name}.Value {binders r.sig.params} : {r.sig.result.lean} :=",
+            s!"noncomputable abbrev {applied s!"{r.sig.name}.Value" (implicitTypes r.sig.typeNames)} {binders r.sig.params} : {r.sig.result.lean} :=",
             s!"  Leafel.value ({r.sig.run module})"]] else []) ++
         statement s!"`{r.sig.name}` returns a result, and the result satisfies its contract."
           s!"{r.sig.name}.Correct" (r.correct module) ::

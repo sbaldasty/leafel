@@ -160,3 +160,6 @@ theorem Demo.greatest.omits.nil.proof : Demo.greatest.omits.nil := by
 
 theorem Demo.best.omits.nil.proof : Demo.best.omits.nil := by
   leafel_auto
+
+theorem Demo.smallest.single.proof : Demo.smallest.single := by
+  leafel_auto

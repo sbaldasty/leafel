@@ -6,6 +6,9 @@ handwritten proofs can use them too. Nothing here has to be trusted. -/
 -- Facts about dividing by a variable, which `grind` doesn't know by itself.
 grind_pattern Int.emod_lt_of_pos => a % b
 grind_pattern Int.emod_nonneg => a % b
+-- A list is empty exactly when its length isn't positive. `grind` knows only that a list of
+-- length 0 is empty, and doesn't conclude that the length is 0 from `length xs ≤ 0`.
+grind_pattern List.length_pos_iff => l.length
 
 namespace Leafel
 open Lean Meta Elab Tactic

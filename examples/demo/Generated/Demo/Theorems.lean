@@ -333,7 +333,7 @@ def largest.decreases : Prop :=
 
 /-- `nth` returns a result, and the result satisfies its contract. -/
 def nth.Correct : Prop :=
-  ∀ T : Type,
+  ∀ (T : Type) [Nonempty T],
   ∀ xs : List T,
   ∀ i : Int,
   0 ≤ i ∧ i < (xs.length : Int) →
@@ -341,7 +341,7 @@ def nth.Correct : Prop :=
 
 /-- `nth` omits the case `[]`, so it must be impossible -/
 def nth.omits.nil : Prop :=
-  ∀ T : Type,
+  ∀ (T : Type) [Nonempty T],
   ∀ xs : List T,
   ∀ i : Int,
   0 ≤ i ∧ i < (xs.length : Int) →
@@ -350,7 +350,7 @@ def nth.omits.nil : Prop :=
 
 /-- `nth` ensures `member: result ∈ xs` -/
 def nth.member : Prop :=
-  ∀ T : Type,
+  ∀ (T : Type) [Nonempty T],
   ∀ xs : List T,
   ∀ i : Int,
   0 ≤ i ∧ i < (xs.length : Int) →
@@ -369,7 +369,7 @@ def nth.member : Prop :=
 
 /-- `nth` calls `nth`, which requires `in_range: 0 ≤ i ∧ i < length xs` -/
 def nth.calls_nth.in_range : Prop :=
-  ∀ T : Type,
+  ∀ (T : Type) [Nonempty T],
   ∀ xs : List T,
   ∀ i : Int,
   0 ≤ i ∧ i < (xs.length : Int) →
@@ -381,7 +381,7 @@ def nth.calls_nth.in_range : Prop :=
 
 /-- `nth` calls itself, so `decreases` must be nonnegative, and smaller for the call -/
 def nth.decreases : Prop :=
-  ∀ T : Type,
+  ∀ (T : Type) [Nonempty T],
   ∀ xs : List T,
   ∀ i : Int,
   0 ≤ i ∧ i < (xs.length : Int) →
@@ -392,7 +392,7 @@ def nth.decreases : Prop :=
   0 ≤ i ∧ i - 1 < i
 
 /-- What `le` returns, as a function. -/
-abbrev le.Value (a : Int) (b : Int) : Bool :=
+noncomputable abbrev le.Value (a : Int) (b : Int) : Bool :=
   Leafel.value (Demo.le a b)
 
 /-- `le` returns a result, and the result satisfies its contract. -/
@@ -429,7 +429,7 @@ def le.total : Prop :=
   Predicate.total le
 
 /-- What `lt` returns, as a function. -/
-abbrev lt.Value (a : Int) (b : Int) : Bool :=
+noncomputable abbrev lt.Value (a : Int) (b : Int) : Bool :=
   Leafel.value (Demo.lt a b)
 
 /-- `lt` returns a result, and the result satisfies its contract. -/
@@ -581,9 +581,13 @@ def greatest.decreases : Prop :=
   ¬(rest = []) →
   0 ≤ (xs.length : Int) ∧ (rest.length : Int) < (xs.length : Int)
 
+/-- What `best` returns, as a function. -/
+noncomputable abbrev best.Value {T : Type} [Nonempty T] (f : T → T → Bool) (xs : List T) : T :=
+  Leafel.value (Demo.best (fun x'1 x'2 => pure (f x'1 x'2)) xs)
+
 /-- `best` returns a result, and the result satisfies its contract. -/
 def best.Correct : Prop :=
-  ∀ T : Type,
+  ∀ (T : Type) [Nonempty T],
   ∀ f : T → T → Bool,
   ∀ xs : List T,
   Predicate.transitive f ∧ Predicate.total f →
@@ -592,7 +596,7 @@ def best.Correct : Prop :=
 
 /-- `best` omits the case `[]`, so it must be impossible -/
 def best.omits.nil : Prop :=
-  ∀ T : Type,
+  ∀ (T : Type) [Nonempty T],
   ∀ f : T → T → Bool,
   ∀ xs : List T,
   Predicate.transitive f ∧ Predicate.total f →
@@ -602,7 +606,7 @@ def best.omits.nil : Prop :=
 
 /-- `best` ensures `member: result ∈ xs` -/
 def best.member : Prop :=
-  ∀ T : Type,
+  ∀ (T : Type) [Nonempty T],
   ∀ f : T → T → Bool,
   ∀ xs : List T,
   Predicate.transitive f ∧ Predicate.total f →
@@ -637,7 +641,7 @@ def best.member : Prop :=
 
 /-- `best` ensures `upper_bound: ∀ x ∈ xs, f x result` -/
 def best.upper_bound : Prop :=
-  ∀ T : Type,
+  ∀ (T : Type) [Nonempty T],
   ∀ f : T → T → Bool,
   ∀ xs : List T,
   Predicate.transitive f ∧ Predicate.total f →
@@ -672,7 +676,7 @@ def best.upper_bound : Prop :=
 
 /-- `best` calls `best`, which requires `order: transitive f ∧ total f` -/
 def best.calls_best.order : Prop :=
-  ∀ T : Type,
+  ∀ (T : Type) [Nonempty T],
   ∀ f : T → T → Bool,
   ∀ xs : List T,
   Predicate.transitive f ∧ Predicate.total f →
@@ -685,7 +689,7 @@ def best.calls_best.order : Prop :=
 
 /-- `best` calls `best`, which requires `nonempty: xs ≠ []` -/
 def best.calls_best.nonempty : Prop :=
-  ∀ T : Type,
+  ∀ (T : Type) [Nonempty T],
   ∀ f : T → T → Bool,
   ∀ xs : List T,
   Predicate.transitive f ∧ Predicate.total f →
@@ -698,7 +702,7 @@ def best.calls_best.nonempty : Prop :=
 
 /-- `best` calls itself, so `decreases` must be nonnegative, and smaller for the call -/
 def best.decreases : Prop :=
-  ∀ T : Type,
+  ∀ (T : Type) [Nonempty T],
   ∀ f : T → T → Bool,
   ∀ xs : List T,
   Predicate.transitive f ∧ Predicate.total f →
@@ -710,7 +714,7 @@ def best.decreases : Prop :=
   0 ≤ (xs.length : Int) ∧ (rest.length : Int) < (xs.length : Int)
 
 /-- What `ge` returns, as a function. -/
-abbrev ge.Value (a : Int) (b : Int) : Bool :=
+noncomputable abbrev ge.Value (a : Int) (b : Int) : Bool :=
   Leafel.value (Demo.ge a b)
 
 /-- `ge` returns a result, and the result satisfies its contract. -/
@@ -740,6 +744,10 @@ def ge.total : Prop :=
   (∀ a b : Int, ge a b = decide (a ≥ b)) →
   (∀ a b : Int, (ge a b = true ↔ a ≥ b)) →
   Predicate.total ge
+
+/-- What `smallest` returns, as a function. -/
+noncomputable abbrev smallest.Value (xs : List Int) : Int :=
+  Leafel.value (Demo.smallest xs)
 
 /-- `smallest` returns a result, and the result satisfies its contract. -/
 def smallest.Correct : Prop :=
@@ -779,5 +787,23 @@ def smallest.lower_bound : Prop :=
   r ∈ xs →
   (∀ x ∈ xs, ge x r = true) →
   ∀ x ∈ xs, r ≤ x
+
+/-- The code of `smallest` satisfies its laws. -/
+def smallest.Lawful : Prop :=
+  (∀ x : Int, ([x] : List Int) ≠ ([] : List Int) → Demo.smallest.Value ([x] : List Int) = x)
+
+/-- `smallest` satisfies `single: ∀ x : Int, smallest [x] = x` -/
+def smallest.single : Prop :=
+  ∀ best : {T : Type} → [Nonempty T] → (T → T → Bool) → List T → T,
+  (∀ (T : Type) [Nonempty T], ∀ f : T → T → Bool, ∀ xs : List T, Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → best f xs ∈ xs) →
+  (∀ (T : Type) [Nonempty T], ∀ f : T → T → Bool, ∀ xs : List T, Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → ∀ x ∈ xs, f x (best f xs) = true) →
+  ∀ ge : Int → Int → Bool,
+  (∀ a b : Int, (ge a b = true ↔ a ≥ b)) →
+  Predicate.transitive ge →
+  Predicate.total ge →
+  ∀ smallest : List Int → Int,
+  (∀ xs : List Int, xs ≠ [] → smallest xs = best ge xs) →
+  (∀ xs : List Int, xs ≠ [] → ∀ x ∈ xs, smallest xs ≤ x) →
+  ∀ x : Int, ([x] : List Int) ≠ ([] : List Int) → smallest ([x] : List Int) = x
 
 end Demo

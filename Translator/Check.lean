@@ -70,12 +70,14 @@ inductive Pure where
   /-- The value of a function. In contracts and laws, every routine is a function. -/
   | app (f : Pure) (result : Ty) (args : List Pure) (pos : Pos := ⟨0, 0⟩)
   | holds (predicate : String) (args : List Pure)
+  /-- For all types: the type parameters of a law. -/
+  | forallTypes (names : List String) (body : Pure)
   deriving Inhabited, BEq
 
 partial def Pure.ty : Pure → Ty
   | var _ t | routine _ t | default t => t
   | int _ | neg _ | length _ => .int
-  | bool _ | not _ | quant .. | value _ | holds .. => .bool
+  | bool _ | not _ | quant .. | value _ | holds .. | forallTypes .. => .bool
   | app _ t .. => t
   | cases _ a _ _ _ => a.ty
   | string _ => .string
@@ -105,6 +107,7 @@ partial def Pure.instTypes (τ : Types) : Pure → Pure
   | cases xs a h t b => cases (xs.instTypes τ) (a.instTypes τ) h t (b.instTypes τ)
   | app f t args pos => app (f.instTypes τ) (t.inst τ) (args.map (instTypes τ)) pos
   | holds p args => holds p (args.map (instTypes τ))
+  | forallTypes xs body => forallTypes xs (body.instTypes (τ.filter (!xs.contains ·.1)))
   | quant all x over body =>
     quant all x (match over with | .inl t => .inl (t.inst τ) | .inr xs => .inr (xs.instTypes τ)) (body.instTypes τ)
 
@@ -120,6 +123,7 @@ partial def Pure.mentions (x : String) : Pure → Bool
   | cases xs a h t b => xs.mentions x || a.mentions x || (x != h && x != t && b.mentions x)
   | app f _ args _ => f.mentions x || args.any (mentions x)
   | holds _ args => args.any (mentions x)
+  | forallTypes _ body => body.mentions x
 
 /-- Does this compare values of a type that might not have a test for equality? Comparing a
 list with `[]` doesn't need one. -/
@@ -137,7 +141,7 @@ partial def Pure.decidable : Pure → Bool
   | .not a | .neg a | .length a | .value a => a.decidable
   | .ite c a b => c.decidable && a.decidable && b.decidable
   | .cases xs a _ _ b => xs.decidable && a.decidable && b.decidable
-  | .quant _ _ (.inl _) _ | .holds .. => false
+  | .quant _ _ (.inl _) _ | .holds .. | .forallTypes .. => false
   | .quant _ _ (.inr xs) body => xs.decidable && body.decidable
 
 /-- The routines that are mentioned, whether or not they are called. -/
@@ -145,6 +149,7 @@ partial def Pure.routines : Pure → List String
   | routine f _ => [f]
   | var .. | int _ | bool _ | string _ | default _ => []
   | list _ es | holds _ es => es.flatMap routines
+  | forallTypes _ body => body.routines
   | app f _ args _ => f.routines ++ args.flatMap routines
   | bin _ a b => a.routines ++ b.routines
   | not a | neg a | length a | value a => a.routines
@@ -157,6 +162,7 @@ partial def Pure.calledVars : Pure → List String
   | app f _ args _ => (match f with | var g _ => [g] | _ => []) ++ args.flatMap calledVars
   | routine .. | var .. | int _ | bool _ | string _ | default _ => []
   | list _ es | holds _ es => es.flatMap calledVars
+  | forallTypes _ body => body.calledVars
   | bin _ a b => a.calledVars ++ b.calledVars
   | not a | neg a | length a | value a => a.calledVars
   | ite c a b => c.calledVars ++ a.calledVars ++ b.calledVars
@@ -175,6 +181,7 @@ partial def Pure.renameRoutines (ρ : String → String) : Pure → Pure
   | app f t args pos => app (f.renameRoutines ρ) t (args.map (renameRoutines ρ)) pos
   | list t es => list t (es.map (renameRoutines ρ))
   | holds p args => holds p (args.map (renameRoutines ρ))
+  | forallTypes xs body => forallTypes xs (body.renameRoutines ρ)
   | bin op a b => bin op (a.renameRoutines ρ) (b.renameRoutines ρ)
   | not a => not (a.renameRoutines ρ)
   | neg a => neg (a.renameRoutines ρ)
@@ -201,6 +208,7 @@ partial def Pure.subst (σ : List (String × Pure)) : Pure → Pure
   | ite c a b => ite (c.subst σ) (a.subst σ) (b.subst σ)
   | app f t args pos => app (f.subst σ) t (args.map (subst σ)) pos
   | holds p args => holds p (args.map (subst σ))
+  | forallTypes xs body => forallTypes xs (body.subst σ)
   | cases xs a h t b =>
     let elemTy := match xs.ty with | .list t => t | t => t
     let h' := fresh [h, t] [] b h
@@ -267,6 +275,13 @@ def Signature.instTypes (τ : Types) (sig : Signature) : Signature := { sig with
   requires := sig.requires.map (·.instTypes τ)
   ensures := sig.ensures.map (·.instTypes τ)
   decreases := sig.decreases.map (·.instTypes τ) }
+
+/-- The signature at a call, with the type parameters filled in from the arguments. -/
+def Signature.instFor (sig : Signature) (args : List Pure) : Signature :=
+  sig.instTypes <| (sig.params.zip args).foldl (init := []) fun τ ((_, t), a) => (t.unify τ a.ty).getD τ
+
+/-- The names of the type parameters. -/
+def Signature.typeNames (sig : Signature) : List String := sig.types.flatMap (·.vars)
 
 structure CheckedPredicate where
   name : String
@@ -444,8 +459,12 @@ private def bindTypes (pos : Pos) (τ : Types) (pattern : Ty) (e : Pure) : M Typ
     | err pos s!"expected type {(pattern.inst τ).show}, but this has type {e.ty.show}"
   return τ
 
-/-- Is this an argument whose type can't be told yet? -/
-private def mustWait (τ : Types) (t : Ty) (a : Expr) : Bool := isEmptyList a && (t.known τ).isNone
+/-- Is this an argument whose type can't be told yet, such as `[]` or a generic routine? -/
+private def mustWait (env : Env) (τ : Types) (t : Ty) (a : Expr) : M Bool := do
+  if (t.known τ).isSome then return false
+  if isEmptyList a then return true
+  let .ident _ g := a | return false
+  return (env.lookup g).isNone && (← get).sigs.any fun s => s.name == g && !s.types.isEmpty
 
 /-- The parameters and the result of a function. -/
 def Ty.uncurry : Ty → List Ty × Ty
@@ -504,7 +523,7 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
     expectTy a.pos .int p
     return .neg p
   | .call pos f args => do
-    unless f == "length" do return ← checkApp place env pos f args
+    unless f == "length" do return ← checkApp place env want pos f args
     let [a] := args | err pos "`length` takes one argument"
     let p ← checkPure place env none a
     let .list _ := p.ty | err a.pos s!"`length` needs a list, but this has type {p.ty.show}"
@@ -548,21 +567,33 @@ private partial def checkFunction (place : Place) (env : Env) (run : Bool) (τ :
   if g == s.self && place != .law then err pos s!"`{g}` can't be an argument in its own body or contract"
   let some sig := if place == .predicate then none else s.sigs.find? (·.name == g)
     | err pos s!"expected the name of a function of type {(t.inst τ).show}"
-  unless sig.types.isEmpty do err pos s!"`{g}` is generic, so it can't be an argument yet"
-  let τ ← bindTypes pos τ t (.routine g sig.ty)
+  -- Find out what the routine's type parameters stand for, from what is known of `t`.
+  let (ps, r) := t.uncurry
+  let (gs, gr) := sig.ty.uncurry
+  let mismatch {α : Type} : M α := err pos s!"expected type {(t.inst τ).show}, but this has type {sig.ty.show}"
+  unless ps.length == gs.length do mismatch
+  let mut σ : Types := []
+  for (p, q) in (ps ++ [r]).zip (gs ++ [gr]) do
+    if let some u := p.known τ then
+      let some σ' := q.unify σ u | mismatch
+      σ := σ'
+  unless sig.typeNames.all (σ.lookup · |>.isSome) do err pos s!"can't tell which types `{g}` is used with here"
+  let ty := sig.ty.inst σ
+  let τ ← bindTypes pos τ t (.routine g ty)
   if run && !sig.requires.isEmpty then
     err pos s!"`{g}` can't be an argument, because it has a `requires`: whatever calls it wouldn't know that"
-  return (.routine g sig.ty, τ)
+  return (.routine g ty, τ)
 
 /-- Check the use of a function or a predicate. -/
-private partial def checkApp (place : Place) (env : Env) (pos : Pos) (f : String) (args : List Expr) : M Pure := do
+private partial def checkApp (place : Place) (env : Env) (want : Option Ty) (pos : Pos) (f : String) (args : List Expr) :
+    M Pure := do
   if let some (.var g (.fn a b)) := env.lookup f then
     if place == .code then err pos s!"a quantifier can't call functions such as `{f}`, except in a contract"
     let (params, result) := (Ty.fn a b).uncurry
-    return .app (.var g (.fn a b)) result (← checkArgs true (Ty.rigid params) params) pos
+    return .app (.var g (.fn a b)) result (← checkArgs true (Ty.rigid params) params).1 pos
   if let some p := (← get).predicates.find? (·.name == f) then
     if place == .code then err pos s!"`{f}` is a predicate, so it can't be used in code"
-    return .holds f (← checkArgs false [] (p.params.map (·.2)))
+    return .holds f (← checkArgs false [] (p.params.map (·.2))).1
   match place with
   | .code => err pos s!"a quantifier can't call routines such as `{f}`, except in a contract"
   | .predicate =>
@@ -573,15 +604,17 @@ private partial def checkApp (place : Place) (env : Env) (pos : Pos) (f : String
     let s ← get
     let some sig := if f == s.self then none else s.sigs.find? (·.name == f)
       | err pos s!"contracts can only call routines defined before this one, and `{f}` isn't"
-    unless sig.types.isEmpty do err pos s!"`{f}` is generic, so contracts and laws can't call it yet"
-    return .app (.routine f sig.ty) sig.result (← checkArgs true [] (sig.params.map (·.2))) pos
+    call sig
   | .law =>
     let some sig := (← get).sigs.find? (·.name == f)
       | err pos s!"unknown routine or predicate `{f}` (both must be defined before they are used)"
-    unless sig.types.isEmpty do err pos s!"`{f}` is generic, so contracts and laws can't call it yet"
-    return .app (.routine f sig.ty) sig.result (← checkArgs true [] (sig.params.map (·.2))) pos
+    call sig
 where
-  checkArgs (run : Bool) (τ : Types) (params : List Ty) : M (List Pure) := do
+  call (sig : Signature) : M Pure := do
+    let (args, τ) ← checkArgs true ((want.bind (sig.result.unify [])).getD []) (sig.params.map (·.2))
+    let sig := sig.instTypes τ
+    return .app (.routine sig.name sig.ty) sig.result args pos
+  checkArgs (run : Bool) (τ : Types) (params : List Ty) : M (List Pure × Types) := do
     unless args.length == params.length do
       err pos s!"`{f}` takes {params.length} argument(s), but is given {args.length}"
     let mut τ := τ
@@ -589,7 +622,7 @@ where
     -- Arguments such as `[]` come last, because the others may settle their types.
     for last in [false, true] do
       for ((a, t), i) in (args.zip params).zipIdx do
-        if out[i]!.isSome || (!last && mustWait τ t a) then continue
+        if out[i]!.isSome || (!last && (← mustWait env τ t a)) then continue
         if t matches .fn .. then
           let (p, τ') ← checkFunction place env run τ t a
           τ := τ'; out := out.set! i (some p)
@@ -598,7 +631,7 @@ where
           τ ← bindTypes a.pos τ t p
           expectValue a.pos p
           out := out.set! i (some p)
-    return out.toList.filterMap id
+    return (out.toList.filterMap id, τ)
 
 end
 
@@ -730,7 +763,7 @@ private partial def guardValue (scope : List Bound) (known : List Pure) (e : Pur
     let b ← guardValue scope known b
     let branches := (a.under (.bin .imp c.val)).and Prod.mk (b.under (.bin .imp (.not c.val)))
     return c.and (fun c (a, b) => .ite c a b) branches
-  | .not _ | .bin .and .. | .bin .or .. | .bin .imp .. | .quant .. | .holds .. =>
+  | .not _ | .bin .and .. | .bin .or .. | .bin .imp .. | .quant .. | .holds .. | .forallTypes .. =>
     guardProp (scope.map ({ · with outside := true })) true known e
   | .bin op a b => return (← guardValue scope known a).and (.bin op) (← guardValue scope known b)
   | .app f t args pos =>
@@ -739,6 +772,7 @@ private partial def guardValue (scope : List Bound) (known : List Pure) (e : Pur
     let mut out := args.map fun args => Pure.app f t args pos
     let .routine f _ := f | return out
     let some sig := (← get).sigs.find? (·.name == f) | return out
+    let sig := sig.instFor args.val
     for (c, p) in sig.requires.flatMap (fun c => c.prop.conjuncts.map (c, ·)) do
       let p := p.subst ((sig.params.map (·.1)).zip args.val)
       if known.contains p then continue
@@ -757,14 +791,30 @@ private partial def guardValues (scope : List Bound) (known : List Pure) (es : L
 
 end
 
+/-- Check the names of some type parameters. -/
+private def checkTypeNames (types : List (Pos × String)) : M (List String) := do
+  let module := (← get).module
+  let mut out := []
+  for (pos, x) in types do
+    unless x.front.isUpper do err pos s!"`{x}` must start with a capital letter, because it is a type"
+    -- The generated files rely on these.
+    if (module :: "Int Bool String List Nat Type Prop Sort True False Leafel Predicate Nonempty".splitOn " ").contains x then
+      err pos s!"`{x}` is reserved: choose another name"
+    if out.contains x then err pos s!"`{x}` is already a type parameter"
+    out := out ++ [x]
+  return out
+
 /-- Check a clause, given what is `known` about the variables in scope. -/
 private def checkSpec (env : Env) (c : Clause) (place : Place := .contract) (known : List Spec := []) : M Spec := do
+  let types ← checkTypeNames c.types
   let p ← checkPure place env none c.expr
   expectTy c.expr.pos .bool p
-  let spec : Spec := { pos := c.pos, name := c.name, text := c.text, prop := p }
+  -- A law holds for all types, and so do the calls in it.
+  let close (p : Pure) := if types.isEmpty then p else .forallTypes types p
+  let spec : Spec := { pos := c.pos, name := c.name, text := c.text, prop := close p }
   if !p.calls then return spec
   let g ← guardProp [] true (known.flatMap (·.prop.conjuncts)) p
-  return { spec with prop := g.val, duties := g.duties }
+  return { spec with prop := close g.val, duties := g.duties.map fun d => { d with prop := close d.prop } }
 
 /-- Check a clause that names a theorem about the routine. -/
 private def checkGoal (env : Env) (c : Clause) (place : Place := .contract) (known : List Spec := []) : M Spec := do
@@ -865,7 +915,7 @@ where
     | [] =>
       if later.isEmpty then k ((done.mergeSort (·.1 ≤ ·.1)).map (·.2)) τ else go true τ later [] done
     | ((a, t), i) :: todo => do
-      if !last && mustWait τ t a then return ← go last τ todo (later ++ [((a, t), i)]) done
+      if !last && (← mustWait env τ t a) then return ← go last τ todo (later ++ [((a, t), i)]) done
       if t matches .fn .. then
         let (p, τ) ← checkFunction .code env true τ t a
         return ← go last τ todo later ((i, p) :: done)
@@ -934,17 +984,10 @@ private def checkNewName (pos : Pos) (x : String) : M Unit := do
 
 /-- Check some type parameters. The arguments must settle what they stand for. -/
 private def checkTypes (f : String) (types : List (Pos × String)) (params : List (Pos × String × Ty)) : M (List String) := do
-  let module := (← get).module
-  let mut out := []
+  let names ← checkTypeNames types
   for (pos, x) in types do
-    unless x.front.isUpper do err pos s!"`{x}` must start with a capital letter, because it is a type"
-    -- The generated files rely on these.
-    if (module :: "Int Bool String List Nat Type Prop Sort True False Leafel Predicate".splitOn " ").contains x then
-      err pos s!"`{x}` is reserved: choose another name"
-    if out.contains x then err pos s!"`{x}` is already a type parameter"
     unless params.any (·.2.2.vars.contains x) do err pos s!"`{f}` needs a parameter whose type mentions `{x}`"
-    out := out ++ [x]
-  return out
+  return names
 
 private def checkParams (pos : Pos) (f : String) (ps : List (Pos × String × Ty)) : M (List (String × Ty)) := do
   if ps.isEmpty then err pos s!"`{f}` needs at least one parameter"
@@ -990,7 +1033,6 @@ private def checkRoutine (module : String) (sigs : List Signature) (predicates :
     -- The parameters aren't in scope in the laws, which may use their names.
     let used := (← get).used
     modify fun s => { s with used := outside }
-    if let (c :: _, _ :: _) := (r.satisfies, types) then err c.pos s!"`{r.name}` is generic, so it can't have laws yet"
     let laws ← r.satisfies.mapM (checkGoal [] · .law)
     modify fun s => { s with used }
     let body ← lowerTail env (some r.result) r.body
@@ -1003,13 +1045,6 @@ private def checkRoutine (module : String) (sigs : List Signature) (predicates :
              laws, body }
   (·.1) <$> go.run { sigs, predicates, module, self := r.name }
 
-/-- A law sees the bodies of the routines it names, and those can't call generic ones yet. -/
-private def checkLaws (rs : List CheckedRoutine) (r : CheckedRoutine) : Except SourceError Unit := do
-  for law in r.laws do
-    for f in rs.filter ((law.prop.routines ++ law.duties.flatMap (·.prop.routines)).contains ·.sig.name) do
-      if let some g := rs.find? fun g => !g.sig.types.isEmpty && f.body.calls g.sig.name then
-        throw ⟨law.pos, s!"`{f.sig.name}` calls `{g.sig.name}`, which is generic, so laws can't be about it yet"⟩
-
 def checkFile (module : String) (ds : List Decl) : Except SourceError CheckedFile := do
   let mut out : CheckedFile := {}
   for d in ds do
@@ -1017,7 +1052,6 @@ def checkFile (module : String) (ds : List Decl) : Except SourceError CheckedFil
     match d with
     | .routine r =>
       out := { out with routines := out.routines ++ [← checkRoutine module sigs out.predicates r] }
-      out.routines.getLast?.forM (checkLaws out.routines)
     | .predicate p =>
       let (p, _) ← (checkPredicate p).run { sigs, module, predicates := out.predicates }
       out := { out with predicates := out.predicates ++ [p] }

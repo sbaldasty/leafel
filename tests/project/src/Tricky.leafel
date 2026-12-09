@@ -551,6 +551,63 @@ routine fixedPoint (b : Bool) : Bool
     fixed: ∀ b : Bool, related fixedPoint b b
   := b
 
+-- Generic routines in contracts and laws, as arguments, and with laws of their own.
+routine same {T} (x : T) : T
+  ensures
+    meaning: result = x
+  := x
+
+routine pair {A B} (x : A) (y : B) (keep : Bool) : List A
+  ensures
+    size: length result = 1
+    same: result = [x]
+  satisfies
+    own {T}: ∀ x : T, ∀ b : Bool, pair x b true = [x] ∧ pair x 3 false = pair x "y" true
+    nested {T U}: ∀ x : T, ∀ y : U, pair (pair x y true) (pair y x false) true = [[x]]
+    generic_argument {T}: ∀ xs : List T, mapAny same xs = xs ∨ mapAny same xs ≠ xs
+    bool: ∀ b : Bool, pair b b b = [b] ∧ same b = b
+  := [x]
+
+-- Laws about routines that call generic ones, so they see those calls.
+routine sameAll {T} (xs : List T) : List T
+  ensures
+    size: length result = length xs
+  := mapAny same xs
+
+routine idents2 (b : Bool) (n : Int) : List Bool
+  ensures
+    contracts: same n = n ∧ length (mapAny same [b]) = 1 ∧ pair b n true = [b]
+    member: b ∈ result
+  satisfies
+    body: ∀ b : Bool, idents2 b 0 = pair (same b) [0] true
+  := let xs := sameAll (mapAny same (mapAny flip [b]))
+     pair (same b) [same n] (length xs = 1)
+
+-- The calls in a generic law must be allowed, at whatever types they are made.
+routine guarded {T} (xs : List T) : Int
+  requires
+    nonempty: xs ≠ []
+  ensures
+    positive: result > 0
+  satisfies
+    fine {U}: ∀ xs : List U, xs ≠ [] → guarded xs > 0
+    assumed {U}: ∀ x : U, guarded [x] = guarded [x]
+  := length xs
+
+-- Wrong: `sameAll []` is `[]`, which `guarded` doesn't allow.
+routine unguardedGeneric (x : Int) : Int
+  satisfies
+    empty {U}: ∀ xs : List U, guarded (sameAll xs) ≥ 1
+  := x
+
+-- A hyperproperty: three calls to `mapAny`, at three different pairs of types. It needs
+-- induction, so it can't be proved automatically.
+routine fusion (x : Int) : Int
+  satisfies
+    fusion {A B C}: ∀ f : A → B, ∀ g : B → C, ∀ h : A → C, ∀ xs : List A,
+      (∀ x : A, h x = g (f x)) → mapAny g (mapAny f xs) = mapAny h xs
+  := x
+
 -- Wrong: `f` can return different things for `x` and `y`.
 routine constant {T U} (f : T → U) (x y : T) : U
   ensures
@@ -564,6 +621,6 @@ routine everything (x : Int) : Int
     numbers: ∀ x : Int, careless x x + wrongAbs x + forever x + middle x true + aliased x + halves x = careless x x + wrongAbs x + forever x + middle x true + aliased x + halves x
     flags: ∀ x : Int, ∀ b : Bool, [divides x x, noneOrDivides x x, chained x x, xor b (x > 2), numerals x, sorted x x] = [divides x x, noneOrDivides x x, chained x x, xor b (x > 2), numerals x, sorted x x]
     lists: ∀ xs : List Int, ∀ s : String, upperBound xs + capture 1 xs = capture 1 xs + upperBound xs ∧ concat [[s]] = concat [[s]] ∧ quote s = quote s ∧ evens xs = evens xs
-    rest: ∀ x : Int, shadow x x = 2 * x + 3 ∧ swapped x x false = swapped x x false ∧ everything x = x ∧ chain x = chain x ∧ swap x x = swap x x ∧ careful x [] = x ∧ nested [x] [] = nested [x] [] ∧ inline [x] [] = inline [x] []
+    rest: ∀ x : Int, shadow x x = 2 * x + 3 ∧ swapped x x false = swapped x x false ∧ everything x = x ∧ chain x = chain x ∧ swap x x = swap x x ∧ careful x [] = x ∧ nested [x] [] = nested [x] [] ∧ inline [x] [] = inline [x] [] ∧ idents2 true x = idents2 true x
     omitted: ∀ xs : List String, forgetful xs = forgetful xs
   := x

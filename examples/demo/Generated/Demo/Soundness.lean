@@ -196,7 +196,7 @@ theorem nth.sound
     (o'calls_nth'in_range : Demo.nth.calls_nth.in_range)
     (o'decreases : Demo.nth.decreases)
     : Demo.nth.Correct := by
-  intro T
+  intro T _
   suffices main' : ∀ k' : Nat, ∀ xs : List T, ∀ i : Int, (i + 1).toNat < k' →
       0 ≤ i ∧ i < (xs.length : Int) → Leafel.Returns (Demo.nth xs i) fun result => result ∈ xs from
     fun xs i => main' _ xs i (Nat.lt_succ_self _)
@@ -338,7 +338,7 @@ theorem best.sound
     (o'calls_best'nonempty : Demo.best.calls_best.nonempty)
     (o'decreases : Demo.best.decreases)
     : Demo.best.Correct := by
-  intro T
+  intro T _
   suffices main' : ∀ k' : Nat, ∀ f : T → T → Bool, ∀ xs : List T, ((xs.length : Int) + 1).toNat < k' →
       Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Leafel.Returns (Demo.best (fun x'1 x'2 => pure (f x'1 x'2)) xs) fun result => result ∈ xs ∧ (∀ x ∈ xs, f x result = true) from
     fun f xs => main' _ f xs (Nat.lt_succ_self _)
@@ -425,5 +425,29 @@ theorem smallest.sound
   intro r ⟨h'2, h'3⟩
   refine Leafel.Returns.ret ?_
   exact (o'lower_bound'1 r h'2 h'3)
+
+theorem smallest.lawful
+    (o'single : Demo.smallest.single)
+    (c'best : Demo.best.Correct)
+    (c'ge : Demo.ge.Correct)
+    (c'smallest : Demo.smallest.Correct)
+    (l'ge : Demo.ge.Lawful)
+    : Demo.smallest.Lawful := by
+  have e'best : ∀ (T : Type) [Nonempty T], ∀ f : T → T → Bool, ∀ xs : List T, Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Demo.best (fun x'1 x'2 => pure (f x'1 x'2)) xs = pure (Demo.best.Value f xs) ∧ Demo.best.Value f xs ∈ xs ∧ (∀ x ∈ xs, f x (Demo.best.Value f xs) = true) :=
+    fun T _ f xs h'1 h'2 => have h' := Leafel.Yields.value.returns (c'best T f xs h'1 h'2); h'
+  have e'ge : ∀ a b : Int, Demo.ge a b = pure (Demo.ge.Value a b) ∧ (Demo.ge.Value a b = true ↔ a ≥ b) :=
+    fun a b => have h' := Leafel.Yields.value.returns (c'ge a b); h'
+  have p'ge : Demo.ge = fun a b => pure (Demo.ge.Value a b) := by
+    funext a b; exact (e'ge a b).1
+  have ⟨l'ge'1'1, l'ge'2'1⟩ := l'ge
+  have e'smallest : ∀ xs : List Int, xs ≠ [] → Demo.smallest xs = pure (Demo.smallest.Value xs) ∧ (∀ x ∈ xs, Demo.smallest.Value xs ≤ x) :=
+    fun xs h'1 => have h' := Leafel.Yields.value.returns (c'smallest xs h'1); h'
+  have y'smallest : ∀ xs : List Int, Leafel.Yields (Demo.smallest xs) (Demo.best.Value Demo.ge.Value xs) := by
+    intro xs
+    unfold Demo.smallest
+    exact (Leafel.Yields.of_eq (congr (congr rfl p'ge) rfl) Leafel.Yields.value)
+  have b'smallest : ∀ xs : List Int, xs ≠ [] → Demo.smallest.Value xs = Demo.best.Value Demo.ge.Value xs :=
+    fun xs h'1 => y'smallest xs _ (e'smallest xs h'1).1
+  exact o'single Demo.best.Value (fun T _ f xs h'1 h'2 => have ⟨q'1, q'2⟩ := (e'best T f xs h'1 h'2).2; q'1) (fun T _ f xs h'1 h'2 => have ⟨q'1, q'2⟩ := (e'best T f xs h'1 h'2).2; q'2) Demo.ge.Value (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 Demo.smallest.Value b'smallest (fun xs h'1 => have q'1 := (e'smallest xs h'1).2; q'1)
 
 end Demo

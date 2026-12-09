@@ -136,9 +136,12 @@ routine ge (a b : Int) : Bool
   := a ≥ b
 
 -- `best` requires an order, and the laws of `ge` say that it is one. Here `T` is `Int`.
+-- The law sees that `smallest` calls `best`, but it only knows the contract of `best`.
 routine smallest (xs : List Int) : Int
   requires
     nonempty: xs ≠ []
   ensures
     lower_bound: ∀ x ∈ xs, result ≤ x
+  satisfies
+    single: ∀ x : Int, smallest [x] = x
   := best ge xs

@@ -25,12 +25,15 @@ def mod (x y : Int) : Run Int := do
 /-- A case that was left out of a `match`. -/
 def omitted {α : Type} (message : String) : Run α := throw message
 
+/-- Some value of a type, where it doesn't matter which. Every Leafel type has one. -/
+noncomputable def arbitrary {α : Type} [Nonempty α] : α := Classical.ofNonempty
+
 /-- The value that `m` produces, if it produces one. Contracts and laws use this to
 speak of a routine as a function. -/
-def value {α : Type} [Inhabited α] (m : Run α) : α :=
+noncomputable def value {α : Type} [Nonempty α] (m : Run α) : α :=
   match m.run with
   | some (.ok a) => a
-  | _ => default
+  | _ => arbitrary
 
 /-- Print the outcome of a run. The result is the process exit code. -/
 def report {α : Type} [Repr α] (r : Run α) : IO UInt32 := do

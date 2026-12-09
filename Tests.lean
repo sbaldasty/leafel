@@ -89,10 +89,14 @@ def rejected : List (String × String) := [
   ("routine f {T} (x : T) : T := x\nroutine g (x : Int) : Int := f g", "2:32: `g` is a routine and needs arguments"),
   ("routine f {T U} (h : T → U) (x : T) : Int := 1\nroutine g (x y : Int) : Int := x\nroutine i (x : Int) : Int := f g x", "3:32: expected type T → U, but this has type Int → Int → Int"),
   ("routine f {T} (x : T) (n : Int) : Int decreases n := if n = 0 then 0 else f [x] (n - 1)", "1:77: expected type T, but this has type List T"),
-  ("routine f {T} (x : T) : T := x\nroutine g (x : Int) : Int ensures a: f x = x := x", "2:38: `f` is generic, so contracts and laws can't call it yet"),
-  ("routine f {T} (x : T) : T satisfies a: true := x", "1:37: `f` is generic, so it can't have laws yet"),
-  ("routine f {T} (x : T) : T := x\nroutine g (h : Int → Int) : Int := 1\nroutine i (x : Int) : Int := g f", "3:32: `f` is generic, so it can't be an argument yet"),
-  ("routine f {T} (x : T) : T := x\nroutine g (x : Int) : Int := f x\nroutine i (x : Int) : Int satisfies a: g 1 = 1 := x", "3:37: `g` calls `f`, which is generic, so laws can't be about it yet"),
+  ("routine f {T} (x : T) : T := x\nroutine g (x : Int) : Int ensures a: f x = true := x", "2:44: expected type Int, but this has type Bool"),
+  ("routine f {T} (x : T) : T satisfies a: ∀ x : T, f x = x := x", "1:46: unknown type `T` (a type parameter must be declared, as in `routine f {T} ...`)"),
+  ("routine f {T} (x : T) : T ensures a {U}: true := x", "1:37: only a law can have type parameters"),
+  ("routine f {T} (x : T) : T satisfies a {u}: true := x", "1:40: `u` must start with a capital letter, because it is a type"),
+  ("routine f {T} (x : T) : T satisfies a {U U}: true := x", "1:42: `U` is already a type parameter"),
+  ("routine f {T} (x : T) : T := x\nroutine g (h : Int → Bool) : Int := 1\nroutine i (x : Int) : Int := g f", "3:32: expected type Int → Bool, but this has type T → T"),
+  ("routine f {T} (x : T) : T := x\nroutine g {A B} (h : A → B) (x : Int) : Int := 1\nroutine i (x : Int) : Int := g f x", "3:32: can't tell which types `f` is used with here"),
+  ("routine f {T} (x : T) : T := x\nroutine g {A B} (h : A → B) (xs : List A) : List B := []\nroutine i (x : Int) : List Int := g f [g]", "3:40: `g` is a routine and needs arguments"),
   ("routine f (at : Int) : Int := 1", "1:12: `at` is reserved: choose another name"),
   ("routine f (x : Int) : Int := (x", "1:32: expected `)`, found the end of the file")]
 
@@ -147,7 +151,8 @@ def main : IO UInt32 := do
       ("first []", "contract violation: first requires nonempty: xs ≠ []"),
       ("omissions 1 [2, 3]", "6"), ("idents false 5", "false"), ("appends true 0", "[true, true, false]"),
       ("flips [1, -1]", "[[true, false]]"), ("containsFlag true [false]", "false"), ("ident (1 - 2)", "-1"),
-      ("append [] [\"a\"]", "[\"a\"]"), ("constant isPositive 1 2", "true"), ("nested [5] [6]", "1"), ("inline [] [6]", "0"), ("inline [5] []", "1"),
+      ("append [] [\"a\"]", "[\"a\"]"), ("constant isPositive 1 2", "true"), ("mapAny same [1, 2]", "[1, 2]"), ("idents2 false 3", "[false]"),
+      ("guarded [true]", "1"), ("nested [5] [6]", "1"), ("inline [] [6]", "0"), ("inline [5] []", "1"),
       ("middle 3 false", "10"), ("numerals 1", "true"), ("divides 0 3", "false"),
       ("noneOrDivides 0 3", "true"), ("shadow 1 2", "6"), ("capture 5 [3]", "5"),
       ("evens [1, 2, 3, 4]", "[2, 4]"), ("quote \"x\"", "\"-/ \\\"x\\\\\""), ("1 - 2", "-1")] do
@@ -155,8 +160,8 @@ def main : IO UInt32 := do
     f.expect e value ((out.splitOn "\n").getLast!)
   discard <| run odd ["prove"]
   let status ← run odd ["status"]
-  for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less", "forgetful", "constant"] do f.expectPart "status" s!"✗ {r} " status
-  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap", "map", "triples", "compose", "roundTrip", "assertions", "first", "onlyEmpty", "omissions", "nested", "inline", "ident", "idents", "append", "appends", "mapAny", "mapTwice", "flips", "contains", "containsFlag", "atLeastHalf", "callsAtLeastHalf", "fixedPoint"] do
+  for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less", "forgetful", "constant", "unguardedGeneric", "fusion"] do f.expectPart "status" s!"✗ {r} " status
+  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap", "map", "triples", "compose", "roundTrip", "assertions", "first", "onlyEmpty", "omissions", "nested", "inline", "ident", "idents", "append", "appends", "mapAny", "mapTwice", "flips", "contains", "containsFlag", "atLeastHalf", "callsAtLeastHalf", "fixedPoint", "same", "pair", "sameAll", "idents2", "guarded"] do
     f.expectPart "status" s!"✓ {r} " status
 
   f.expectPart "callee's body" "✗ lawless (0/1 theorems)" status
