@@ -162,3 +162,21 @@ routine width (rs : List Range) (i : Int) : Int
     nonnegative: result ≥ 0
   := let r := nth rs i
      r.high - r.low
+
+-- A routine that takes ranges can be an argument. Its laws are about valid ranges, and those
+-- are all that `best` gives it.
+routine wider (a b : Range) : Bool
+  ensures
+    meaning: result = (a.high - a.low ≤ b.high - b.low)
+  satisfies
+    transitive: transitive wider
+    total: total wider
+  := a.high - a.low ≤ b.high - b.low
+
+routine widest (rs : List Range) : Range
+  requires
+    nonempty: rs ≠ []
+  ensures
+    member: result ∈ rs
+    widest: ∀ r ∈ rs, r.high - r.low ≤ result.high - result.low
+  := best wider rs

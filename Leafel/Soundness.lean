@@ -66,6 +66,88 @@ theorem letValue {v : α} {k : α → Run β} (h : ∀ x, x = v → Returns (k x
 
 end Returns
 
+namespace ReturnsBoth
+variable {α β : Type} {Q : β → Prop}
+
+theorem ret {a : β} (h : Q a) : ReturnsBoth (pure a) (pure a) Q := ⟨a, rfl, rfl, h⟩
+
+/-- A step that is the same in both. -/
+theorem of {m : Run β} (h : Returns m Q) : ReturnsBoth m m Q := by
+  obtain ⟨a, rfl, ha⟩ := h
+  exact ⟨a, rfl, rfl, ha⟩
+
+theorem bind {m m' : Run α} {k k' : α → Run β} {P : α → Prop}
+    (hm : ReturnsBoth m m' P) (hk : ∀ a, P a → ReturnsBoth (k a) (k' a) Q) :
+    ReturnsBoth (m >>= k) (m' >>= k') Q := by
+  obtain ⟨a, rfl, rfl, ha⟩ := hm
+  simpa using hk a ha
+
+theorem last {m m' : Run β} {P : β → Prop} (hm : ReturnsBoth m m' P)
+    (hk : ∀ a, P a → ReturnsBoth (pure a) (pure a) Q) : ReturnsBoth m m' Q := by
+  obtain ⟨a, rfl, rfl, ha⟩ := hm
+  exact hk a ha
+
+/-- For a call to a parameter: the function given, and its pure version. -/
+theorem apply {m : Run β} {a : β} (h : m = pure a) : ReturnsBoth m (pure a) fun result => result = a :=
+  ⟨a, h, rfl, rfl⟩
+
+theorem bindJoin {m m' : Run α} {k k' : α → Run β}
+    (h : ReturnsBoth m m' fun a => ∀ x, x = a → ReturnsBoth (k x) (k' x) Q) :
+    ReturnsBoth (m >>= k) (m' >>= k') Q :=
+  bind h fun a ha => ha a rfl
+
+theorem lastJoin {m m' : Run β} (h : ReturnsBoth m m' fun a => ∀ x, x = a → ReturnsBoth (pure x) (pure x) Q) :
+    ReturnsBoth m m' Q :=
+  last h fun a ha => ha a rfl
+
+theorem ite {c : Prop} [Decidable c] {a a' b b' : Run β}
+    (ha : c → ReturnsBoth a a' Q) (hb : ¬c → ReturnsBoth b b' Q) :
+    ReturnsBoth (if c then a else b) (if c then a' else b') Q := by
+  by_cases h : c
+  · simpa [h] using ha h
+  · simpa [h] using hb h
+
+theorem list {xs : List α} {m m' : List α → Run β} (ha : xs = [] → ReturnsBoth (m []) (m' []) Q)
+    (hb : ∀ x rest, xs = x :: rest → ReturnsBoth (m (x :: rest)) (m' (x :: rest)) Q) :
+    ReturnsBoth (m xs) (m' xs) Q := by
+  cases xs with
+  | nil => exact ha rfl
+  | cons x rest => exact hb x rest rfl
+
+theorem letValue {v : α} {k k' : α → Run β} (h : ∀ x, x = v → ReturnsBoth (k x) (k' x) Q) :
+    ReturnsBoth (k v) (k' v) Q :=
+  h v rfl
+
+/-- Two runs that each agree with a third agree with each other. -/
+theorem trans {m m' n : Run β} {Q' : β → Prop} (h : ReturnsBoth m n Q) (h' : ReturnsBoth m' n Q') :
+    ReturnsBoth m m' Q := by
+  obtain ⟨a, rfl, rfl, ha⟩ := h
+  obtain ⟨b, rfl, hb, -⟩ := h'
+  exact ⟨a, rfl, hb.symm, ha⟩
+
+/-- `trans`, and what the result is: the value of the third run. -/
+theorem transValue [Nonempty β] {m m' n : Run β} {Q' : β → Prop} (h : ReturnsBoth m n Q)
+    (h' : ReturnsBoth m' n Q') : ReturnsBoth m m' fun a => a = value n ∧ Q a := by
+  obtain ⟨a, rfl, rfl, ha⟩ := h
+  obtain ⟨b, rfl, hb, -⟩ := h'
+  exact ⟨a, rfl, hb.symm, rfl, ha⟩
+
+theorem fst {m m' : Run β} (h : ReturnsBoth m m' Q) : Returns m Q := by
+  obtain ⟨a, rfl, -, ha⟩ := h
+  exact ⟨a, rfl, ha⟩
+
+theorem snd {m m' : Run β} (h : ReturnsBoth m m' Q) : Returns m' Q := by
+  obtain ⟨a, -, rfl, ha⟩ := h
+  exact ⟨a, rfl, ha⟩
+
+/-- `fst`, and what the result is: the value of the other run. -/
+theorem valueFst [Nonempty β] {m m' : Run β} (h : ReturnsBoth m m' Q) :
+    Returns m fun a => a = value m' ∧ Q a := by
+  obtain ⟨a, rfl, rfl, ha⟩ := h
+  exact ⟨a, rfl, rfl, ha⟩
+
+end ReturnsBoth
+
 theorem div_returns {x y : Int} (h : y ≠ 0) : Returns (div x y) fun r => r = x / y :=
   Returns.check h (Returns.ret rfl)
 
@@ -152,31 +234,59 @@ theorem valid_eq {α : Type} {P : α → Prop} {x v : α} (h : x = v) (hv : P v)
 theorem measure_step {m m' k : Nat} (h : m' < m) (hk : m < k + 1) : m' < k := by omega
 
 open Lean Meta Elab Tactic in
-/-- Turn the goal `Returns (let x := v; k) Q` into `∀ x, x = v → Returns k Q`. -/
+/-- Turn the goal `Returns (let x := v; k) Q` into `∀ x, x = v → Returns k Q`, and the same
+for `ReturnsBoth`, where both runs begin with the same `let`. -/
 elab "returns_let" : tactic => liftMetaTactic fun goal => do
   let target ← instantiateMVars (← goal.getType)
-  let_expr Returns β m q := target | throwError "returns_let: unexpected goal{indentExpr target}"
-  let .letE x ty v body _ := m.consumeMData | throwError "returns_let: no `let` in{indentExpr m}"
-  goal.apply (mkAppN (mkConst ``Returns.letValue) #[ty, β, q, v, .lam x ty body .default])
+  let letOf (m : Expr) : MetaM (Name × Expr × Expr × Expr) := do
+    let .letE x ty v body _ := m.consumeMData | throwError "returns_let: no `let` in{indentExpr m}"
+    return (x, ty, v, body)
+  match_expr target with
+  | Returns β m q =>
+    let (x, ty, v, body) ← letOf m
+    goal.apply (mkAppN (mkConst ``Returns.letValue) #[ty, β, q, v, .lam x ty body .default])
+  | ReturnsBoth β m m' q =>
+    let (x, ty, v, body) ← letOf m
+    let (x', _, _, body') ← letOf m'
+    goal.apply (mkAppN (mkConst ``ReturnsBoth.letValue)
+      #[ty, β, q, v, .lam x ty body .default, .lam x' ty body' .default])
+  | _ => throwError "returns_let: unexpected goal{indentExpr target}"
 
 open Lean Meta Elab Tactic in
 /-- Split the goal `Returns (match xs with | [] => a | x :: rest => b) Q` into
-`xs = [] → Returns a Q` and `∀ x rest, xs = x :: rest → Returns b Q`. -/
+`xs = [] → Returns a Q` and `∀ x rest, xs = x :: rest → Returns b Q`, and the same for
+`ReturnsBoth`, where both runs match on the same list. -/
 elab "returns_match" : tactic => liftMetaTactic fun goal => do
   let target ← instantiateMVars (← goal.getType)
-  let_expr Returns β m q := target | throwError "returns_match: unexpected goal{indentExpr target}"
-  let some app ← matchMatcherApp? m.consumeMData | throwError "returns_match: no `match` in{indentExpr m}"
-  let xs := app.discrs[0]!
-  let_expr List α := ← whnf (← inferType xs) | throwError "returns_match: not a list{indentExpr xs}"
-  let byList ← withLocalDeclD `xs (← inferType xs) fun ys =>
-    mkLambdaFVars #[ys] { app with discrs := #[ys] }.toExpr
-  let goals ← goal.apply (mkAppN (mkConst ``Returns.list) #[α, β, q, xs, byList])
-  goals.mapM fun g => do
-    let type ← forallTelescope (← instantiateMVars (← g.getType)) fun vars body => do
-      let_expr Returns _ branch _ := body | throwError "returns_match: unexpected branch{indentExpr body}"
-      let .reduced branch ← reduceMatcher? branch.headBeta | throwError "returns_match: stuck{indentExpr branch}"
-      mkForallFVars vars (mkApp3 (mkConst ``Returns) β branch.headBeta q)
-    g.replaceTargetDefEq type
+  let byList (m : Expr) : MetaM (Expr × Expr × Expr) := do
+    let some app ← matchMatcherApp? m.consumeMData | throwError "returns_match: no `match` in{indentExpr m}"
+    let xs := app.discrs[0]!
+    let_expr List α := ← whnf (← inferType xs) | throwError "returns_match: not a list{indentExpr xs}"
+    let f ← withLocalDeclD `xs (← inferType xs) fun ys =>
+      mkLambdaFVars #[ys] { app with discrs := #[ys] }.toExpr
+    return (α, xs, f)
+  let reduce (branch : Expr) : MetaM Expr := do
+    let .reduced branch ← reduceMatcher? branch.headBeta | throwError "returns_match: stuck{indentExpr branch}"
+    return branch.headBeta
+  match_expr target with
+  | Returns β m q =>
+    let (α, xs, f) ← byList m
+    let goals ← goal.apply (mkAppN (mkConst ``Returns.list) #[α, β, q, xs, f])
+    goals.mapM fun g => do
+      let type ← forallTelescope (← instantiateMVars (← g.getType)) fun vars body => do
+        let_expr Returns _ branch _ := body | throwError "returns_match: unexpected branch{indentExpr body}"
+        mkForallFVars vars (mkApp3 (mkConst ``Returns) β (← reduce branch) q)
+      g.replaceTargetDefEq type
+  | ReturnsBoth β m m' q =>
+    let (α, xs, f) ← byList m
+    let (_, _, f') ← byList m'
+    let goals ← goal.apply (mkAppN (mkConst ``ReturnsBoth.list) #[α, β, q, xs, f, f'])
+    goals.mapM fun g => do
+      let type ← forallTelescope (← instantiateMVars (← g.getType)) fun vars body => do
+        let_expr ReturnsBoth _ branch branch' _ := body | throwError "returns_match: unexpected branch{indentExpr body}"
+        mkForallFVars vars (mkApp4 (mkConst ``ReturnsBoth) β (← reduce branch) (← reduce branch') q)
+      g.replaceTargetDefEq type
+  | _ => throwError "returns_match: unexpected goal{indentExpr target}"
 
 open Lean Meta Elab Tactic in
 /-- Turn the goal `Yields (let x := v; k) b` into `Yields k b`, with `v` in place of `x`. -/

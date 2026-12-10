@@ -40,6 +40,8 @@ instance : Valid Int := ⟨fun _ => True⟩
 instance : Valid Bool := ⟨fun _ => True⟩
 instance : Valid String := ⟨fun _ => True⟩
 instance {α : Type} [Valid α] : Valid (List α) := ⟨fun xs => ∀ x ∈ xs, valid x⟩
+/-- A function is valid if it takes valid arguments to valid results. -/
+instance {α β : Type} [Valid α] [Valid β] : Valid (α → β) := ⟨fun f => ∀ x, valid x → valid (f x)⟩
 
 /-- Every value is valid. Facts about a generic routine that hold for this choice hold for
 any value at all. -/
@@ -51,6 +53,12 @@ noncomputable def value {α : Type} [Nonempty α] (m : Run α) : α :=
   match m.run with
   | some (.ok a) => a
   | _ => arbitrary
+
+/-- `m` and `m'` produce the same value, and the value satisfies `Q`. A routine that takes
+functions is run in step with a copy of itself that is given pure functions instead, which
+agree on valid arguments: whatever it is given, it computes the same as its pure version. -/
+abbrev ReturnsBoth {α : Type} (m m' : Run α) (Q : α → Prop) : Prop :=
+  ∃ result, m = pure result ∧ m' = pure result ∧ Q result
 
 /-- Print the outcome of a run. The result is the process exit code. -/
 def report {α : Type} [Repr α] (r : Run α) : IO UInt32 := do

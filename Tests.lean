@@ -111,9 +111,10 @@ def rejected : List (String × String) := [
   ("record A\n  x : Int\n  invariant\n    ok: y > 0", "4:9: unknown name `y`"),
   ("record A\n  x : Int\n  invariant\n    ok: x", "4:9: expected type Bool, but this has type Int"),
   ("routine h (x : Int) : Int requires p: x > 0 := x\nrecord A\n  x : Int\n  invariant\n    ok: h x > 0", "5:5: an invariant can only call routines without a `requires`, and `h` has one"),
-  (rangeRecord ++ "routine f (r : R) : Int := 1\nroutine g (h : R → Int) : Int := 1\nroutine k (x : Int) : Int := g f",
-    "7:32: `f` can't be an argument, because its parameter `r` has type R, which has an invariant: whatever calls it wouldn't know that"),
-  (rangeRecord ++ "routine f {T} (g : T → R) (x : T) : Int := 1", "5:16: `g` can't be a function from a type parameter to R, which has an invariant, yet"),
+  (rangeRecord ++ "routine f (r : R) : Int := 1\nroutine g (h : R → Int) (r : R) : Int := h r\nroutine k (r : R) : Int satisfies l: ∀ r : R, k r = 1 := g f r",
+    "7:35: a law can't name `k` yet: it sees the body of `k`, which passes `f` to another routine, and `f` takes a record with an invariant"),
+  (rangeRecord ++ "routine f (r : R) : Int := 1\nroutine g (h : R → Int) (r : R) : Int := h r\nroutine k (r : R) : Int := g f r\nroutine m (x : Int) : Int satisfies l: ∀ r : R, k r = 1 := x",
+    "8:37: a law can't name `k` yet: it sees the body of `k`, which passes `f` to another routine, and `f` takes a record with an invariant"),
   (rangeRecord ++ "routine f (x : Int) : R := R { lo := x }", "5:28: `R` needs a value for its field `hi`"),
   (rangeRecord ++ "routine f (x : Int) : R := R { lo := x, hi := x, mid := x }", "5:50: `R` has no field `mid`"),
   (rangeRecord ++ "routine f (x : Int) : R := R { lo := x, lo := x, hi := x }", "5:41: `lo` is already given"),
@@ -182,7 +183,9 @@ def main : IO UInt32 := do
       ("evens [1, 2, 3, 4]", "[2, 4]"), ("quote \"x\"", "\"-/ \\\"x\\\\\""), ("1 - 2", "-1"),
       ("span 3 1", "{ start := 1, stop := 3 }"), ("(point 4).stop", "4"), ("{ point 1 with stop := 5 }", "{ start := 1, stop := 5 }"),
       ("Pos { value := 0 }", "contract violation: the expression makes a Pos, which requires positive: value > 0"),
-      ("posValue (Pos { value := 2 })", "2"), ("points [1, 2] = [point 1, point 2]", "true")] do
+      ("posValue (Pos { value := 2 })", "2"), ("points [1, 2] = [point 1, point 2]", "true"),
+      ("densities [span 1 3, point 2]", "[33, 100]"), ("longest [span 1 3, span 9 0]", "{ start := 0, stop := 9 }"),
+      ("pointSpan 4", "0")] do
     let out ← run odd ["eval", "Tricky", e]
     f.expect e value ((out.splitOn "\n").getLast!)
   discard <| run odd ["prove"]
@@ -190,7 +193,7 @@ def main : IO UInt32 := do
   for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less", "forgetful", "constant", "unguardedGeneric", "fusion", "moved"] do f.expectPart "status" s!"✗ {r} " status
   for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap", "map", "triples", "compose", "roundTrip", "assertions", "first", "onlyEmpty", "omissions", "nested", "inline", "ident", "idents", "append", "appends", "mapAny", "mapTwice", "flips", "contains", "containsFlag", "atLeastHalf", "callsAtLeastHalf", "fixedPoint", "same", "pair", "sameAll", "idents2", "guarded", "merge",
       "atMost", "span", "length2", "point", "points", "keep", "applied", "applyPoint", "spans", "firstSpan", "retitled",
-      "single", "shrink", "startOf", "posValue"] do
+      "single", "shrink", "startOf", "posValue", "top", "longer", "longest", "density", "densities", "spanOf", "pointSpan"] do
     f.expectPart "status" s!"✓ {r} " status
 
   f.expectPart "callee's body" "✗ lawless (0/1 theorems)" status
@@ -270,7 +273,7 @@ def main : IO UInt32 := do
   edit s!"{demo}/src/Demo.leafel" "  := if b = 0 then a else gcd b" "  := if a = b then a else if b = 0 then a else gcd b"
   edit s!"{demo}/src/Demo.leafel" "    divides_a: a" "    at_least_one: result ≥ 1\n    divides_a: a"
   discard <| run demo ["prove"]
-  f.expectPart "new branch" "all 16 routines are correct" (← run demo ["verify"])
+  f.expectPart "new branch" "all 18 routines are correct" (← run demo ["verify"])
   for dir in [odd, demo] do discard <| IO.Process.run { cmd := "rm", args := #["-rf", dir] }
 
   let n ← f.count.get

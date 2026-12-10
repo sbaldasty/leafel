@@ -149,13 +149,14 @@ end of `examples/demo/Proofs/Demo.lean`.
   call routines, but its parameters may be functions.
 - Parameters of routines may be functions too, written `f : Int → Int → Bool`. The argument
   is the name of a routine without a `requires`, or of another such parameter. All that is
-  known about `f` is what `requires` says, and that it always returns. `f` can't take
-  functions itself, and a routine can't pass itself along.
+  known about `f` is what `requires` says, and that it returns whenever its arguments are
+  valid. `f` can't take functions itself, and a routine can't pass itself along.
 - Routines and predicates may have type parameters, declared as in `{T U}`. Calls don't
   mention them: the arguments settle what they stand for, which can be any type except a
   function's. The theorems are proved once, for every type that has a value (`Nonempty`
   in Lean), which every Leafel type does.
-- Nothing is known about a `T`. Contracts can use `=` and `∈` on it, but code can't, except
+- Nothing is known about a `T`, except which of its values are valid, whatever that means:
+  a `T` could be a record. Contracts can use `=` and `∈` on it, but code can't, except
   to compare a list with `[]`. If code needs more, such as an order or a test for equality,
   pass it a function and say in `requires` what that does.
 - A generic routine can only call itself with the types it was given. Passed as an
@@ -168,16 +169,21 @@ end of `examples/demo/Proofs/Demo.lean`.
   with `=`.
 - Every record satisfies its invariant, and so does every record inside a value. Making
   one has to prove that, once for each clause, and everything else can count on it: what
-  a routine is given, what its calls return, and the values that contracts and laws
-  quantify over. So a theorem has `r.low ≤ r.high` among its premises for a parameter
-  `r : Range`, and `∀ x ∈ rs, x.low ≤ x.high` for `rs : List Range`.
+  a routine is given, what its calls return, and the values that contracts, laws and
+  predicates quantify over. So a theorem has `r.low ≤ r.high` among its premises for a
+  parameter `r : Range`, and `∀ x ∈ rs, x.low ≤ x.high` for `rs : List Range`.
 - An invariant can use predicates, and call routines defined before the record that have
   no `requires`. Then the theorems know those routines by their contracts and laws, and a
   routine that uses the record relies on them being correct.
-- A type parameter can stand for a record. What a generic routine returns from valid
-  values is valid, and the generated proofs show that: nothing about it has to be proved.
-- A routine that takes a record with an invariant can't be the argument of another, just
-  as one with a `requires` can't, since whatever calls it wouldn't know to keep to it.
+- A type parameter can stand for a record, so theorems about a generic routine say which
+  values are valid with `Leafel.valid x`, and a quantifier over a `T`, in a contract, law
+  or predicate, counts only valid values. For `Int`, `Bool` and `String`, every value is
+  valid.
+- A routine that takes a record can be the argument of another, as in `best wider rs`
+  for `wider (a b : Range) : Bool`: whatever calls it is given valid ranges. A law about
+  it, such as `transitive wider`, is about valid ranges only.
+- A law can't yet name a routine whose body passes such a routine to another, since the
+  law would see that body.
 - Dividing requires a nonzero divisor. In contracts, `x / 0` is `0` and `x % 0` is `x`,
   as in Lean.
 - Contracts may also use `∀ x ∈ xs, p` and `∀ x : Int, p` (and `∃`).
@@ -225,7 +231,9 @@ for `∧`. `npm test` in `editors/vscode` tests the plugin in a VSCode without a
 2. Lean accepts every proof, and together they prove `Correct` for every routine:
    if `requires` holds and the arguments are valid, the code in `Code.lean` returns a
    valid result satisfying `ensures`. For a generic routine that holds whatever valid
-   means for each type parameter, as `Leafel.Valid`.
+   means for each type parameter, as `Leafel.Valid`. For a routine that takes functions,
+   it holds whatever functions the code is given, as long as they agree with the ones in
+   the theorems on valid arguments, and the code computes the same with any of them.
    For every routine with laws they also prove `Lawful`: what the code computes satisfies
    them. In these statements `Demo.le.Value` is what `Demo.le` returns, as a function.
 3. No proof uses `sorry` or any axiom beyond Lean's standard three.

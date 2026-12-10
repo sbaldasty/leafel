@@ -730,3 +730,55 @@ routine posValue (p : Pos) : Int
   ensures
     positive: result > 0
   := p.value
+
+-- A routine that takes records can be an argument: wherever it is called, its arguments are
+-- valid. Predicates about it count only valid records.
+predicate ordering {T} (f : T → T → Bool) :=
+  ∀ x : T, ∀ y : T, ∀ z : T, (f x y ∧ f y z → f x z) ∧ (f x y ∨ f y x)
+
+routine top {T} (f : T → T → Bool) (xs : List T) : T
+  requires
+    order: ordering f
+    nonempty: xs ≠ []
+  ensures
+    member: result ∈ xs
+    upper: ∀ x ∈ xs, f x result
+  := match xs with
+     | x :: rest =>
+       if rest = [] then x else
+       let m := top f rest
+       if f x m then m else x
+
+routine longer (s t : Span) : Bool
+  ensures
+    meaning: result = (s.stop - s.start ≤ t.stop - t.start)
+  satisfies
+    ordering: ordering longer
+  := s.stop - s.start ≤ t.stop - t.start
+
+routine longest (ss : List Span) : Span
+  requires
+    nonempty: ss ≠ []
+  ensures
+    longest: ∀ s ∈ ss, s.stop - s.start ≤ result.stop - result.start
+  := top longer ss
+
+-- On an invalid span this could divide by zero, so it is a function only of valid ones.
+routine density (s : Span) : Int := 100 / (s.stop - s.start + 1)
+
+routine densities (ss : List Span) : List Int
+  ensures
+    size: length result = length ss
+  := mapAny density ss
+
+-- A function from a type parameter to a record.
+routine spanOf {T} (f : T → Span) (x : T) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := let s := f x
+     s.stop - s.start
+
+routine pointSpan (x : Int) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := spanOf point x

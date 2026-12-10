@@ -175,3 +175,24 @@ theorem Demo.width.calls_nth.in_range.proof : Demo.width.calls_nth.in_range := b
 
 theorem Demo.width.nonnegative.proof : Demo.width.nonnegative := by
   leafel_auto
+
+theorem Demo.wider.meaning.proof : Demo.wider.meaning := by
+  leafel_auto
+
+theorem Demo.wider.transitive.proof : Demo.wider.transitive := by
+  leafel_auto
+
+theorem Demo.wider.total.proof : Demo.wider.total := by
+  leafel_auto
+
+theorem Demo.widest.calls_best.order.proof : Demo.widest.calls_best.order := by
+  leafel_auto
+
+theorem Demo.widest.calls_best.nonempty.proof : Demo.widest.calls_best.nonempty := by
+  leafel_auto
+
+theorem Demo.widest.member.proof : Demo.widest.member := by
+  leafel_auto
+
+theorem Demo.widest.widest.proof : Demo.widest.widest := by
+  leafel_auto

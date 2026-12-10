@@ -291,10 +291,6 @@ def Signature.instTypes (τ : Types) (sig : Signature) : Signature := { sig with
   requires := sig.requires.map (·.instTypes τ)
   ensures := sig.ensures.map (·.instTypes τ) }
 
-/-- The signature at a call, with the type parameters filled in from the arguments. -/
-def Signature.instFor (sig : Signature) (args : List Pure) : Signature :=
-  sig.instTypes <| (sig.params.zip args).foldl (init := []) fun τ ((_, t), a) => (t.unify τ a.ty).getD τ
-
 /-- The names of the type parameters. -/
 def Signature.typeNames (sig : Signature) : List String := sig.types.flatMap (·.vars)
 
@@ -323,10 +319,22 @@ structure CheckedRecord where
 partial def Pure.freshFor (e : Pure) (x : String) : String :=
   if e.mentions x then e.freshFor (x ++ "'") else x
 
+/-- Does a value of this type contain records? -/
+def Ty.hasRecord : Ty → Bool
+  | .record _ => true
+  | .list t => t.hasRecord
+  | .fn a b => a.hasRecord || b.hasRecord
+  | _ => false
+
 /-- What it takes for `e`, of type `t`, to be valid: every record in it satisfies its
-invariant. `none` if there is nothing to it. A type parameter makes this `Pure.valid`, which
-leaves the meaning open. -/
+invariant. `none` if there is nothing to it. Where the type has type parameters and no
+records, this is `Pure.valid`, which leaves the meaning open. Otherwise it is written out,
+in the shape that `Leafel.Valid` gives it. -/
 partial def Ty.validity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option Pure :=
+  -- A function is valid if its results are, and those of some types always are.
+  let result := t.uncurry.2
+  if result.vars.isEmpty && !result.hasRecord then none else
+  if !t.hasRecord then (if t.vars.isEmpty then none else some (.valid e)) else
   match t with
   | .int | .bool | .string => none
   | .var _ => some (.valid e)
@@ -344,13 +352,55 @@ partial def Ty.validity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option
     let xs := params.zipIdx.map fun (p, i) => (e.freshFor (["x", "y", "z"].getD i s!"x{i + 1}"), p)
     let args := xs.map fun (x, p) => Pure.var x p
     (result.validity recs (.app e result args)).map fun goal =>
-      let body := (xs.filterMap fun (x, p) => p.validity recs (.var x p)).foldr (.bin .imp) goal
-      xs.foldr (fun (x, p) b => .quant true x (.inl p) b) body
+      xs.foldr (init := goal) fun (x, p) b =>
+        .quant true x (.inl p) (match p.validity recs (.var x p) with | some v => .bin .imp v b | none => b)
 
-/-- Validity as the theorems that people prove state it. They leave out what a type
-parameter is, since that could be anything. -/
-def Ty.visibleValidity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option Pure :=
-  if t.vars.isEmpty then t.validity recs e else none
+/-- Write out what can only be said once the types are known. That a value containing records
+is valid becomes what their invariants say, and a predicate used at a type that contains
+records is written out, so that its quantifiers say which records are valid. Other types
+keep `Leafel.valid`, which means nothing for them: the generated statements must stay the same
+as the generic ones, up to unfolding definitions. -/
+partial def Pure.expand (recs : List CheckedRecord) (preds : List CheckedPredicate) : Pure → Pure
+  | valid e =>
+    let e := e.expand recs preds
+    if e.ty.vars.isEmpty && e.ty.hasRecord then (e.ty.validity recs e).getD (.bool true) else valid e
+  | holds p args =>
+    let args := args.map (expand recs preds)
+    match preds.find? (·.name == p) with
+    | some pd =>
+      let τ := (pd.params.zip args).foldl (init := []) fun τ ((_, t), a) => (t.unify τ a.ty).getD τ
+      let concrete (x : String) := match τ.lookup x with
+        | some t => t.vars.isEmpty && t.hasRecord
+        | none => false
+      if pd.types.any concrete then
+        ((pd.body.instTypes τ).subst ((pd.params.map (·.1)).zip args)).expand recs preds
+      else holds p args
+    | none => holds p args
+  | bin op a b => bin op (a.expand recs preds) (b.expand recs preds)
+  | list t es => list t (es.map (expand recs preds))
+  | not a => not (a.expand recs preds)
+  | neg a => neg (a.expand recs preds)
+  | length a => length (a.expand recs preds)
+  | value a => value (a.expand recs preds)
+  | ite c a b => ite (c.expand recs preds) (a.expand recs preds) (b.expand recs preds)
+  | cases xs a h t b => cases (xs.expand recs preds) (a.expand recs preds) h t (b.expand recs preds)
+  | app f t args pos => app (f.expand recs preds) t (args.map (expand recs preds)) pos
+  | forallTypes xs body => forallTypes xs (body.expand recs preds)
+  | quant all x over body =>
+    quant all x (match over with | .inl t => .inl t | .inr xs => .inr (xs.expand recs preds)) (body.expand recs preds)
+  | make r es => make r (es.map (expand recs preds))
+  | field e r f t => field (e.expand recs preds) r f t
+  | e => e
+
+private def Spec.expand (recs : List CheckedRecord) (preds : List CheckedPredicate) (s : Spec) : Spec := { s with
+  prop := s.prop.expand recs preds
+  duties := s.duties.map fun d => { d with prop := d.prop.expand recs preds } }
+
+/-- `Signature.instTypes`, then what that makes it possible to write out. -/
+def Signature.instExpand (recs : List CheckedRecord) (preds : List CheckedPredicate) (τ : Types) (sig : Signature) :
+    Signature :=
+  let sig := sig.instTypes τ
+  { sig with requires := sig.requires.map (·.expand recs preds), ensures := sig.ensures.map (·.expand recs preds) }
 
 inductive Callee where
   | routine (sig : Signature)
@@ -659,8 +709,8 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
     -- `y` is out of scope from here on, so something else may use the name.
     modify fun s => { s with used }
     expectTy body.pos .bool p
-    -- Only valid records count, as with the parameters of a routine.
-    let p := match over, t.visibleValidity (← get).records (.var y t) with
+    -- Only valid values count, as with the parameters of a routine.
+    let p := match over, t.validity (← get).records (.var y t) with
       | .inl _, some v => .bin (if all then .imp else .and) v p
       | _, _ => p
     return .quant all y over p
@@ -692,9 +742,6 @@ private partial def checkFunction (place : Place) (env : Env) (run : Bool) (τ :
   let τ ← bindTypes pos τ t (.routine g ty)
   if run && !sig.requires.isEmpty then
     err pos s!"`{g}` can't be an argument, because it has a `requires`: whatever calls it wouldn't know that"
-  if run then
-    if let some (x, t) := sig.params.find? fun (_, t) => (t.visibleValidity s.records (.var "x" t)).isSome then
-      err pos s!"`{g}` can't be an argument, because its parameter `{x}` has type {t.show}, which has an invariant: whatever calls it wouldn't know that"
   return (.routine g ty, τ)
 
 /-- Check the use of a function or a predicate. -/
@@ -706,7 +753,8 @@ private partial def checkApp (place : Place) (env : Env) (want : Option Ty) (pos
     return .app (.var g (.fn a b)) result (← checkArgs true (Ty.rigid params) params).1 pos
   if let some p := (← get).predicates.find? (·.name == f) then
     if place == .code then err pos s!"`{f}` is a predicate, so it can't be used in code"
-    return .holds f (← checkArgs false [] (p.params.map (·.2))).1
+    let s ← get
+    return (Pure.holds f (← checkArgs false [] (p.params.map (·.2))).1).expand s.records s.predicates
   match place with
   | .code => err pos s!"a quantifier can't call routines such as `{f}`, except in a contract"
   | .predicate =>
@@ -858,7 +906,9 @@ private partial def guardProp (scope : List Bound) (positive : Bool) (known : Li
     if partial_ then
       if let some p := (← get).predicates.find? (·.name == p) then
         let τ := (p.params.zip args).foldl (init := []) fun τ ((_, t), a) => (t.unify τ a.ty).getD τ
-        return ← guardProp scope positive known ((p.body.instTypes τ).subst ((p.params.map (·.1)).zip args))
+        let s ← get
+        return ← guardProp scope positive known
+          (((p.body.instTypes τ).subst ((p.params.map (·.1)).zip args)).expand s.records s.predicates)
     return place scope positive ((← guardValues scope known args).map (.holds p))
   | e => return place scope positive (← guardValue scope known e)
 
@@ -888,7 +938,9 @@ private partial def guardValue (scope : List Bound) (known : List Pure) (e : Pur
     let mut out := args.map fun args => Pure.app f t args pos
     let .routine f _ := f | return out
     let some sig := (← get).sigs.find? (·.name == f) | return out
-    let sig := sig.instFor args.val
+    let s ← get
+    let sig := sig.instExpand s.records s.predicates
+      ((sig.params.zip args.val).foldl (init := []) fun τ ((_, t), a) => (t.unify τ a.ty).getD τ)
     for (c, p) in sig.requires.flatMap (fun c => c.prop.conjuncts.map (c, ·)) do
       let p := p.subst ((sig.params.map (·.1)).zip args.val)
       if known.contains p then continue
@@ -982,7 +1034,8 @@ private partial def lower (env : Env) (want : Option Ty) (name : String) (e : Ex
     -- A routine can only call itself with the types it was given.
     let τ := if f == (← get).self then Ty.rigid sig.types else (want.bind (sig.result.unify [])).getD []
     lowerArgs env τ (args.zip (sig.params.map (·.2))) fun ps τ => do
-      let sig := sig.instTypes τ
+      let s ← get
+      let sig := sig.instExpand s.records s.predicates τ
       let x ← fresh name
       return .call pos x (.routine sig) ps (← k (.var x sig.result))
   | .letIn pos x v body => do
@@ -1107,6 +1160,18 @@ private partial def Core.resultTy : Core → Ty
 
 end
 
+/-- The routines that are arguments of others. -/
+partial def Core.passed : Core → List String
+  | .ret .. | .omitted .. => []
+  | .call _ _ _ args k => args.flatMap (·.routines) ++ k.passed
+  | .letIn _ _ k | .assert _ k | .make _ _ _ _ k => k.passed
+  | .ite _ a b | .cases _ a _ _ b | .join _ _ a b => a.passed ++ b.passed
+
+/-- Is the routine, passed as an argument, the same as a pure function? Only if every
+argument it can be given is valid. Otherwise it is correct only for some. -/
+def Signature.passedPure (recs : List CheckedRecord) (sig : Signature) : Bool :=
+  sig.params.all fun (_, t) => !t.hasRecord || (t.validity recs (.var "x" t)).isNone
+
 private partial def Core.calls (f : String) : Core → Bool
   | .ret .. | .omitted .. => false
   | .call _ _ (.routine sig) _ k => sig.name == f || k.calls f
@@ -1174,13 +1239,9 @@ private def checkRecord (r : Record) : M CheckedRecord := do
   return { name := r.name, fields, invariant, after := s.sigs.length }
 
 private def checkRoutine (module : String) (sigs : List Signature) (predicates : List CheckedPredicate)
-    (records : List CheckedRecord) (r : Routine) : Except SourceError CheckedRoutine := do
+    (records : List CheckedRecord) (bodies : List (String × Core)) (r : Routine) : Except SourceError CheckedRoutine := do
   let go : M CheckedRoutine := do
     checkNewName r.pos r.name
-    for (pos, x, t) in r.params do
-      let (args, result) := t.uncurry
-      if (result.visibleValidity records (.var "x" result)).isSome && args.any (!·.vars.isEmpty) then
-        err pos s!"`{x}` can't be a function from a type parameter to {result.show}, which has an invariant, yet"
     -- The routine's own name is off limits for variables: the code has to refer to it.
     modify fun s => { s with used := ["result", r.name] ++ sigs.map (·.name) }
     let outside := (← get).used
@@ -1201,6 +1262,14 @@ private def checkRoutine (module : String) (sigs : List Signature) (predicates :
     let laws ← r.satisfies.mapM (checkGoal [] · .law)
     modify fun s => { s with used }
     let body ← lowerTail env (some r.result) r.body
+    -- A law sees the body of every routine it names. That body is the same as a function only
+    -- if the routines it passes to others are.
+    let impure (b : Core) := b.passed.find? fun g => (sigs.find? (·.name == g)).any (!·.passedPure records)
+    for law in laws do
+      for f in (law.prop.routines ++ law.duties.flatMap (·.prop.routines)).eraseDups do
+        let passed := if f == r.name then impure body else (bodies.lookup f).bind impure
+        if let some g := passed then
+          err law.pos s!"a law can't name `{f}` yet: it sees the body of `{f}`, which passes `{g}` to another routine, and `{g}` takes a record with an invariant"
     return { sig, pos := r.pos, recursive := body.calls r.name, laws, body }
   (·.1) <$> go.run { sigs, predicates, records, module, self := r.name }
 
@@ -1211,7 +1280,8 @@ def checkFile (module : String) (ds : List Decl) : Except SourceError CheckedFil
     let state : State := { sigs, module, predicates := out.predicates, records := out.records }
     match d with
     | .routine r =>
-      out := { out with routines := out.routines ++ [← checkRoutine module sigs out.predicates out.records r] }
+      let bodies := out.routines.map fun r => (r.sig.name, r.body)
+      out := { out with routines := out.routines ++ [← checkRoutine module sigs out.predicates out.records bodies r] }
     | .predicate p =>
       let (p, _) ← (checkPredicate p).run state
       out := { out with predicates := out.predicates ++ [p] }

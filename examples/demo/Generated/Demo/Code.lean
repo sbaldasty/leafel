@@ -129,4 +129,10 @@ def width (rs : List Range) (i : Int) : Leafel.Run Int := do
   let r ← nth rs i
   pure (r.high - r.low)
 
+def wider (a : Range) (b : Range) : Leafel.Run Bool := do
+  pure (decide (a.high - a.low ≤ b.high - b.low))
+
+def widest (rs : List Range) : Leafel.Run Range := do
+  best wider rs
+
 end Demo

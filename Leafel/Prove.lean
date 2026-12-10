@@ -1,4 +1,5 @@
 import Lean
+import Leafel.Runtime
 
 /-! The proof automation behind `leafel prove`. These are ordinary tactics, so
 handwritten proofs can use them too. Nothing here has to be trusted. -/
@@ -11,6 +12,24 @@ grind_pattern Int.emod_nonneg => a % b
 grind_pattern List.length_pos_iff => l.length
 
 namespace Leafel
+
+/-- Every value of the type is valid: it has no records in it. -/
+class AllValid (α : Type) [Valid α] : Prop where
+  all : ∀ x : α, valid x
+
+instance : AllValid Int := ⟨fun _ => trivial⟩
+instance : AllValid Bool := ⟨fun _ => trivial⟩
+instance : AllValid String := ⟨fun _ => trivial⟩
+instance {α : Type} [Valid α] [AllValid α] : AllValid (List α) := ⟨fun _ x _ => AllValid.all x⟩
+instance {α β : Type} [Valid α] [Valid β] [AllValid β] : AllValid (α → β) := ⟨fun f x _ => AllValid.all (f x)⟩
+
+@[grind .] theorem valid_of_allValid {α : Type} [Valid α] [AllValid α] (x : α) : valid x := AllValid.all x
+-- A list is valid when its elements are, and a function when it takes valid arguments to
+-- valid results.
+@[grind =] theorem valid_list {α : Type} [Valid α] (xs : List α) : valid xs = ∀ x ∈ xs, valid x := rfl
+@[grind =] theorem valid_fun {α β : Type} [Valid α] [Valid β] (f : α → β) :
+    valid f = ∀ x, valid x → valid (f x) := rfl
+
 open Lean Meta Elab Tactic
 
 /-- Introduce everything. Variables keep the names they have in the theorem. Facts
