@@ -594,11 +594,8 @@ private partial def Core.resultTy : Core → Ty
 
 end
 
-private partial def Core.calls (f : String) : Core → Bool
-  | .ret .. | .omitted .. => false
-  | .call _ _ (.routine sig) _ k => sig.name == f || k.calls f
-  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .make _ _ _ _ _ k => k.calls f
-  | .ite _ a b | .cases _ a _ _ b | .join _ _ a b => a.calls f || b.calls f
+private def Core.calls (f : String) (c : Core) : Bool :=
+  c.steps.any fun | .call _ _ (.routine sig) _ _ => sig.name == f | _ => false
 
 private def checkNewName (pos : Pos) (x : String) : M Unit := do
   checkName pos x

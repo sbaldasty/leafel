@@ -76,11 +76,8 @@ private def Signature.validNames (gen : Gen) (sig : Signature) : List String :=
 def CheckedRoutine.equation (r : CheckedRoutine) : String :=
   s!"{r.sig.app.term 51} = {(r.body.value []).term 51}"
 
-partial def Core.callees : Core → List String
-  | .ret .. | .omitted .. => []
-  | .call _ _ (.routine sig) args k => sig.name :: args.flatMap (·.routines) ++ k.callees
-  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .make _ _ _ _ _ k => k.callees
-  | .ite _ a b | .cases _ a _ _ b | .join _ _ a b => a.callees ++ b.callees
+def Core.callees (c : Core) : List String :=
+  c.steps.flatMap fun | .call _ _ (.routine sig) args _ => sig.name :: args.flatMap (·.routines) | _ => []
 
 /-- The other routines that `r` calls, or passes to a routine that might. -/
 def CheckedRoutine.callees (r : CheckedRoutine) : List String :=
@@ -108,11 +105,8 @@ def Signature.functions (gen : Gen) (sig : Signature) : List String :=
   (sig.requires ++ sig.ensures).flatMap (·.functions) ++
     (sig.result :: sig.params.map (·.2)).flatMap (·.invariantRoutines gen)
 
-partial def Core.asserts : Core → List Spec
-  | .ret .. | .omitted .. => []
-  | .call _ _ _ _ k | .letIn _ _ k | .make _ _ _ _ _ k => k.asserts
-  | .assert p k => p :: k.asserts
-  | .ite _ a b | .cases _ a _ _ b | .join _ _ a b => a.asserts ++ b.asserts
+def Core.asserts (c : Core) : List Spec :=
+  c.steps.filterMap fun | .assert p _ => some p | _ => none
 
 /-- The routines named in `known` and `opened`, and those needed to say what is known about
 them, in order. The laws of `self` aren't known yet. -/

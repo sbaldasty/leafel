@@ -54,6 +54,17 @@ The generated output depends only on the source text, never on positions. A refa
 of the translator should leave the output for `examples/demo` and `tests/project`
 unchanged, byte for byte, so compare them before and after.
 
+## Adding to the language
+
+A new kind of `Pure` expression goes in `Pure.children` and `Pure.mapChildren`, which most
+traversals rely on. Those that match every case are `Pure.ty`, `Pure.term` and `Pure.prop`
+(in `Generate/Print`), `guardValue` (in `Guard`), and `Pure.instTypes` if it holds a type.
+
+A new kind of `Core` step goes in `Core.next`, which `Core.steps` and the traversals that
+collect something from every step rely on. `lower` and `lowerTail` (in `Check`) make the
+steps, and those that match every case are `Core.resultTy` (in `Check`), `Core.code`,
+`Core.value`, `Core.yields` and `walk`.
+
 ## Names in generated proofs
 
 Leafel identifiers can't contain `'`, so names with `'` never clash with source names.

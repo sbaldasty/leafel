@@ -82,21 +82,7 @@ partial def Pure.expand (recs : List CheckedRecord) (preds : List CheckedPredica
         ((pd.body.instTypes τ).subst ((pd.params.map (·.1)).zip args)).expand recs preds
       else holds p args
     | none => holds p args
-  | bin op a b => bin op (a.expand recs preds) (b.expand recs preds)
-  | list t es => list t (es.map (expand recs preds))
-  | not a => not (a.expand recs preds)
-  | neg a => neg (a.expand recs preds)
-  | length a => length (a.expand recs preds)
-  | value a => value (a.expand recs preds)
-  | ite c a b => ite (c.expand recs preds) (a.expand recs preds) (b.expand recs preds)
-  | cases xs a h t b => cases (xs.expand recs preds) (a.expand recs preds) h t (b.expand recs preds)
-  | app f t args pos => app (f.expand recs preds) t (args.map (expand recs preds)) pos
-  | forallTypes xs body => forallTypes xs (body.expand recs preds)
-  | quant all x over body =>
-    quant all x (match over with | .inl t => .inl t | .inr xs => .inr (xs.expand recs preds)) (body.expand recs preds)
-  | make r ts es => make r ts (es.map (expand recs preds))
-  | field e r f t => field (e.expand recs preds) r f t
-  | e => e
+  | e => e.mapChildren (expand recs preds)
 
 private def Spec.expand (recs : List CheckedRecord) (preds : List CheckedPredicate) (s : Spec) : Spec := { s with
   prop := s.prop.expand recs preds

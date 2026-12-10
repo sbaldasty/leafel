@@ -26,16 +26,13 @@ def Ty.invariantRoutines (gen : Gen) (t : Ty) : List String :=
   ((t.validity gen.records (.var "x" t)).map (·.routines)).getD []
 
 /-- The types of the values that the code of a routine works with. -/
-private partial def Core.tys : Core → List Ty
-  | .ret _ p => [p.ty]
-  | .omitted .. => []
-  | .call _ _ f _ k => (match f with | .routine sig => [sig.result] | .param _ _ t => [t] | _ => []) ++ k.tys
-  | .letIn _ p k => p.ty :: k.tys
-  | .assert _ k => k.tys
-  | .make _ _ r ts _ k => .record r ts :: k.tys
-  | .ite _ a b => a.tys ++ b.tys
-  | .cases xs a _ _ b => xs.ty :: a.tys ++ b.tys
-  | .join _ t a b => t :: a.tys ++ b.tys
+private def Core.tys (c : Core) : List Ty :=
+  c.steps.flatMap fun
+    | .ret _ p | .letIn _ p _ | .cases p .. => [p.ty]
+    | .call _ _ (.routine sig) _ _ => [sig.result]
+    | .call _ _ (.param _ _ t) _ _ | .join _ t _ _ => [t]
+    | .make _ _ r ts _ _ => [.record r ts]
+    | _ => []
 
 /-- The routines that the invariants of the values in a routine call. -/
 def CheckedRoutine.invariantRoutines (gen : Gen) (r : CheckedRoutine) : List String :=

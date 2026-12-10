@@ -92,6 +92,39 @@ inductive Pure where
   | valid (e : Pure)
   deriving Inhabited, BEq
 
+/-- The expressions directly inside this one, in order. -/
+def Pure.children : Pure → List Pure
+  | .list _ es | .holds _ es | .make _ _ es => es
+  | .bin _ a b => [a, b]
+  | .not a | .neg a | .length a | .value a | .forallTypes _ a | .field a .. | .valid a => [a]
+  | .ite c a b | .cases c a _ _ b => [c, a, b]
+  | .quant _ _ over body => (match over with | .inl _ => [] | .inr xs => [xs]) ++ [body]
+  | .app f _ args _ => f :: args
+  | _ => []
+
+/-- Apply `f` to each expression directly inside this one, and keep the rest. A traversal
+handles what is special to it, and leaves the other cases to this. -/
+def Pure.mapChildren (f : Pure → Pure) : Pure → Pure
+  | .list t es => .list t (es.map f)
+  | .bin op a b => .bin op (f a) (f b)
+  | .not a => .not (f a)
+  | .neg a => .neg (f a)
+  | .length a => .length (f a)
+  | .value a => .value (f a)
+  | .ite c a b => .ite (f c) (f a) (f b)
+  | .quant all x over body => .quant all x (match over with | .inl t => .inl t | .inr xs => .inr (f xs)) (f body)
+  | .cases xs a h t b => .cases (f xs) (f a) h t (f b)
+  | .app g t args pos => .app (f g) t (args.map f) pos
+  | .holds p args => .holds p (args.map f)
+  | .forallTypes xs body => .forallTypes xs (f body)
+  | .make r ts es => .make r ts (es.map f)
+  | .field e r n t => .field (f e) r n t
+  | .valid e => .valid (f e)
+  | e => e
+
+/-- This expression and every one inside it, each before those inside it. -/
+partial def Pure.subterms (e : Pure) : List Pure := e :: e.children.flatMap subterms
+
 partial def Pure.ty : Pure → Ty
   | var _ t | routine _ t | default t => t
   | int _ | neg _ | length _ => .int
@@ -109,44 +142,26 @@ partial def Pure.ty : Pure → Ty
     | .cons => b.ty
     | _ => .bool
 
-/-- Replace type parameters. -/
+/-- Replace type parameters. The cases are those that hold a type. -/
 partial def Pure.instTypes (τ : Types) : Pure → Pure
   | var x t => var x (t.inst τ)
   | routine f t => routine f (t.inst τ)
   | default t => default (t.inst τ)
-  | int n => int n
-  | bool b => bool b
-  | string s => string s
   | list t es => list (t.inst τ) (es.map (instTypes τ))
-  | bin op a b => bin op (a.instTypes τ) (b.instTypes τ)
-  | not a => not (a.instTypes τ)
-  | neg a => neg (a.instTypes τ)
-  | length a => length (a.instTypes τ)
-  | value a => value (a.instTypes τ)
-  | ite c a b => ite (c.instTypes τ) (a.instTypes τ) (b.instTypes τ)
-  | cases xs a h t b => cases (xs.instTypes τ) (a.instTypes τ) h t (b.instTypes τ)
   | app f t args pos => app (f.instTypes τ) (t.inst τ) (args.map (instTypes τ)) pos
-  | holds p args => holds p (args.map (instTypes τ))
   | forallTypes xs body => forallTypes xs (body.instTypes (τ.filter (!xs.contains ·.1)))
   | quant all x over body =>
     quant all x (match over with | .inl t => .inl (t.inst τ) | .inr xs => .inr (xs.instTypes τ)) (body.instTypes τ)
   | make r ts es => make r (ts.map (·.inst τ)) (es.map (instTypes τ))
   | field e r f t => field (e.instTypes τ) r f (t.inst τ)
-  | valid e => valid (e.instTypes τ)
+  | e => e.mapChildren (instTypes τ)
 
 partial def Pure.mentions (x : String) : Pure → Bool
   | var y _ | routine y _ => x == y
-  | int _ | bool _ | string _ | default _ => false
-  | list _ es => es.any (mentions x)
-  | bin _ a b => a.mentions x || b.mentions x
-  | not a | neg a | length a | value a => a.mentions x
-  | ite c a b => c.mentions x || a.mentions x || b.mentions x
   | quant _ y over body =>
     (match over with | .inl _ => false | .inr xs => xs.mentions x) || (x != y && body.mentions x)
   | cases xs a h t b => xs.mentions x || a.mentions x || (x != h && x != t && b.mentions x)
-  | app f _ args _ => f.mentions x || args.any (mentions x)
-  | holds _ args | make _ _ args => args.any (mentions x)
-  | forallTypes _ body | field body .. | valid body => body.mentions x
+  | e => e.children.any (mentions x)
 
 /-- Does this compare values of a type that might not have a test for equality? Comparing a
 list with `[]` doesn't need one. -/
@@ -158,40 +173,17 @@ def Pure.needsEquality (op : Op) (a b : Pure) : Bool :=
 
 /-- Can Lean decide whether this is true? -/
 partial def Pure.decidable : Pure → Bool
-  | .var .. | .routine .. | .int _ | .bool _ | .string _ | .default _ => true
-  | .list _ es | .app _ _ es _ | .make _ _ es => es.all decidable
   | .bin op a b => a.decidable && b.decidable && !Pure.needsEquality op a b
-  | .not a | .neg a | .length a | .value a | .field a .. => a.decidable
-  | .valid _ => false
-  | .ite c a b => c.decidable && a.decidable && b.decidable
-  | .cases xs a _ _ b => xs.decidable && a.decidable && b.decidable
-  | .quant _ _ (.inl _) _ | .holds .. | .forallTypes .. => false
-  | .quant _ _ (.inr xs) body => xs.decidable && body.decidable
+  | .valid _ | .quant _ _ (.inl _) _ | .holds .. | .forallTypes .. => false
+  | e => e.children.all decidable
 
 /-- The routines that are mentioned, whether or not they are called. -/
-partial def Pure.routines : Pure → List String
-  | routine f _ => [f]
-  | var .. | int _ | bool _ | string _ | default _ => []
-  | list _ es | holds _ es | make _ _ es => es.flatMap routines
-  | forallTypes _ body | field body .. | valid body => body.routines
-  | app f _ args _ => f.routines ++ args.flatMap routines
-  | bin _ a b => a.routines ++ b.routines
-  | not a | neg a | length a | value a => a.routines
-  | ite c a b => c.routines ++ a.routines ++ b.routines
-  | cases xs a _ _ b => xs.routines ++ a.routines ++ b.routines
-  | quant _ _ over body => (match over with | .inl _ => [] | .inr xs => xs.routines) ++ body.routines
+def Pure.routines (e : Pure) : List String :=
+  e.subterms.filterMap fun | routine f _ => some f | _ => none
 
 /-- The variables that are called as functions. -/
-partial def Pure.calledVars : Pure → List String
-  | app f _ args _ => (match f with | var g _ => [g] | _ => []) ++ args.flatMap calledVars
-  | routine .. | var .. | int _ | bool _ | string _ | default _ => []
-  | list _ es | holds _ es | make _ _ es => es.flatMap calledVars
-  | forallTypes _ body | field body .. | valid body => body.calledVars
-  | bin _ a b => a.calledVars ++ b.calledVars
-  | not a | neg a | length a | value a => a.calledVars
-  | ite c a b => c.calledVars ++ a.calledVars ++ b.calledVars
-  | cases xs a _ _ b => xs.calledVars ++ a.calledVars ++ b.calledVars
-  | quant _ _ over body => (match over with | .inl _ => [] | .inr xs => xs.calledVars) ++ body.calledVars
+def Pure.calledVars (e : Pure) : List String :=
+  e.subterms.filterMap fun | app (var g _) .. => some g | _ => none
 
 /-- Does this depend on a routine, or on what a function returns? -/
 def Pure.calls (p : Pure) : Bool := !p.routines.isEmpty || !p.calledVars.isEmpty
@@ -202,23 +194,7 @@ def Pure.testable (p : Pure) : Bool := p.decidable && !p.calls
 /-- Rename the routines. -/
 partial def Pure.renameRoutines (ρ : String → String) : Pure → Pure
   | routine f t => routine (ρ f) t
-  | app f t args pos => app (f.renameRoutines ρ) t (args.map (renameRoutines ρ)) pos
-  | list t es => list t (es.map (renameRoutines ρ))
-  | holds p args => holds p (args.map (renameRoutines ρ))
-  | forallTypes xs body => forallTypes xs (body.renameRoutines ρ)
-  | bin op a b => bin op (a.renameRoutines ρ) (b.renameRoutines ρ)
-  | not a => not (a.renameRoutines ρ)
-  | neg a => neg (a.renameRoutines ρ)
-  | length a => length (a.renameRoutines ρ)
-  | value a => value (a.renameRoutines ρ)
-  | ite c a b => ite (c.renameRoutines ρ) (a.renameRoutines ρ) (b.renameRoutines ρ)
-  | cases xs a h t b => cases (xs.renameRoutines ρ) (a.renameRoutines ρ) h t (b.renameRoutines ρ)
-  | quant all x over body =>
-    quant all x (match over with | .inl t => .inl t | .inr xs => .inr (xs.renameRoutines ρ)) (body.renameRoutines ρ)
-  | make r ts es => make r ts (es.map (renameRoutines ρ))
-  | field e r f t => field (e.renameRoutines ρ) r f t
-  | valid e => valid (e.renameRoutines ρ)
-  | e => e
+  | e => e.mapChildren (renameRoutines ρ)
 
 /-- Replace variables, renaming bound variables that would capture. -/
 partial def Pure.subst (σ : List (String × Pure)) : Pure → Pure
@@ -226,19 +202,6 @@ partial def Pure.subst (σ : List (String × Pure)) : Pure → Pure
     | some (var y t) => var y t
     | some e => if e.ty == .bool then value e else e
     | none => var x t
-  | value a => value (a.subst σ)
-  | list t es => list t (es.map (subst σ))
-  | bin op a b => bin op (a.subst σ) (b.subst σ)
-  | not a => not (a.subst σ)
-  | neg a => neg (a.subst σ)
-  | length a => length (a.subst σ)
-  | ite c a b => ite (c.subst σ) (a.subst σ) (b.subst σ)
-  | app f t args pos => app (f.subst σ) t (args.map (subst σ)) pos
-  | holds p args => holds p (args.map (subst σ))
-  | forallTypes xs body => forallTypes xs (body.subst σ)
-  | make r ts es => make r ts (es.map (subst σ))
-  | field e r f t => field (e.subst σ) r f t
-  | valid e => valid (e.subst σ)
   | cases xs a h t b =>
     let elemTy := match xs.ty with | .list t => t | t => t
     let h' := fresh [h, t] [] b h
@@ -251,7 +214,7 @@ partial def Pure.subst (σ : List (String × Pure)) : Pure → Pure
     let y := fresh [x] [] body x
     let over := match over with | .inl t => .inl t | .inr xs => .inr (xs.subst σ)
     quant all y over (body.subst ((x, var y elemTy) :: σ))
-  | e => e
+  | e => e.mapChildren (subst σ)
 where
   /-- A name based on `y` for a variable bound in `body`, where the variables in `bound`
   are being renamed and the names in `taken` can't be used. -/
@@ -409,11 +372,18 @@ partial def Pure.conjuncts : Pure → List Pure
   | .bin .and a b => a.conjuncts ++ b.conjuncts
   | p => [p]
 
-/-- The routines that are arguments of others. -/
-partial def Core.passed : Core → List String
+/-- What comes after this step: the rest of the body, or one for each branch. -/
+def Core.next : Core → List Core
   | .ret .. | .omitted .. => []
-  | .call _ _ _ args k => args.flatMap (·.routines) ++ k.passed
-  | .letIn _ _ k | .assert _ k | .make _ _ _ _ _ k => k.passed
-  | .ite _ a b | .cases _ a _ _ b | .join _ _ a b => a.passed ++ b.passed
+  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .make _ _ _ _ _ k => [k]
+  | .ite _ a b | .cases _ a _ _ b | .join _ _ a b => [a, b]
+
+/-- Every step of the body, each before those that come after it. A traversal that collects
+something from each step can look at these one at a time. -/
+partial def Core.steps (c : Core) : List Core := c :: c.next.flatMap steps
+
+/-- The routines that are arguments of others. -/
+def Core.passed (c : Core) : List String :=
+  c.steps.flatMap fun | .call _ _ _ args _ => args.flatMap (·.routines) | _ => []
 
 end Leafel
