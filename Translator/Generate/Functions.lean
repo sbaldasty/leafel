@@ -40,12 +40,19 @@ def paramNames (sig : Signature) : List String := sig.params.map (·.1)
 def Signature.app (sig : Signature) : Pure :=
   .app (.routine sig.name sig.ty) sig.result (sig.params.map fun (x, t) => .var x t)
 
+/-- Names for the arguments of a function of type `t`: `x'1`, `x'2`, ... -/
+def argNames (t : Ty) : List String := (List.range t.uncurry.1.length).map fun i => s!"x'{i + 1}"
+
+/-- The pure version of the function `f` of type `t`, as code sees it. -/
+def pureVersion (f : String) (t : Ty) : String :=
+  let ys := argNames t
+  s!"(fun {" ".intercalate ys} => pure ({applied f ys}))"
+
 /-- The code of a routine, applied to its parameters. In theorems a function is an ordinary
 one, so the code is given a version of it that always returns. -/
 def Signature.run (gen : Gen) (sig : Signature) : String :=
   applied s!"{gen.module}.{sig.name}" <| sig.params.map fun (x, t) =>
-    let ys := t.uncurry.1.zipIdx 1 |>.map fun (_, i) => s!"x'{i}"
-    if ys.isEmpty then x else s!"(fun {" ".intercalate ys} => pure ({applied x ys}))"
+    if t matches .fn .. then pureVersion x t else x
 
 /-- In the theorems, a routine is a variable named after its routine. Here it is the
 function that the code computes. -/
@@ -195,7 +202,7 @@ def Signature.functionParams (sig : Signature) : List (String × Ty) :=
 /-- The parameters of a function of type `t`, named, and whether the function that is given
 for it has to agree with the pure one there: where the argument is valid, if it can be invalid. -/
 def agreeOn (gen : Gen) (t : Ty) : List (String × Ty × Option Pure) :=
-  t.uncurry.1.zipIdx.map fun (p, i) => (s!"x'{i + 1}", p, p.validity gen.records (.var s!"x'{i + 1}" p))
+  (argNames t).zip t.uncurry.1 |>.map fun (x, p) => (x, p, p.validity gen.records (.var x p))
 
 /-- `f'`, which the code of a routine is given for its parameter `f` of type `t`, agrees
 with `f` on valid arguments. -/
@@ -205,11 +212,6 @@ def agreement (gen : Gen) (f : String) (t : Ty) : String :=
     s!"∀ {x} : {p.lean}," ++ (match v with | some v => s!" {(v.real gen).prop 26} →" | none => "")
   " ".intercalate (pre ++ [s!"{applied s!"{f}'" (xs.map (·.1))} = pure ({applied f (xs.map (·.1))})"])
 
-/-- The pure version of the function `f` of type `t`, as code sees it. -/
-private def pureVersion (f : String) (t : Ty) : String :=
-  let ys := t.uncurry.1.zipIdx.map fun (_, i) => s!"x'{i + 1}"
-  s!"(fun {" ".intercalate ys} => pure ({applied f ys}))"
-
 /-- The code of a routine, given functions for its parameters that may fail. -/
 private def Signature.runWith (gen : Gen) (sig : Signature) : String :=
   applied s!"{gen.module}.{sig.name}" (sig.params.map fun (x, t) => if t matches .fn .. then s!"{x}'" else x)
@@ -218,6 +220,19 @@ private def Signature.runWith (gen : Gen) (sig : Signature) : String :=
 def Signature.returns (gen : Gen) (sig : Signature) (post : String) : String :=
   if sig.higherOrder then s!"Leafel.ReturnsBoth ({sig.runWith gen}) ({sig.run gen}) fun result => {post}"
   else s!"Leafel.Returns ({sig.run gen}) fun result => {post}"
+
+/-- For the routine `g`, passed where a function of type `gty` is wanted: its signature, the
+types its type parameters stand for, and proofs that its arguments are valid, where they can
+be invalid. `proofs` has those that are known, by argument; the rest are trivial. -/
+def Gen.passed (gen : Gen) (g : String) (gty : Ty) (proofs : List (Nat × String)) :
+    Signature × List String × List String :=
+  let gsig := (gen.routine g).sig
+  let τ := (gsig.ty.unify [] gty).getD []
+  let types := gsig.typeNames.map fun x => paren true ((τ.lookup x).getD (.var x)).lean
+  let ips := gty.uncurry.1
+  let valid := gsig.params.zipIdx.filterMap fun ((_, t), i) =>
+    if gen.canBeInvalid t then some ((proofs.lookup i).getD (trivialProof gen (ips.getD i .int))) else none
+  (gsig, types, valid)
 
 /-- The function to give for a parameter of type `declared` of the routine called, in place of
 `a`, and the proof that it agrees with the pure one. With `pure_`, a parameter of the caller
@@ -236,23 +251,25 @@ def functionArg (gen : Gen) (declared : Ty) (a : Pure) (pure_ : Bool) : String �
     (s!"{f}'", proof (applied s!"a'{f}" (ours.zipIdx.flatMap fun ((x, t, v), i) =>
       x :: if v.isSome then [validArg i t] else [])))
   | .routine g gty =>
-    let gsig := (gen.routine g).sig
-    let τ := (gsig.ty.unify [] gty).getD []
-    let types := gsig.typeNames.map fun x => paren true ((τ.lookup x).getD (.var x)).lean
-    let ips := gty.uncurry.1
-    let valid := gsig.params.zipIdx.filterMap fun ((_, t), i) =>
-      (t.validity gen.records (.var "x" t)).map fun _ => validArg i (ips.getD i .int)
+    let (_, types, valid) := gen.passed g gty ws
     (s!"{gen.module}.{g}", proof s!"({applied s!"e'{g}" (types ++ theirs.map (·.1) ++ valid)}).1")
   | _ => ("_", "(by assumption)")
 
-/-- What a fact about all calls to the function is about: its types, its parameters, and its
-`requires`. `binders` names them in a `fun`, and `given` applies a fact to them. -/
+/-- What a fact about all calls to the function is about, after its types: its parameters, that
+they are valid, and its `requires`. -/
+private def Subject.callParts (gen : Gen) (s : Subject) : List String :=
+  paramNames s.routine.sig ++ s.routine.sig.validNames gen ++
+    (s.routine.sig.requires.zipIdx 1).map fun (_, i) => s!"h'{i}"
+
+/-- Introduce type parameters, each with its `Nonempty` and `Leafel.Valid` instances. -/
+def typeIntros (types : List String) : List String := types.flatMap ([·, "_", "_"])
+
+/-- Name what a fact about all calls to the function is about, in a `fun`. -/
 def Subject.binders (gen : Gen) (s : Subject) : List String :=
-  s.routine.sig.typeNames.flatMap ([·, "_", "_"]) ++ paramNames s.routine.sig ++ s.routine.sig.validNames gen ++
-    (s.routine.sig.requires.zipIdx 1).map fun (_, i) => s!"h'{i}"
+  typeIntros s.routine.sig.typeNames ++ s.callParts gen
+/-- Apply a fact about all calls to the function to what `binders` names. -/
 def Subject.given (gen : Gen) (s : Subject) : List String :=
-  s.routine.sig.typeNames ++ paramNames s.routine.sig ++ s.routine.sig.validNames gen ++
-    (s.routine.sig.requires.zipIdx 1).map fun (_, i) => s!"h'{i}"
+  s.routine.sig.typeNames ++ s.callParts gen
 
 /-- What `c'f` says of the function, or `k'f`. A routine that takes functions is given
 the pure ones. -/
@@ -294,7 +311,7 @@ def Subject.establish (gen : Gen) (s : Subject) : Array String :=
     #[s!"have p'{f} : {generic}{at_ s!"{gen.module}.{f}"} = fun {xs} => pure ({at_ s!"{gen.module}.{f}.Value"} {xs}) := by",
       -- Any meaning of validity will do, and with this one every value is valid.
       let trivial := String.join (types.map fun x => s!"letI : Leafel.Valid {x} := Leafel.Valid.trivial {x}; ")
-      let valid := (sig.params.filter fun (_, t) => (t.validity gen.records (.var "x" t)).isSome).map fun (_, t) => trivialProof gen t
+      let valid := (sig.params.filter (gen.canBeInvalid ·.2)).map fun (_, t) => trivialProof gen t
       s!"  {if types.isEmpty then "" else s!"{applied "intro" (types.flatMap ([·, "_"]))}; "}{trivial}funext {xs}; exact ({applied s!"e'{f}" (types ++ paramNames sig ++ valid)}).1"]) ++
   (if !s.open_ then #[] else if s.computes then
     #[s!"have b'{f} : {sig.always gen (which := real) fun app => s!"{(real app).term 51} = {value.term 51}"} :=",
@@ -302,7 +319,7 @@ def Subject.establish (gen : Gen) (s : Subject) : Array String :=
   else
     let params := premises (types.map .type ++ sig.params.map fun (x, t) => .var x t)
     #[s!"have y'{f} : {" ".intercalate params} Leafel.Yields ({self}) {value.term 1024} := by",
-      s!"  {applied "intro" (types.flatMap ([·, "_", "_"]) ++ paramNames sig)}",
+      s!"  {applied "intro" (typeIntros types ++ paramNames sig)}",
       s!"  unfold {gen.module}.{f}"] ++ indent (s.routine.body.yields gen []) ++
     #[s!"have b'{f} : {sig.always gen (which := real) fun app => s!"{(real app).term 51} = {value.term 51}"} :=",
       s!"  fun {" ".intercalate (s.binders gen)} => {applied s!"y'{f}" (types ++ paramNames sig)} _ ({applied s!"e'{f}" (s.given gen)}).1"]) ++

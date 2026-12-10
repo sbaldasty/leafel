@@ -46,10 +46,8 @@ private def Known.validityOf (known : Array Known) (x : String) : Option String 
 /-- A proof that the function `a` takes valid arguments to valid results, for a parameter
 whose type was declared `declared`. -/
 private def functionValidity (gen : Gen) (known : Array Known) (declared : Ty) (a : Pure) : String :=
-  let relevant (t : Ty) := (t.validity gen.records (.var "x" t)).isSome
-  let (dps, _) := declared.uncurry
   let (ips, ir) := a.ty.uncurry
-  let xs := (List.range dps.length).map fun i => s!"x'{i + 1}"
+  let xs := argNames declared
   let hs := (premised gen declared).zipIdx.filterMap fun (p, i) => if p then some (i, s!"w'{i + 1}") else none
   let body := match a with
     | .var f ft =>
@@ -58,13 +56,9 @@ private def functionValidity (gen : Gen) (known : Array Known) (declared : Ty) (
           s!"x'{pi.2 + 1}" :: if pi.1 then [(hs.lookup pi.2).getD (trivialProof gen (ips.getD pi.2 .int))] else [])
       | none => trivialProof gen ir
     | .routine g gty =>
-      let gsig := (gen.routine g).sig
-      let τ := (gsig.ty.unify [] gty).getD []
-      let types := gsig.typeNames.map fun x => paren true ((τ.lookup x).getD (.var x)).lean
-      let valid := gsig.params.zipIdx.filterMap fun (pt : (String × Ty) × Nat) =>
-        if !relevant pt.1.2 then none else some ((hs.lookup pt.2).getD (trivialProof gen (ips.getD pt.2 .int)))
+      let (gsig, types, valid) := gen.passed g gty hs
       let h := s!"(Leafel.Yields.value.returns ({applied s!"c'{g}" (types ++ xs ++ valid)}))"
-      if relevant gsig.result then s!"{h}.2{if gsig.ensures.isEmpty then "" else ".1"}" else trivialProof gen ir
+      if gen.canBeInvalid gsig.result then s!"{h}.2{if gsig.ensures.isEmpty then "" else ".1"}" else trivialProof gen ir
     | _ => "(by assumption)"
   let binders := xs.zipIdx.flatMap fun (x, i) => x :: ((hs.lookup i).toList)
   s!"(fun {" ".intercalate binders} => {body})"
@@ -140,7 +134,7 @@ private partial def walk (gen : Gen) (r : CheckedRoutine) (known : Array Known) 
     let ty := Ty.record rec_ ts
     let h ← freshFact (equation x (.make rec_ ts args))
     let fields := (rd.fields.zip args).filterMap fun ((_, t), a) =>
-      if (t.validity gen.records (.var "x" t)).isSome then some (validProof gen known a) else none
+      if gen.canBeInvalid t then some (validProof gen known a) else none
     let (steps, valid) ← match ty.validity gen.records (.var x ty) with
       | some v =>
         let hv ← freshValidity x v
@@ -160,7 +154,7 @@ private partial def walk (gen : Gen) (r : CheckedRoutine) (known : Array Known) 
     -- The arguments are valid, as far as the routine's declared types say anything.
     let declared := (gen.routine sig.name).sig
     let valid := (declared.params.zip args).filterMap fun ((_, t), a) =>
-      if (t.validity gen.records (.var "x" t)).isNone then none
+      if !gen.canBeInvalid t then none
       else if t matches .fn .. then some (functionValidity gen known t a)
       else some (validProof gen known a)
     proofs := valid ++ proofs
@@ -180,7 +174,7 @@ private partial def walk (gen : Gen) (r : CheckedRoutine) (known : Array Known) 
     let mut facts ← sig.ensures.mapM fun p => freshFact ((p.prop.subst σ).prop 26)
     let mut slots := facts.map (·.name)
     -- The result is valid, if the routine as declared says so.
-    if (declared.result.validity gen.records (.var "x" declared.result)).isSome then
+    if gen.canBeInvalid declared.result then
       match sig.result.validity gen.records (.var x sig.result) with
       | some v =>
         let h ← freshValidity x v
@@ -296,7 +290,7 @@ def CheckedRoutine.prove (gen : Gen) (r : CheckedRoutine)
   let post := if computes then r.computed gen else postcondition gen sig
   let ss := r.subjects gen
   let setup := ss.toArray.flatMap (·.establish gen) ++
-    if sig.types.isEmpty then #[] else #[applied "intro" (sig.typeNames.flatMap ([·, "_", "_"]))]
+    if sig.types.isEmpty then #[] else #[applied "intro" (typeIntros sig.typeNames)]
   let self := s!"{gen.module}.{sig.name}"
   let go : G (Array String) := do
     let valid ← (sig.paramValidity gen).mapM fun (x, v) => freshValidity x v
@@ -306,7 +300,7 @@ def CheckedRoutine.prove (gen : Gen) (r : CheckedRoutine)
       let proofs ← sig.ensures.mapM fun q =>
         oblige r q.name .ensures q.pos s!"`{sig.name}` ensures `{q.text}`" pos "this result" known
           (q.prop.subst [("result", p)]).prop
-      let valid := if (sig.result.validity gen.records p).isSome then [validProof gen known p] else []
+      let valid := if gen.canBeInvalid sig.result then [validProof gen known p] else []
       if computes then
         return #[s!"exact ⟨{computedProof known}, {tuple (valid ++ proofs)}⟩"]
       return #[s!"exact {tuple (valid ++ proofs)}"]

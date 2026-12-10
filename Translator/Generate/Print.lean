@@ -16,6 +16,9 @@ def Gen.record (gen : Gen) (r : String) : CheckedRecord :=
   | some rd => rd
   | none => panic! s!"there is no record named {r}"
 
+/-- Can a value of this type be invalid? -/
+def Gen.canBeInvalid (gen : Gen) (t : Ty) : Bool := t.canBeInvalid gen.records
+
 /-- The routine named `f`. The checker has made sure that there is one. -/
 def Gen.routine (gen : Gen) (f : String) : CheckedRoutine :=
   match gen.routines.find? (·.sig.name == f) with

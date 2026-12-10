@@ -51,7 +51,7 @@ def validLambda (gen : Gen) (t : Ty) : String :=
 valid result: all of them, as `Leafel.Valid` has it, unless the type has records in it and
 validity is written out. Then only those that can be invalid. -/
 def premised (gen : Gen) (t : Ty) : List Bool :=
-  t.uncurry.1.map fun p => !t.hasRecord || (p.validity gen.records (.var "x" p)).isSome
+  t.uncurry.1.map fun p => !t.hasRecord || gen.canBeInvalid p
 
 /-- A proof that a value of type `t` is valid where there is nothing to it, or where every
 type parameter means `Leafel.Valid.trivial`. -/
@@ -66,7 +66,7 @@ partial def trivialProof (gen : Gen) : Ty → String
   | .record r args =>
     let rd := gen.record r
     let parts := rd.fields.filterMap fun (_, t) =>
-      if (t.validity gen.records (.var "x" t)).isNone then none else some (trivialProof gen (t.inst (rd.types.zip args)))
+      if !gen.canBeInvalid t then none else some (trivialProof gen (t.inst (rd.types.zip args)))
     match parts with
     | [] => "trivial"
     | [p] => p
@@ -83,12 +83,12 @@ partial def validProof (gen : Gen) (known : Array Known) (e : Pure) : String :=
   let lam := validLambda gen
   let vp := validProof gen known
   let elem := match e.ty with | .list t => t | t => t
-  if (e.ty.validity gen.records e).isNone then trivialProof gen e.ty else
+  if !gen.canBeInvalid e.ty then trivialProof gen e.ty else
   match e with
   | .var x _ => (known.findSome? fun | .validity y n .. => if x == y then some n else none | _ => none).getD "(by assumption)"
   | .field a r f _ =>
     let rd := gen.record r
-    let fields := rd.fields.filter fun (_, t) => (t.validity gen.records (.var "x" t)).isSome
+    let fields := rd.fields.filter fun (_, t) => gen.canBeInvalid t
     part (vp a) (fields.findIdx (·.1 == f)) (fields.length + rd.invariant.length)
   | .list _ es =>
     es.foldr (init := s!"(Leafel.valid_nil (P := {lam elem}))") fun e rest =>

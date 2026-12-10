@@ -108,9 +108,13 @@ def Signature.instExpand (recs : List CheckedRecord) (preds : List CheckedPredic
   let sig := sig.instTypes τ
   { sig with requires := sig.requires.map (·.expand recs preds), ensures := sig.ensures.map (·.expand recs preds) }
 
+/-- Can a value of this type be invalid? Then theorems assume that values of it are valid,
+and the proofs show it. -/
+def Ty.canBeInvalid (recs : List CheckedRecord) (t : Ty) : Bool := (t.validity recs (.var "x" t)).isSome
+
 /-- Is the routine, passed as an argument, the same as a pure function? Only if every
 argument it can be given is valid. Otherwise it is correct only for some. -/
 def Signature.passedPure (recs : List CheckedRecord) (sig : Signature) : Bool :=
-  sig.params.all fun (_, t) => !t.hasRecord || (t.validity recs (.var "x" t)).isNone
+  sig.params.all fun (_, t) => !t.hasRecord || !t.canBeInvalid recs
 
 end Leafel
