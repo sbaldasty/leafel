@@ -145,65 +145,12 @@ private partial def walk (gen : Gen) (r : CheckedRoutine) (known : Array Known) 
     return #["returns_let", s!"intro {x} {h.name}"] ++ steps ++
       (← walk (known ++ #[.var x ty, h, .defines h.name] ++ valid) k done)
   | .call pos x (.routine sig) args k =>
-    let σ := (sig.params.map (·.1)).zip args
-    let note := s!"the call to `{sig.name}`"
-    let mut proofs := []
-    for p in sig.requires do
-      proofs := proofs ++ [← oblige r s!"calls_{sig.name}.{p.name}" .requires pos
-        s!"`{r.sig.name}` calls `{sig.name}`, which requires `{p.text}`" pos note known (p.prop.subst σ).prop]
-    -- The arguments are valid, as far as the routine's declared types say anything.
     let declared := (gen.routine sig.name).sig
-    let valid := (declared.params.zip args).filterMap fun ((_, t), a) =>
-      if !gen.canBeInvalid t then none
-      else if t matches .fn .. then some (functionValidity gen known t a)
-      else some (validProof gen known a)
-    proofs := valid ++ proofs
-    let value := (Callee.routine sig).value args
-    let passed := args
-    let args := args.map fun a => (a.real gen).term 1024
-    let mut callee := applied s!"c'{sig.name}" (sig.types.map Ty.showArg)
-    if sig.name == r.sig.name then
-      let smaller ← oblige r "terminates" .terminates r.pos
-        s!"`{sig.name}` terminates: some measure of its arguments gets smaller whenever it calls itself"
-        pos note known (measured := true)
-        s!"{applied "measure" (passed.map (·.term 1024))} < {applied "measure" (paramNames r.sig)}"
-      callee := "ih'"
-      proofs := s!"(Leafel.measure_step {smaller} k'lt)" :: proofs
-    let mut call := s!"({applied callee (args ++ proofs)})"
-    let σ := ("result", Pure.var x sig.result) :: σ
-    let mut facts ← sig.ensures.mapM fun p => freshFact ((p.prop.subst σ).prop 26)
-    let mut slots := facts.map (·.name)
-    -- The result is valid, if the routine as declared says so.
-    if gen.canBeInvalid declared.result then
-      match sig.result.validity gen.records (.var x sig.result) with
-      | some v =>
-        let h ← freshValidity x v
-        facts := h :: facts
-        slots := h.name :: slots
-      | none => slots := "_" :: slots
-    -- A proof of what a routine computes knows what it computes itself, for each call.
-    if computes && sig.name == r.sig.name then slots := "_" :: if slots.isEmpty then ["_"] else slots
-    let mut pattern := if slots.isEmpty then "_" else tuple slots
+    let (callee, proofs) ← callProofs known pos sig declared args
     -- Whether the theorems know the routine as a function, and so what its result is.
     let subject := (← read).any (·.name == sig.name)
-    let mut defined := #[]
-    if subject || computes then
-      let h ← freshFact (equation x value)
-      pattern := tuple (h.name :: if slots.isEmpty then ["_"] else slots)
-      if subject then facts := h :: facts
-      defined := #[Known.defines h.name]
-    let subject := subject || computes
-    if declared.higherOrder then
-      -- The routine is given functions that agree with pure ones, and computes the same as with those.
-      let fns := (declared.params.zip passed).filter (·.1.2 matches .fn ..)
-      let given (pure_ : Bool) := s!"({applied callee (args ++ proofs ++ fns.flatMap fun ((_, t), a) =>
-        let (f, h) := functionArg gen t a pure_; [f, h])})"
-      call := if both then s!"(Leafel.ReturnsBoth.{if subject then "transValue" else "trans"} {given false} {given true})"
-        else s!"(Leafel.ReturnsBoth.{if subject then "valueFst" else "fst"} {given false})"
-    else
-      if subject then call := s!"(Leafel.Returns.value {call})"
-      if both then call := s!"(Leafel.ReturnsBoth.of {call})"
-    after x call pattern (known ++ #[.var x sig.result] ++ facts ++ defined) k
+    let (pattern, learned) ← callResult x sig declared args subject
+    after x (callTerm declared callee args proofs (subject || computes)) pattern (known ++ learned) k
   | .call _ x (.param f t result) args k =>
     let h ← freshFact (equation x (.app (.var f t) result args))
     let (steps, valid) ← match result.validity gen.records (.var x result), Known.validityOf known f with
@@ -226,6 +173,70 @@ private partial def walk (gen : Gen) (r : CheckedRoutine) (known : Array Known) 
     let call := s!"(Leafel.{name}_returns {proof})"
     after x (if both then s!"(Leafel.ReturnsBoth.of {call})" else call) h.name (known ++ #[.var x .int, h, .defines h.name]) k
 where
+  /-- What a call to the routine `sig` (declared as `declared`) needs: the theorem about the
+  routine to apply, and proofs that its arguments are valid, that they meet its `requires`,
+  and, for a call to itself, that the measure gets smaller. -/
+  callProofs (known : Array Known) (pos : Pos) (sig declared : Signature) (args : List Pure) :
+      G (String × List String) := do
+    let σ := (sig.params.map (·.1)).zip args
+    let note := s!"the call to `{sig.name}`"
+    let requires ← sig.requires.mapM fun p => oblige r s!"calls_{sig.name}.{p.name}" .requires pos
+      s!"`{r.sig.name}` calls `{sig.name}`, which requires `{p.text}`" pos note known (p.prop.subst σ).prop
+    -- The arguments are valid, as far as the routine's declared types say anything.
+    let valid := (declared.params.zip args).filterMap fun ((_, t), a) =>
+      if !gen.canBeInvalid t then none
+      else if t matches .fn .. then some (functionValidity gen known t a)
+      else some (validProof gen known a)
+    if sig.name != r.sig.name then
+      return (applied s!"c'{sig.name}" (sig.types.map Ty.showArg), valid ++ requires)
+    let smaller ← oblige r "terminates" .terminates r.pos
+      s!"`{sig.name}` terminates: some measure of its arguments gets smaller whenever it calls itself"
+      pos note known (measured := true)
+      s!"{applied "measure" (args.map (·.term 1024))} < {applied "measure" (paramNames r.sig)}"
+    return ("ih'", s!"(Leafel.measure_step {smaller} k'lt)" :: valid ++ requires)
+  /-- What a call that binds `x` to the result of `sig` tells: a pattern that takes apart what
+  the theorem about the routine gives, and what is then known. `subject` says whether the
+  theorems know the routine as a function. -/
+  callResult (x : String) (sig declared : Signature) (args : List Pure)
+      (subject : Bool) : G (String × Array Known) := do
+    let σ := ("result", Pure.var x sig.result) :: (sig.params.map (·.1)).zip args
+    let mut facts ← sig.ensures.mapM fun p => freshFact ((p.prop.subst σ).prop 26)
+    let mut slots := facts.map (·.name)
+    -- The result is valid, if the routine as declared says so.
+    if gen.canBeInvalid declared.result then
+      match sig.result.validity gen.records (.var x sig.result) with
+      | some v =>
+        let h ← freshValidity x v
+        facts := h :: facts
+        slots := h.name :: slots
+      | none => slots := "_" :: slots
+    -- A proof of what a routine computes knows what it computes itself, for each call.
+    if computes && sig.name == r.sig.name then slots := "_" :: if slots.isEmpty then ["_"] else slots
+    let mut pattern := if slots.isEmpty then "_" else tuple slots
+    let mut defined := #[]
+    if subject || computes then
+      let h ← freshFact (equation x ((Callee.routine sig).value args))
+      pattern := tuple (h.name :: if slots.isEmpty then ["_"] else slots)
+      if subject then facts := h :: facts
+      defined := #[Known.defines h.name]
+    return (pattern, #[Known.var x sig.result] ++ facts ++ defined)
+  /-- The proof that a call to `declared` returns, given what `callProofs` found. With `value`,
+  it also says that the result is the routine's value as a function. -/
+  callTerm (declared : Signature) (callee : String) (args : List Pure) (proofs : List String)
+      (value : Bool) : String :=
+    let shown := args.map fun a => (a.real gen).term 1024
+    if declared.higherOrder then
+      -- The routine is given functions that agree with pure ones, and computes the same as with those.
+      let fns := (declared.params.zip args).filter (·.1.2 matches .fn ..)
+      let given (pure_ : Bool) := s!"({applied callee (shown ++ proofs ++ fns.flatMap fun ((_, t), a) =>
+        let (f, h) := functionArg gen t a pure_; [f, h])})"
+      if r.sig.higherOrder then
+        s!"(Leafel.ReturnsBoth.{if value then "transValue" else "trans"} {given false} {given true})"
+      else s!"(Leafel.ReturnsBoth.{if value then "valueFst" else "fst"} {given false})"
+    else
+      let call := s!"({applied callee (shown ++ proofs)})"
+      let call := if value then s!"(Leafel.Returns.value {call})" else call
+      if r.sig.higherOrder then s!"(Leafel.ReturnsBoth.of {call})" else call
   /-- Carry on after a call that binds `x`. -/
   after (x callee pattern : String) (known : Array Known) (k : Core) (steps : Array String := #[]) : G (Array String) := do
     let lemmas := if r.sig.higherOrder then "Leafel.ReturnsBoth" else "Leafel.Returns"
