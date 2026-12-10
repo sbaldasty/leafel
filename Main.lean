@@ -1,4 +1,5 @@
 import Lean.Data.Json
+import Translator.Check
 import Translator.Generate
 
 /-! The `leafel` command. Run it from the root of a Leafel project. -/

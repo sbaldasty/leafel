@@ -20,13 +20,18 @@ in `examples/demo` and commit the result. `tests/project/Generated/` is not comm
 ## Pipeline
 
 1. `Translator/Syntax.lean`: tokens, the parser and the source AST (`Expr`, `Decl`).
-2. `Translator/Check.lean`: type checking, and lowering. `Pure` is a checked expression,
-   and `Core` is a routine's body, where each step that can fail (a call, `/`, `%`) is a
-   step of its own. Contracts and laws become `Spec`s, and their `Duty`s are the calls in
-   them that must be allowed.
-3. `Translator/Generate.lean`: `Code.lean`, `Theorems.lean` and `Soundness.lean` from a
+2. `Translator/Checked.lean`: the checked program. `Pure` is a checked expression, and
+   `Core` is a routine's body, where each step that can fail (a call, `/`, `%`) is a step
+   of its own. Contracts and laws are `Spec`s, and their `Duty`s are the calls in them
+   that must be allowed.
+3. `Translator/Validity.lean`: what it takes for a value to be valid (every record in it
+   satisfies its invariant), and writing that out once types are known.
+4. `Translator/Guard.lean`: which `requires` of the calls in a contract or law it may assume,
+   and which it must show (the `Duty`s).
+5. `Translator/Check.lean`: type checking, and lowering source to `Core`.
+6. `Translator/Generate.lean`: `Code.lean`, `Theorems.lean` and `Soundness.lean` from a
    `CheckedFile`, and the list of `Obligation`s that `leafel status` reports on.
-4. `Main.lean`: the commands. It writes temporary Lean files under `.lake/leafel/` to
+7. `Main.lean`: the commands. It writes temporary Lean files under `.lake/leafel/` to
    find out what is proved.
 
 The generated output depends only on the source text, never on positions. A refactor

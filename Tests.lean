@@ -1,3 +1,4 @@
+import Translator.Check
 import Translator.Generate
 
 /-! Run with `lake test`. The first part checks the translator's error messages.

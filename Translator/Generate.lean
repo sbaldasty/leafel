@@ -1,4 +1,4 @@
-import Translator.Check
+import Translator.Validity
 
 /-! Generating Lean. Each source module `Demo` becomes three files:
 
