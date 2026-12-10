@@ -771,6 +771,72 @@ routine densities (ss : List Span) : List Int
     size: length result = length ss
   := mapAny density ss
 
+-- A law can name a routine whose body passes one that takes records, here `smaller`. It sees
+-- the body as what the code computes where the call is allowed.
+routine smaller (p q : Pos) : Bool
+  ensures
+    meaning: result = (p.value ≤ q.value)
+  satisfies
+    ordering: ordering smaller
+  := p.value ≤ q.value
+
+routine largestPos (ps : List Pos) : Pos
+  requires
+    nonempty: ps ≠ []
+  satisfies
+    top: ∀ ps : List Pos, ps ≠ [] → largestPos ps = top smaller ps
+  := top smaller ps
+
+routine spanOne (s : Span) : Int := 1
+
+routine applySpan (h : Span → Int) (s : Span) : Int
+  ensures
+    same: result = h s
+  := h s
+
+routine viaApply (s : Span) : Int
+  satisfies
+    one: ∀ s : Span, viaApply s = spanOne s
+  := applySpan spanOne s
+
+-- One that takes a function itself, and one with a type parameter.
+routine twiceDensity (h : Span → Int) (s : Span) : Int
+  satisfies
+    sum: ∀ s : Span, twiceDensity density s = 2 * density s
+  := h s + applySpan density s
+
+routine pickPos {T} (ps : List Pos) (y : T) : Pos
+  requires
+    nonempty: ps ≠ []
+  satisfies
+    picks {U}: ∀ ps : List Pos, ∀ u : U, ps ≠ [] → pickPos ps u = top smaller ps
+  := top smaller ps
+
+-- Every kind of step, on every path: a `let`, an assertion, a new record, a condition, a
+-- `match` on a field and on a call's result, and a join.
+record Bundle
+  spans : List Span
+  flag : Bool
+  invariant
+    nonempty: spans ≠ []
+
+routine keepAll (ss : List Span) : List Span := ss
+
+routine bundled (b : Bundle) (x : Int) : Int
+  satisfies
+    flagged: ∀ b : Bundle, ∀ x : Int, b.flag → bundled b x = density (top longer b.spans) + x
+  := let w := density (top longer b.spans)
+     assert same: w = w
+     let c := Bundle { spans := b.spans, flag := not b.flag }
+     let y := (if x > 0 then applySpan density (top longer c.spans) else x)
+     if c.flag then
+       (match keepAll c.spans with
+        | [] => y
+        | s :: _ => density s)
+     else match b.spans with
+       | [] => w
+       | s :: rest => w + x
+
 -- A function from a type parameter to a record.
 routine spanOf {T} (f : T → Span) (x : T) : Int
   ensures

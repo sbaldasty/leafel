@@ -7,6 +7,7 @@ import Leafel.Soundness
 namespace Demo
 
 set_option linter.unusedVariables false
+set_option linter.unusedSimpArgs false
 
 theorem abs.sound
     (o'nonnegative : Demo.abs.nonnegative)
@@ -535,6 +536,56 @@ theorem widest.sound
   intro r ⟨h'5, h'3, h'4⟩
   refine Leafel.Returns.ret ?_
   exact ⟨h'5, (o'member'1 r h'5 h'3 h'4), (o'widest'1 r h'5 h'3 h'4)⟩
+
+/-- `widest` computes what its body says, and satisfies its contract. -/
+def widest.Computes : Prop :=
+  ∀ rs : List Range,
+  (∀ x ∈ rs, x.low ≤ x.high) →
+  rs ≠ [] →
+  Leafel.Returns (Demo.widest rs) fun result => result = Demo.best.Value Demo.wider.Value rs ∧ result.low ≤ result.high ∧ result ∈ rs ∧ (∀ r ∈ rs, r.high - r.low ≤ result.high - result.low)
+
+theorem widest.computes
+    (o'calls_best'order : Demo.widest.calls_best.order)
+    (o'calls_best'nonempty : Demo.widest.calls_best.nonempty)
+    (o'member : Demo.widest.member)
+    (o'widest : Demo.widest.widest)
+    (c'best : Demo.best.Correct)
+    (c'wider : Demo.wider.Correct)
+    (l'wider : Demo.wider.Lawful)
+    : Demo.widest.Computes := by
+  have e'wider : ∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → Demo.wider a b = pure (Demo.wider.Value a b) ∧ (Demo.wider.Value a b = true ↔ a.high - a.low ≤ b.high - b.low) :=
+    fun a b v'1 v'2 => have h' := Leafel.Yields.value.returns (c'wider a b v'1 v'2); h'
+  have ⟨l'wider'1'1, l'wider'2'1⟩ := l'wider
+  intro rs h'1 h'2
+  show Leafel.Returns (Demo.widest rs) fun result => result = Demo.best.Value Demo.wider.Value rs ∧ result.low ≤ result.high ∧ result ∈ rs ∧ (∀ r ∈ rs, r.high - r.low ≤ result.high - result.low)
+  have o'calls_best'order'1 := o'calls_best'order Demo.wider.Value (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 rs h'1 h'2
+  have o'calls_best'nonempty'1 := o'calls_best'nonempty Demo.wider.Value (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 rs h'1 h'2
+  have o'member'1 := o'member Demo.wider.Value (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 rs h'1 h'2
+  have o'widest'1 := o'widest Demo.wider.Value (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 rs h'1 h'2
+  unfold Demo.widest
+  refine Leafel.Returns.last (Leafel.ReturnsBoth.valueFst (c'best Range Demo.wider.Value rs h'1 (o'calls_best'order'1) (o'calls_best'nonempty'1) Demo.wider (fun x'1 w'1 x'2 w'2 => (e'wider x'1 x'2 w'1 w'2).1))) ?_
+  intro r ⟨h'6, h'5, h'3, h'4⟩
+  refine Leafel.Returns.ret ?_
+  exact ⟨(by subst h'6; (try simp only []); (try rfl)), ⟨h'5, (o'member'1 r h'5 h'3 h'4), (o'widest'1 r h'5 h'3 h'4)⟩⟩
+
+theorem widest.lawful
+    (o'single : Demo.widest.single)
+    (c'best : Demo.best.Correct)
+    (c'wider : Demo.wider.Correct)
+    (c'widest : Demo.widest.Correct)
+    (l'wider : Demo.wider.Lawful)
+    (k'widest : Demo.widest.Computes)
+    : Demo.widest.Lawful := by
+  have e'best : ∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : T → T → Bool, ∀ xs : List T, Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Demo.best (fun x'1 x'2 => pure (f x'1 x'2)) xs = pure (Demo.best.Value f xs) ∧ Leafel.valid (Demo.best.Value f xs) ∧ Demo.best.Value f xs ∈ xs ∧ (∀ x ∈ xs, f x (Demo.best.Value f xs) = true) :=
+    fun T _ _ f xs v'1 h'1 h'2 => have h' := Leafel.Yields.value.returns (Leafel.ReturnsBoth.snd (c'best T f xs v'1 h'1 h'2 (fun x'1 x'2 => pure (f x'1 x'2)) (fun x'1 _ x'2 _ => rfl))); h'
+  have e'wider : ∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → Demo.wider a b = pure (Demo.wider.Value a b) ∧ (Demo.wider.Value a b = true ↔ a.high - a.low ≤ b.high - b.low) :=
+    fun a b v'1 v'2 => have h' := Leafel.Yields.value.returns (c'wider a b v'1 v'2); h'
+  have ⟨l'wider'1'1, l'wider'2'1⟩ := l'wider
+  have e'widest : ∀ rs : List Range, (∀ x ∈ rs, x.low ≤ x.high) → rs ≠ [] → Demo.widest rs = pure (Demo.widest.Value rs) ∧ (Demo.widest.Value rs).low ≤ (Demo.widest.Value rs).high ∧ Demo.widest.Value rs ∈ rs ∧ (∀ r ∈ rs, r.high - r.low ≤ (Demo.widest.Value rs).high - (Demo.widest.Value rs).low) :=
+    fun rs v'1 h'1 => have h' := Leafel.Yields.value.returns (c'widest rs v'1 h'1); h'
+  have b'widest : ∀ rs : List Range, (∀ x ∈ rs, x.low ≤ x.high) → rs ≠ [] → Demo.widest.Value rs = Demo.best.Value Demo.wider.Value rs :=
+    fun rs v'1 h'1 => Leafel.Returns.computes (k'widest rs v'1 h'1) (e'widest rs v'1 h'1).1
+  exact o'single Demo.best.Value (fun T _ _ f xs v'1 h'1 h'2 => have ⟨q'1, q'2, q'3⟩ := (e'best T f xs v'1 h'1 h'2).2; q'1) (fun T _ _ f xs v'1 h'1 h'2 => have ⟨q'1, q'2, q'3⟩ := (e'best T f xs v'1 h'1 h'2).2; q'2) (fun T _ _ f xs v'1 h'1 h'2 => have ⟨q'1, q'2, q'3⟩ := (e'best T f xs v'1 h'1 h'2).2; q'3) Demo.wider.Value (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 Demo.widest.Value b'widest (fun rs v'1 h'1 => have ⟨q'1, q'2, q'3⟩ := (e'widest rs v'1 h'1).2; q'1) (fun rs v'1 h'1 => have ⟨q'1, q'2, q'3⟩ := (e'widest rs v'1 h'1).2; q'2) (fun rs v'1 h'1 => have ⟨q'1, q'2, q'3⟩ := (e'widest rs v'1 h'1).2; q'3)
 
 theorem scores.sound
     (o'calls_largest'nonempty : Demo.scores.calls_largest.nonempty)

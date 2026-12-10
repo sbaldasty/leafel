@@ -113,10 +113,6 @@ def rejected : List (String × String) := [
   ("record Option\n  x : Int", "1:1: `Option` is reserved: choose another name"),
   ("record A\n  x : Int\n  invariant\n    ok: y > 0", "4:9: unknown name `y`"),
   ("record A\n  x : Int\n  invariant\n    ok: x", "4:9: expected type Bool, but this has type Int"),
-  (rangeRecord ++ "routine f (r : R) : Int := 1\nroutine g (h : R → Int) (r : R) : Int := h r\nroutine k (r : R) : Int satisfies l: ∀ r : R, k r = 1 := g f r",
-    "7:35: a law can't name `k` yet: it sees the body of `k`, which passes `f` to another routine, and `f` takes a record with an invariant"),
-  (rangeRecord ++ "routine f (r : R) : Int := 1\nroutine g (h : R → Int) (r : R) : Int := h r\nroutine k (r : R) : Int := g f r\nroutine m (x : Int) : Int satisfies l: ∀ r : R, k r = 1 := x",
-    "8:37: a law can't name `k` yet: it sees the body of `k`, which passes `f` to another routine, and `f` takes a record with an invariant"),
   (rangeRecord ++ "routine f (x : Int) : R := R { lo := x }", "5:28: `R` needs a value for its field `hi`"),
   (rangeRecord ++ "routine f (x : Int) : R := R { lo := x, hi := x, mid := x }", "5:50: `R` has no field `mid`"),
   (rangeRecord ++ "routine f (x : Int) : R := R { lo := x, lo := x, hi := x }", "5:41: `lo` is already given"),
@@ -216,8 +212,11 @@ def main : IO UInt32 := do
       "single", "shrink", "startOf", "posValue", "top", "longer", "longest", "density", "densities", "spanOf", "pointSpan",
       "swapPair", "firstOf", "pairUp", "pairWidth", "swappedWidth", "keptWidth", "tagged", "mainOf", "taggedWidth", "relabel",
       "started", "noSpans", "firsts", "pairOf", "samePair", "nestedPair", "halve", "partOf",
-      "record Halved", "record Shadow", "headOf", "record Headed", "headed"] do
+      "record Halved", "record Shadow", "headOf", "record Headed", "headed",
+      "smaller", "largestPos", "spanOne", "applySpan", "viaApply", "twiceDensity", "pickPos", "keepAll", "bundled"] do
     f.expectPart "status" s!"✓ {r} " status
+  -- A law that sees a body that passes a routine that takes records relies on what it computes.
+  f.expectPart "computes" "theorem bundled.computes" (← IO.FS.readFile s!"{odd}/Generated/Tricky/Soundness.lean")
 
   f.expectPart "callee's body" "✗ lawless (0/1 theorems)" status
   f.expectPart "calls in contracts" "✗ careful (2/3 theorems)" status
@@ -241,7 +240,7 @@ def main : IO UInt32 := do
 
   -- The calls in an invariant must be allowed, and that is up to the record.
   f.expectPart "invariant calls" "routines and 3 of 4 records verified" status
-  f.expectPart "invariant calls" "✗ record Careless (0/1 theorems)\n      src/Tricky.leafel:897:12: unproved: the invariant of `Careless` calls `half`, which requires `x_nonneg: x >= 0`\n        Tricky.Careless.calls_half.x_nonneg\n        not automatic: the call to `half` at 897:12\n      relies on `wrongAbs`, which isn't verified" status
+  f.expectPart "invariant calls" "✗ record Careless (0/1 theorems)\n      src/Tricky.leafel:963:12: unproved: the invariant of `Careless` calls `half`, which requires `x_nonneg: x >= 0`\n        Tricky.Careless.calls_half.x_nonneg\n        not automatic: the call to `half` at 963:12\n      relies on `wrongAbs`, which isn't verified" status
   -- A field named after a function in the theorem is renamed there.
   f.expectPart "invariant calls" "∀ atMost' : Int,\n  ∀ span : Span," (← IO.FS.readFile s!"{odd}/Generated/Tricky/Theorems.lean")
 

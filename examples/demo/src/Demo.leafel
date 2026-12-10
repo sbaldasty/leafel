@@ -173,12 +173,16 @@ routine wider (a b : Range) : Bool
     total: total wider
   := a.high - a.low ≤ b.high - b.low
 
+-- A law about `widest` sees its body, which passes `wider` along. That is what the code
+-- computes wherever the call to `best` is allowed.
 routine widest (rs : List Range) : Range
   requires
     nonempty: rs ≠ []
   ensures
     member: result ∈ rs
     widest: ∀ r ∈ rs, r.high - r.low ≤ result.high - result.low
+  satisfies
+    single: ∀ r : Range, widest [r] = r
   := best wider rs
 
 -- An invariant can call routines that have a `requires`, as a contract can. Then the record

@@ -243,6 +243,12 @@ private inductive Known where
   /-- That `x` is valid. Theorems that people prove leave this out unless `shown`: they
   don't need it where they know what `x` is. -/
   | validity (x name : String) (prop : Pure) (shown : Bool := true)
+  /-- `h` defines a variable, as in `x = e`. Only a proof of what a routine computes needs to
+  know: it replaces the variable with its definition. -/
+  | defines (h : String)
+  /-- A rule that tells which way the code went, for `simp` in a proof of what a routine
+  computes, such as `ite_eq_left h`. -/
+  | rule (r : String)
 
 /-- Generating theorems, given what they all begin with: the functions, and what is known
 about them. -/
@@ -271,11 +277,12 @@ private def freshValidity (x : String) (p : Pure) (shown : Bool := true) : G Kno
   modifyGet fun (os, n) => (.validity x s!"h'{n + 1}" p shown, os, n + 1)
 
 private def Known.name : Known → String
-  | .type x | .fn x .. | .var x _ | .fact x _ | .validity _ x .. => x
+  | .type x | .fn x .. | .var x _ | .fact x _ | .validity _ x .. | .defines x | .rule x => x
 
 /-- Is this in the theorems that people prove? -/
 private def Known.shown : Known → Bool
   | .validity _ _ _ shown => shown
+  | .defines _ | .rule _ => false
   | _ => true
 
 /-- What is known, as the premises of a theorem. -/
@@ -289,6 +296,7 @@ private def premises (known : List Known) : List String :=
     | .fn x types t :: rest => s!"∀ {x} : {" → ".intercalate (implicitTypes types ++ [t.lean])}," :: go [] rest
     | .fact _ p :: rest => s!"{p} →" :: go [] rest
     | .validity _ _ p _ :: rest => s!"{p.prop 26} →" :: go [] rest
+    | _ :: rest => go [] rest
     | [] => []
   go [] (known.filter (·.shown))
 where binder (xs : List String) (t : Ty) : String := s!"∀ {" ".intercalate xs} : {t.lean},"
@@ -473,6 +481,10 @@ private partial def Core.callees : Core → List String
 def CheckedRoutine.callees (r : CheckedRoutine) : List String :=
   r.body.callees.eraseDups.filter (· != r.sig.name)
 
+/-- Does the body pass a routine that isn't the same as a pure function? -/
+def CheckedRoutine.passesImpure (recs : List CheckedRecord) (rs : List CheckedRoutine) (r : CheckedRoutine) : Bool :=
+  r.body.passed.any fun g => (rs.find? (·.sig.name == g)).any (!·.sig.passedPure recs)
+
 /-- A routine that a theorem treats as a function. -/
 private structure Subject where
   routine : CheckedRoutine
@@ -482,6 +494,8 @@ private structure Subject where
   lawful : Bool
   /-- Is it an argument of another routine, in a body that is known? -/
   passed : Bool
+  /-- Is its body known, and does that follow only from a proof of what it computes? -/
+  computes : Bool := false
 
 private def Spec.functions (s : Spec) : List String := s.prop.routines ++ s.duties.flatMap (·.prop.routines)
 
@@ -504,7 +518,7 @@ private def subjects (recs : List CheckedRecord) (rs : List CheckedRoutine) (sel
     let lawful := r.sig.name != self && !r.laws.isEmpty
     (wanted ++ r.sig.functions recs ++ (if lawful then r.laws.flatMap (·.functions) else []) ++
       (if open_ then r.body.callees else []), 
-      { routine := r, open_, lawful, passed := false } :: out)
+      { routine := r, open_, lawful, passed := false, computes := open_ && r.passesImpure recs rs } :: out)
   ss.map fun s => { s with passed := ss.any fun o => o.open_ && o.routine.body.passed.contains s.routine.sig.name }
 
 /-- The functions in the theorems for a routine's contract. Other routines that it calls
@@ -643,15 +657,19 @@ private def Subject.given (recs : List CheckedRecord) (s : Subject) : List Strin
   s.routine.sig.typeNames ++ paramNames s.routine.sig ++ s.routine.sig.validNames recs ++
     (s.routine.sig.requires.zipIdx 1).map fun (_, i) => s!"h'{i}"
 
-/-- What `c'f` says of the function. -/
-private def Subject.returns (recs : List CheckedRecord) (s : Subject) : String :=
+/-- What `c'f` says of the function, or `k'f`. A routine that takes functions is given
+the pure ones. -/
+private def Subject.result (recs : List CheckedRecord) (s : Subject) (h : String) : String :=
   let sig := s.routine.sig
-  -- A routine that takes functions is given the pure ones.
   let pure_ := sig.functionParams.flatMap fun (f, t) =>
     let binders := (agreeOn recs t).flatMap fun (x, _, v) => x :: if v.isSome then ["_"] else []
     [pureVersion f t, s!"(fun {" ".intercalate binders} => rfl)"]
-  let c := s!"({applied s!"c'{sig.name}" (s.given recs ++ pure_)})"
-  s!"have h' := Leafel.Yields.value.returns {if sig.higherOrder then s!"(Leafel.ReturnsBoth.snd {c})" else c}; h'"
+  let c := s!"({applied s!"{h}'{sig.name}" (s.given recs ++ pure_)})"
+  if sig.higherOrder then s!"(Leafel.ReturnsBoth.snd {c})" else c
+
+/-- `c'f` applied, given what a fact about all calls to it is about. -/
+private def Subject.returns (recs : List CheckedRecord) (s : Subject) : String :=
+  s!"have h' := Leafel.Yields.value.returns {s.result recs "c"}; h'"
 
 /-- Steps that establish `Subject.known` for the real function: `e'f` says that the code of
 `f` computes it and meets its contract, `b'f` that it does what the body says, and `l'f'1'1`
@@ -681,7 +699,10 @@ private def Subject.establish (module : String) (recs : List CheckedRecord) (s :
       let trivial := String.join (types.map fun x => s!"letI : Leafel.Valid {x} := Leafel.Valid.trivial {x}; ")
       let valid := (sig.params.filter fun (_, t) => (t.validity recs (.var "x" t)).isSome).map fun (_, t) => trivialProof recs t
       s!"  {if types.isEmpty then "" else s!"{applied "intro" (types.flatMap ([·, "_"]))}; "}{trivial}funext {xs}; exact ({applied s!"e'{f}" (types ++ paramNames sig ++ valid)}).1"]) ++
-  (if !s.open_ then #[] else
+  (if !s.open_ then #[] else if s.computes then
+    #[s!"have b'{f} : {sig.always recs (which := real) fun app => s!"{(real app).term 51} = {value.term 51}"} :=",
+      s!"  fun {" ".intercalate (s.binders recs)} => Leafel.Returns.computes {s.result recs "k"} ({applied s!"e'{f}" (s.given recs)}).1"]
+  else
     let params := premises (types.map .type ++ sig.params.map fun (x, t) => .var x t)
     #[s!"have y'{f} : {" ".intercalate params} Leafel.Yields ({self}) {value.term 1024} := by",
       s!"  {applied "intro" (types.flatMap ([·, "_", "_"]) ++ paramNames sig)}",
@@ -703,7 +724,8 @@ private def Subject.args (module : String) (recs : List CheckedRecord) (s : Subj
 /-- What a soundness proof relies on: the name of each hypothesis, and what it says. -/
 private def hypotheses (callees : List String) (ss : List Subject) : List (String × String) :=
   ((callees ++ ss.map (·.routine.sig.name)).eraseDups.map fun f => (s!"c'{f}", s!"{f}.Correct")) ++
-  (ss.filter (·.lawful)).map fun s => (s!"l'{s.routine.sig.name}", s!"{s.routine.sig.name}.Lawful")
+  (ss.filter (·.lawful)).map (fun s => (s!"l'{s.routine.sig.name}", s!"{s.routine.sig.name}.Lawful")) ++
+  (ss.filter (·.computes)).map fun s => (s!"k'{s.routine.sig.name}", s!"{s.routine.sig.name}.Computes")
 
 /-- The other routines that must be correct for `r` to be correct and obey its laws. -/
 def CheckedRoutine.reliesOn (recs : List CheckedRecord) (rs : List CheckedRoutine) (r : CheckedRoutine) : List String :=
@@ -777,10 +799,14 @@ private def functionValidity (recs : List CheckedRecord) (rs : List CheckedRouti
 
 /-- Walk every path through a routine's body, collecting obligations and writing
 the matching steps of the soundness proof. `done` proves that the value at the
-end of a path is acceptable. -/
+end of a path is acceptable. With `computes`, the proof also keeps track of what each
+variable is and which way the code went, to show what the routine computes; the
+obligations are the same. -/
 private partial def walk (module : String) (recs : List CheckedRecord) (rs : List CheckedRoutine)
     (r : CheckedRoutine) (known : Array Known) (c : Core)
-    (done : Array Known → Pos → Pure → G (Array String)) : G (Array String) := do
+    (done : Array Known → Pos → Pure → G (Array String)) (computes : Bool := false) : G (Array String) := do
+  let walk (known : Array Known) (c : Core) (done : Array Known → Pos → Pure → G (Array String)) :=
+    walk module recs rs r known c done computes
   let real (p : Pure) := (p.real module).prop
   -- The code runs in step with its pure version.
   let both := r.sig.higherOrder
@@ -791,19 +817,19 @@ private partial def walk (module : String) (recs : List CheckedRecord) (rs : Lis
     let h ← freshFact (equation x p)
     let (steps, v) ← sameAs known x p.ty h.name p
     return #["returns_let", s!"intro {x} {h.name}"] ++ steps ++
-      (← walk module recs rs r (known ++ #[.var x p.ty, h] ++ v) k done)
+      (← walk (known ++ #[.var x p.ty, h, .defines h.name] ++ v) k done)
   | .assert p k =>
     obligeCalls r known p
     let proof ← oblige r p.name .assert p.pos s!"`{r.sig.name}` asserts `{p.text}`" p.pos
       "the assertion" known p.prop.prop
     let h ← freshFact (p.prop.prop 26)
-    return #[s!"have {h.name} := {proof}"] ++ (← walk module recs rs r (known.push h) k done)
+    return #[s!"have {h.name} := {proof}"] ++ (← walk (known.push h) k done)
   | .ite c a b =>
     let h ← freshFact (c.prop 26)
     let h' ← freshFact ((Pure.not c).prop 26)
     return #[s!"refine {lemmas}.ite ?_ ?_"] ++
-      bullet (#[s!"intro {h.name}"] ++ (← walk module recs rs r (known.push h) a done)) ++
-      bullet (#[s!"intro {h'.name}"] ++ (← walk module recs rs r (known.push h') b done))
+      bullet (#[s!"intro {h.name}"] ++ (← walk (known ++ #[h, .rule s!"ite_eq_left {h.name}"]) a done)) ++
+      bullet (#[s!"intro {h'.name}"] ++ (← walk (known ++ #[h', .rule s!"ite_eq_right {h'.name}"]) b done))
   | .cases xs a x rest b =>
     let elem := match xs.ty with | .list t => t | t => t
     let h ← freshFact (Pure.bin .eq xs (.list elem [])).prop
@@ -819,19 +845,19 @@ private partial def walk (module : String) (recs : List CheckedRecord) (rs : Lis
               #[hx, hr])
       | _, _ => pure (#[], #[])
     return #["returns_match"] ++
-      bullet (#[s!"intro {h.name}"] ++ (← walk module recs rs r (known.push h) a done)) ++
+      bullet (#[s!"intro {h.name}"] ++ (← walk (known ++ #[h, .rule h.name]) a done)) ++
       bullet (#[s!"intro {x} {rest} {h'.name}"] ++ steps ++
-        (← walk module recs rs r (known ++ #[.var x elem, .var rest xs.ty, h'] ++ valid) b done))
+        (← walk (known ++ #[.var x elem, .var rest xs.ty, h', .rule h'.name] ++ valid) b done))
   | .omitted pos isNil _ =>
     let proof ← oblige r s!"omits.{if isNil then "nil" else "cons"}" .requires pos
       s!"`{r.sig.name}` omits the case `{omittedCase isNil}`, so it must be impossible" pos "the `match`" known "False"
     return #[s!"exact {proof}.elim"]
   | .join x t m k =>
-    return #[s!"refine {lemmas}.{if k.returns x then "last" else "bind"}Join ?_"] ++ (← walk module recs rs r known m fun known _ p => do
+    return #[s!"refine {lemmas}.{if k.returns x then "last" else "bind"}Join ?_"] ++ (← walk known m fun known _ p => do
       let h ← freshFact (equation x p)
       let (steps, v) ← sameAs known x t h.name p
       return #[s!"intro {x} {h.name}"] ++ steps ++
-        (← walk module recs rs r (known ++ #[.var x t, h] ++ v) k done))
+        (← walk (known ++ #[.var x t, h, .defines h.name] ++ v) k done))
   | .make pos x rec_ ts args k =>
     let rd := (recs.find? (·.name == rec_)).getD default
     let σ := (rd.fields.map (·.1)).zip args
@@ -852,7 +878,7 @@ private partial def walk (module : String) (recs : List CheckedRecord) (rs : Lis
         pure (#[s!"have {hv.name} : {real v} := Leafel.valid_eq (P := {validLambda module recs ty}) {h.name} {proof}"], #[hv])
       | none => pure (#[], #[])
     return #["returns_let", s!"intro {x} {h.name}"] ++ steps ++
-      (← walk module recs rs r (known ++ #[.var x ty, h] ++ valid) k done)
+      (← walk (known ++ #[.var x ty, h, .defines h.name] ++ valid) k done)
   | .call pos x (.routine sig) args k =>
     let σ := (sig.params.map (·.1)).zip args
     let note := s!"the call to `{sig.name}`"
@@ -890,13 +916,18 @@ private partial def walk (module : String) (recs : List CheckedRecord) (rs : Lis
         facts := h :: facts
         slots := h.name :: slots
       | none => slots := "_" :: slots
+    -- A proof of what a routine computes knows what it computes itself, for each call.
+    if computes && sig.name == r.sig.name then slots := "_" :: if slots.isEmpty then ["_"] else slots
     let mut pattern := if slots.isEmpty then "_" else tuple slots
     -- Whether the theorems know the routine as a function, and so what its result is.
     let subject := (← read).any (·.name == sig.name)
-    if subject then
+    let mut defined := #[]
+    if subject || computes then
       let h ← freshFact (equation x value)
       pattern := tuple (h.name :: if slots.isEmpty then ["_"] else slots)
-      facts := h :: facts
+      if subject then facts := h :: facts
+      defined := #[Known.defines h.name]
+    let subject := subject || computes
     if declared.higherOrder then
       -- The routine is given functions that agree with pure ones, and computes the same as with those.
       let fns := (declared.params.zip passed).filter (·.1.2 matches .fn ..)
@@ -907,7 +938,7 @@ private partial def walk (module : String) (recs : List CheckedRecord) (rs : Lis
     else
       if subject then call := s!"(Leafel.Returns.value {call})"
       if both then call := s!"(Leafel.ReturnsBoth.of {call})"
-    after x call pattern (known ++ #[.var x sig.result] ++ facts) k
+    after x call pattern (known ++ #[.var x sig.result] ++ facts ++ defined) k
   | .call _ x (.param f t result) args k =>
     let h ← freshFact (equation x (.app (.var f t) result args))
     let (steps, valid) ← match result.validity recs (.var x result), Known.validityOf known f with
@@ -919,7 +950,7 @@ private partial def walk (module : String) (recs : List CheckedRecord) (rs : Lis
       | _, _ => pure (#[], #[])
     let agree := applied s!"a'{f}" ((args.zip (agreeOn recs t)).flatMap fun (a, (_, _, v)) =>
       (a.real module).term 1024 :: if v.isSome then [validProof module recs known a] else [])
-    after x s!"(Leafel.ReturnsBoth.apply ({agree}))" h.name (known ++ #[.var x result, h] ++ valid) k steps
+    after x s!"(Leafel.ReturnsBoth.apply ({agree}))" h.name (known ++ #[.var x result, h, .defines h.name] ++ valid) k steps
   | .call pos x f args k =>
     let (name, op) := if f matches .div then ("div", Op.div) else ("mod", Op.mod)
     let [a, b] := args | return #[]
@@ -928,13 +959,13 @@ private partial def walk (module : String) (recs : List CheckedRecord) (rs : Lis
       s!"the division by `{b.term}`" known (Pure.bin .ne b (.int 0)).prop
     let h ← freshFact (equation x (.bin op a b))
     let call := s!"(Leafel.{name}_returns {proof})"
-    after x (if both then s!"(Leafel.ReturnsBoth.of {call})" else call) h.name (known ++ #[.var x .int, h]) k
+    after x (if both then s!"(Leafel.ReturnsBoth.of {call})" else call) h.name (known ++ #[.var x .int, h, .defines h.name]) k
 where
   /-- Carry on after a call that binds `x`. -/
   after (x callee pattern : String) (known : Array Known) (k : Core) (steps : Array String := #[]) : G (Array String) := do
     let lemmas := if r.sig.higherOrder then "Leafel.ReturnsBoth" else "Leafel.Returns"
     return #[s!"refine {lemmas}.{if k.returns x then "last" else "bind"} {callee} ?_", s!"intro {x} {pattern}"] ++ steps ++
-      (← walk module recs rs r known k done)
+      (← walk module recs rs r known k done computes)
   /-- `x`, of type `t`, is valid because `h` says it is `p`. Nobody needs to see that. -/
   sameAs (known : Array Known) (x : String) (t : Ty) (h : String) (p : Pure) : G (Array String × Array Known) := do
     let some v := t.validity recs (.var x t) | return (#[], #[])
@@ -951,20 +982,47 @@ its theorems are about. -/
 private def Signature.given (module : String) (recs : List CheckedRecord) (sig : Signature) : List String :=
   sig.functionParams.map fun (f, t) => s!"∀ {f}' : {codeTy t}, ({agreement module recs f t}) →"
 
-/-- `∀ params, valid → requires → ... →` the routine returns a valid result satisfying `ensures`. -/
-private def CheckedRoutine.correct (module : String) (recs : List CheckedRecord) (r : CheckedRoutine) : Array String :=
+/-- `∀ params, valid → requires → ... →` the routine returns a valid result satisfying `ensures`,
+or `post` if there is one. -/
+private def CheckedRoutine.correct (module : String) (recs : List CheckedRecord) (r : CheckedRoutine)
+    (post : Option String := none) : Array String :=
   let sig := r.sig
   (premises (sig.typeNames.map .type ++ sig.params.map (fun (x, t) => .var x t) ++
     (sig.validity recs).map (fun (_, v) => .fact "" ((v.real module).prop 26)) ++
     sig.requires.map fun p => .fact "" ((p.prop.real module).prop 26)) ++ sig.given module recs).toArray ++
-  #[if sig.higherOrder then sig.returns module (postcondition module recs sig)
+  #[if let some post := post then sig.returns module post
+    else if sig.higherOrder then sig.returns module (postcondition module recs sig)
     else s!"∃ result, {sig.run module} = pure result ∧ {postcondition module recs sig}"]
 
+/-! ## What a routine computes
+
+A law sees the body of a routine as an equation, which has to be true of the code. Usually
+it follows from the shape of the code alone. But a call that passes a routine that is
+correct only for valid arguments, such as one that takes a record, computes what the body
+says only where the call is allowed. Then the equation follows from a proof that walks the
+code as the proof of correctness does, with the same theorems, and also shows that the result
+is what the body says. -/
+
+/-- The result is what the body says, and satisfies the contract. -/
+private def CheckedRoutine.computed (module : String) (recs : List CheckedRecord) (r : CheckedRoutine) : String :=
+  s!"result = {((r.body.value []).real module).term 51} ∧ {postcondition module recs r.sig}"
+
+/-- A proof that the value `p` at the end of a path is what the body says: replace each
+variable with its definition, and choose the branches that the path took. -/
+private def computedProof (known : Array Known) : String :=
+  let defs := known.filterMap fun | .defines h => some h | _ => none
+  let rules := known.filterMap fun | .rule r => some r | _ => none
+  let steps := (if defs.isEmpty then #[] else #[applied "subst" defs.toList]) ++
+    #[s!"(try simp only [{", ".intercalate rules.toList}])", "(try rfl)"]
+  s!"(by {"; ".intercalate steps.toList})"
+
 /-- The theorems about a routine, and the proof that they make it correct. Routines
-get their full names here, since a clause may be named after one. -/
-private def CheckedRoutine.prove (module : String) (recs : List CheckedRecord) (rs : List CheckedRoutine) (r : CheckedRoutine) :
-    Array Obligation × Array String :=
+get their full names here, since a clause may be named after one. With `computes`, the
+proof is that the code computes what the body says, from the same theorems. -/
+private def CheckedRoutine.prove (module : String) (recs : List CheckedRecord) (rs : List CheckedRoutine) (r : CheckedRoutine)
+    (computes : Bool := false) : Array Obligation × Array String :=
   let sig := r.sig
+  let post := if computes then r.computed module recs else postcondition module recs sig
   let ss := r.subjects recs rs
   let setup := ss.toArray.flatMap (·.establish module recs) ++
     if sig.types.isEmpty then #[] else #[applied "intro" (sig.typeNames.flatMap ([·, "_", "_"]))]
@@ -973,11 +1031,13 @@ private def CheckedRoutine.prove (module : String) (recs : List CheckedRecord) (
     let valid ← (sig.validity recs).mapM fun (x, v) => freshValidity x v
     let pres ← sig.requires.mapM fun p => freshFact (p.prop.prop 26)
     let known := sig.typeNames.map Known.type ++ (sig.params.map fun (x, t) => Known.var x t) ++ valid ++ pres
-    let body ← walk module recs rs r known.toArray r.body fun known pos p => do
+    let body ← walk module recs rs r known.toArray r.body (computes := computes) fun known pos p => do
       let proofs ← sig.ensures.mapM fun q =>
         oblige r q.name .ensures q.pos s!"`{sig.name}` ensures `{q.text}`" pos "this result" known
           (q.prop.subst [("result", p)]).prop
       let valid := if (sig.result.validity recs p).isSome then [validProof module recs known p] else []
+      if computes then
+        return #[s!"exact ⟨{computedProof known}, {tuple (valid ++ proofs)}⟩"]
       return #[s!"exact {tuple (valid ++ proofs)}"]
     sig.requires.forM (obligeCalls r known.toArray)
     let resultValid := ((sig.resultValidity recs (.var "result" sig.result)).map fun v =>
@@ -996,14 +1056,14 @@ private def CheckedRoutine.prove (module : String) (recs : List CheckedRecord) (
     let steps := split ++ #[s!"unfold {self}"] ++ body
     if !r.recursive then
       return setup ++ (if (xs ++ vs ++ hs).isEmpty then #[] else #[applied "intro" (xs ++ vs ++ hs)]) ++
-          #[s!"show {sig.returns module (postcondition module recs sig)}"] ++ steps
+          #[s!"show {sig.returns module post}"] ++ steps
     -- Induction on the measure.
     let size := applied "measure'" xs
     let conditions := (sig.validity recs).map (fun (_, v) => s!"{(v.real module).prop 26} →") ++
       sig.requires.map (fun p => s!"{(p.prop.real module).prop 26} →") ++ sig.given module recs
     return setup ++ #[s!"obtain ⟨measure', o'terminates⟩ := {applied "o'terminates" functions}",
         s!"suffices main' : ∀ k' : Nat, {" ".intercalate (sig.params.map fun (x, t) => s!"∀ {x} : {t.lean},")} {size} < k' →",
-        s!"    {" ".intercalate conditions} {sig.returns module (postcondition module recs sig)} from",
+        s!"    {" ".intercalate conditions} {sig.returns module post} from",
         s!"  {if xs.isEmpty then "" else s!"fun {" ".intercalate xs} => "}{applied "main' _" xs} (Nat.lt_succ_self _)",
         "intro k'",
         "induction k' with",
@@ -1013,7 +1073,8 @@ private def CheckedRoutine.prove (module : String) (recs : List CheckedRecord) (
   let (proof, os, _) := (go.run (ss.flatMap (·.known recs))).run (#[], 0)
   let hyps := os.map (fun o => s!"({o.hyp} : {module}.{o.name})") ++
     ((hypotheses r.callees ss).map fun (h, p) => s!"({h} : {module}.{p})").toArray
-  (os, #[s!"theorem {sig.name}.sound"] ++ indent (indent hyps) ++ #[s!"    : {self}.Correct := by"] ++
+  let (name, goal) := if computes then ("computes", "Computes") else ("sound", "Correct")
+  (os, #[s!"theorem {sig.name}.{name}"] ++ indent (indent hyps) ++ #[s!"    : {self}.{goal} := by"] ++
     indent proof)
 
 /-! ## Laws -/
@@ -1122,12 +1183,20 @@ private def CheckedRecord.instance (module : String) (recs : List CheckedRecord)
 def generate (module : String) (source : CheckedFile) : Output := Id.run do
   let rs := source.routines
   let recs := source.records
-  let file (what : String) (imports : List String) (body : List String) : String :=
+  let file (what : String) (imports : List String) (body : List String) (options : List String := []) : String :=
     "\n\n".intercalate <|
       [s!"-- {what}\n-- Generated by `leafel gen` from src/{module}.leafel. Do not edit.",
        "\n".intercalate (imports.map ("import " ++ ·)), s!"namespace {module}",
-       "set_option linter.unusedVariables false"] ++ body ++ [s!"end {module}\n"]
+       "\n".intercalate ("set_option linter.unusedVariables false" :: options)] ++ body ++ [s!"end {module}\n"]
   let proved := rs.map fun r => (r, r.prove module recs rs)
+  -- Routines whose bodies laws see, but only through what they compute.
+  let computing := rs.filter fun f => rs.any fun r =>
+    (r.lawSubjects recs rs r.laws).any fun s => s.computes && s.routine.sig.name == f.sig.name
+  let computes (r : CheckedRoutine) : List String :=
+    if !computing.any (·.sig.name == r.sig.name) then [] else
+    [statement s!"`{r.sig.name}` computes what its body says, and satisfies its contract."
+      s!"{r.sig.name}.Computes" (r.correct module recs (some (r.computed module recs))),
+     lines (r.prove module recs rs (computes := true)).2]
   let recordObligations := recs.map fun rd => (rd, rd.obligations recs rs)
   let functions := rs.flatMap (fun r => (r.subjects recs rs ++ r.lawSubjects recs rs r.laws).map (·.routine.sig.name)) ++
     recs.flatMap fun rd => (Ty.record rd.name (rd.types.map .var)).invariantRoutines recs
@@ -1163,13 +1232,17 @@ def generate (module : String) (source : CheckedFile) : Output := Id.run do
           [statement s!"The code of `{r.sig.name}` satisfies its laws." s!"{r.sig.name}.Lawful" (r.lawful module)]) ++
         (laws r).map fun o => statement o.description o.name o.statement) ++
         declaredBefore rs.length
+    -- What a routine computes is shown with every branch the path took, needed or not.
     soundness := file "Proofs that the theorems about each routine make its code correct."
+      (options := if computing.isEmpty then [] else ["set_option linter.unusedSimpArgs false"])
       [s!"Generated.{module}.Theorems", "Leafel.Soundness"] <| proved.flatMap fun (r, _, p) =>
-        lines p :: if r.laws.isEmpty then [] else [lines (r.proveLawful module recs rs)]
+        lines p :: computes r ++ if r.laws.isEmpty then [] else [lines (r.proveLawful module recs rs)]
     obligations := (proved.map fun (r, os, _) => os ++ (laws r).toArray).toArray.flatten ++
       (recordObligations.map (·.2)).toArray.flatten
     combined := String.join <| proved.flatMap fun (r, os, _) =>
       combine r "Correct" "sound" os.toList (hypotheses r.callees (r.subjects recs rs)) ::
+      (if (computes r).isEmpty then [] else
+        [combine r "Computes" "computes" os.toList (hypotheses r.callees (r.subjects recs rs))]) ++
       if r.laws.isEmpty then [] else
         [combine r "Lawful" "lawful" (laws r) (hypotheses [] (r.lawSubjects recs rs r.laws))]
     -- A record's theorems are goals themselves: there is nothing to combine them into.

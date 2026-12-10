@@ -197,8 +197,10 @@ end of `examples/demo/Proofs/Demo.lean`.
 - A routine that takes a record can be the argument of another, as in `best wider rs`
   for `wider (a b : Range) : Bool`: whatever calls it is given valid ranges. A law about
   it, such as `transitive wider`, is about valid ranges only.
-- A law can't yet name a routine whose body passes such a routine to another, since the
-  law would see that body.
+- A law can name a routine whose body passes such a routine along, as
+  `∀ r : Range, widest [r] = r` does for `widest`, whose body is `best wider rs`. The code
+  computes what that body says only where the call to `best` is allowed, so `Lawful` relies
+  on the theorems that say it is, such as `Demo.widest.calls_best.order`.
 - Dividing requires a nonzero divisor. In contracts, `x / 0` is `0` and `x % 0` is `x`,
   as in Lean.
 - Contracts may also use `∀ x ∈ xs, p` and `∀ x : Int, p` (and `∃`).

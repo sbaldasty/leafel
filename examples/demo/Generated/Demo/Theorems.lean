@@ -955,6 +955,10 @@ def wider.total : Prop :=
   (∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → (wider a b = true ↔ a.high - a.low ≤ b.high - b.low)) →
   ∀ x : Range, x.low ≤ x.high → (∀ y : Range, y.low ≤ y.high → wider x y = true ∨ wider y x = true)
 
+/-- What `widest` returns, as a function. -/
+noncomputable abbrev widest.Value (rs : List Range) : Range :=
+  Leafel.value (Demo.widest rs)
+
 /-- `widest` returns a result, and the result satisfies its contract. -/
 def widest.Correct : Prop :=
   ∀ rs : List Range,
@@ -1013,6 +1017,27 @@ def widest.widest : Prop :=
   r ∈ rs →
   (∀ x ∈ rs, wider x r = true) →
   ∀ r' ∈ rs, r'.high - r'.low ≤ r.high - r.low
+
+/-- The code of `widest` satisfies its laws. -/
+def widest.Lawful : Prop :=
+  (∀ r : Range, r.low ≤ r.high → ([r] : List Range) ≠ ([] : List Range) → Demo.widest.Value ([r] : List Range) = r)
+
+/-- `widest` satisfies `single: ∀ r : Range, widest [r] = r` -/
+def widest.single : Prop :=
+  ∀ best : {T : Type} → [Nonempty T] → (T → T → Bool) → List T → T,
+  (∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : T → T → Bool, ∀ xs : List T, Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Leafel.valid (best f xs)) →
+  (∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : T → T → Bool, ∀ xs : List T, Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → best f xs ∈ xs) →
+  (∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : T → T → Bool, ∀ xs : List T, Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → ∀ x ∈ xs, f x (best f xs) = true) →
+  ∀ wider : Range → Range → Bool,
+  (∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → (wider a b = true ↔ a.high - a.low ≤ b.high - b.low)) →
+  (∀ x : Range, x.low ≤ x.high → (∀ y : Range, y.low ≤ y.high → (∀ z : Range, z.low ≤ z.high → wider x y = true ∧ wider y z = true → wider x z = true))) →
+  (∀ x : Range, x.low ≤ x.high → (∀ y : Range, y.low ≤ y.high → wider x y = true ∨ wider y x = true)) →
+  ∀ widest : List Range → Range,
+  (∀ rs : List Range, (∀ x ∈ rs, x.low ≤ x.high) → rs ≠ [] → widest rs = best wider rs) →
+  (∀ rs : List Range, (∀ x ∈ rs, x.low ≤ x.high) → rs ≠ [] → (widest rs).low ≤ (widest rs).high) →
+  (∀ rs : List Range, (∀ x ∈ rs, x.low ≤ x.high) → rs ≠ [] → widest rs ∈ rs) →
+  (∀ rs : List Range, (∀ x ∈ rs, x.low ≤ x.high) → rs ≠ [] → ∀ r ∈ rs, r.high - r.low ≤ (widest rs).high - (widest rs).low) →
+  ∀ r : Range, r.low ≤ r.high → ([r] : List Range) ≠ ([] : List Range) → widest ([r] : List Range) = r
 
 /-- What it takes for a `Scores` to be valid. -/
 noncomputable instance : Leafel.Valid Scores := ⟨fun x => x.values ≠ [] ∧ x.best = Demo.largest.Value x.values⟩

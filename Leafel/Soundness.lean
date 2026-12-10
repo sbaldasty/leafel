@@ -31,6 +31,11 @@ theorem apply {a : β} : Returns (pure a) fun result => result = a := ret rfl
 
 theorem of_eq {m m' : Run β} (h : m = m') (hm : Returns m' Q) : Returns m Q := h ▸ hm
 
+/-- What `m` returns is `v`, if it returns `a` and is known to return `v`. -/
+theorem computes {m : Run β} {a v : β} (h : Returns m fun r => r = v ∧ Q r) (hm : m = pure a) : a = v := by
+  obtain ⟨b, rfl, rfl, -⟩ := h
+  exact (Except.ok.inj (Option.some.inj hm)).symm
+
 /-- What `m` returns is its value. -/
 theorem value [Nonempty β] {m : Run β} (hm : Returns m Q) : Returns m fun a => a = value m ∧ Q a := by
   obtain ⟨a, rfl, ha⟩ := hm

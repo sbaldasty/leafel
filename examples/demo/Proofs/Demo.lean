@@ -211,3 +211,6 @@ theorem Demo.beats.meaning.proof : Demo.beats.meaning := by
 
 theorem Demo.Scores.calls_largest.nonempty.proof : Demo.Scores.calls_largest.nonempty := by
   leafel_auto
+
+theorem Demo.widest.single.proof : Demo.widest.single := by
+  leafel_auto

@@ -1338,7 +1338,7 @@ private def checkRecord (r : Record) : M CheckedRecord := do
   return { name := r.name, pos := r.pos, types, fields, invariant, after := s.sigs.length }
 
 private def checkRoutine (module : String) (sigs : List Signature) (predicates : List CheckedPredicate)
-    (records : List CheckedRecord) (bodies : List (String × Core)) (r : Routine) : Except SourceError CheckedRoutine := do
+    (records : List CheckedRecord) (r : Routine) : Except SourceError CheckedRoutine := do
   let go : M CheckedRoutine := do
     checkNewName r.pos r.name
     -- The routine's own name is off limits for variables: the code has to refer to it.
@@ -1361,14 +1361,6 @@ private def checkRoutine (module : String) (sigs : List Signature) (predicates :
     let laws ← r.satisfies.mapM (checkGoal [] · .law)
     modify fun s => { s with used }
     let body ← lowerTail env (some r.result) r.body
-    -- A law sees the body of every routine it names. That body is the same as a function only
-    -- if the routines it passes to others are.
-    let impure (b : Core) := b.passed.find? fun g => (sigs.find? (·.name == g)).any (!·.passedPure records)
-    for law in laws do
-      for f in (law.prop.routines ++ law.duties.flatMap (·.prop.routines)).eraseDups do
-        let passed := if f == r.name then impure body else (bodies.lookup f).bind impure
-        if let some g := passed then
-          err law.pos s!"a law can't name `{f}` yet: it sees the body of `{f}`, which passes `{g}` to another routine, and `{g}` takes a record with an invariant"
     return { sig, pos := r.pos, recursive := body.calls r.name, laws, body }
   (·.1) <$> go.run { sigs, predicates, records, module, self := r.name }
 
@@ -1379,8 +1371,7 @@ def checkFile (module : String) (ds : List Decl) : Except SourceError CheckedFil
     let state : State := { sigs, module, predicates := out.predicates, records := out.records }
     match d with
     | .routine r =>
-      let bodies := out.routines.map fun r => (r.sig.name, r.body)
-      out := { out with routines := out.routines ++ [← checkRoutine module sigs out.predicates out.records bodies r] }
+      out := { out with routines := out.routines ++ [← checkRoutine module sigs out.predicates out.records r] }
     | .predicate p =>
       let (p, _) ← (checkPredicate p).run state
       out := { out with predicates := out.predicates ++ [{ p with after := sigs.length, index }] }
