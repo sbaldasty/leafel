@@ -1,0 +1,162 @@
+-- Laws, and calls to routines in contracts and laws.
+-- A routine or record marked ✗ is wrong on purpose, or can't be proved automatically: its
+-- theorems needn't be proved, but the generated files must still compile and the code must
+-- still run.
+
+-- Copied from other modules, which this one can't import.
+routine half (x : Int) : Int
+  requires
+    x_nonneg: x >= 0
+  ensures
+    at_most_half: 2 * result <= x
+  := x / 2
+
+-- Laws. A predicate may share its name with a law, a variable or a clause.
+predicate symmetric (f : Int -> Int -> Bool) := forall x : Int, forall y : Int, f x y ==> f y x
+predicate agree (f g : Int → Int) (from_ : Int) := ∀ x : Int, x ≥ from_ → f x = g x
+predicate both (f : Int → Int → Bool) (xs : List Int) := symmetric f ∧ ∀ x ∈ xs, f x x
+
+-- The contract of `half` doesn't say what it returns, but the same call always
+-- returns the same thing.
+routine sameHalf (x y : Int) : Bool
+  requires
+    nonneg: x ≥ 0 ∧ y ≥ 0
+  satisfies
+    symmetric: symmetric sameHalf
+    reflexive: ∀ symmetric : Int, sameHalf symmetric symmetric
+  := half x = half y
+
+-- A law assumes `requires` for the values it quantifies over, and only next to the call.
+predicate fixes (f : Int → Int) (c : Int) := f c = c
+predicate associative (f : Int → Int → Int) :=
+  ∀ x : Int, ∀ y : Int, ∀ z : Int, f (f x y) z = f x (f y z)
+
+routine add (x y : Int) : Int
+  requires
+    nonneg: x ≥ 0 ∧ y ≥ 0
+  satisfies
+    associative: associative add
+    constant: half 0 = 0 ∧ fixes half 0
+    nested: ∀ x : Int, half (half x) ≤ x
+    guarded: ∀ x : Int, x ≥ 0 → half x ≤ x
+    beside: ∀ x : Int, half x ≤ x ∧ x * 0 = 0
+    branch: ∀ x : Int, (if x ≥ 0 then half x else x) ≤ x
+    operand: ∀ x : Int, ∀ b : Bool, b = (∃ y : Int, half y = half x) → b
+    members: ∀ xs : List Int, ∀ x ∈ xs, half x ≤ x
+    fixed: ∀ x : Int, fixes half x → x = 0
+  := x + y
+
+-- ✗ Wrong, every one of them. Assuming too much would make them provable.
+routine unguarded (x : Int) : Int
+  satisfies
+    constant: half (-1) = -1
+    nested: ∀ x : Int, half (half x - 1) ≤ x
+    beside: ∀ x : Int, half x ≤ x ∧ x ≥ 0
+    branch: ∀ x : Int, (if x ≥ 0 then half x else 7) ≤ x
+    exists_: ∃ x : Int, half x = -5
+    denied: ¬(∀ x : Int, half x ≥ 0)
+    members: ∀ x ∈ [-1, 2], half x ≤ x
+    fixed: fixes half (-1)
+  := x
+
+-- ✗ Wrong: `<` isn't reflexive.
+routine less (a b : Int) : Bool
+  satisfies
+    reflexive: ∀ x : Int, less x x
+    irreflexive: ∀ x : Int, ¬less x x
+  := a < b
+
+-- Every kind of step, in a body that a law has to see through.
+-- ✗ Not automatic: a call to `half`, and `anything`.
+routine winding (x : Int) (ys : List Int) (b : Bool) : Int
+  requires
+    nonneg: x ≥ 0
+    squares: ∀ z : Int, z * z ≥ 0
+  ensures
+    anything: ∃ z : Int, z = result
+    self: result = result
+  satisfies
+    on_empty: ∀ x : Int, x ≥ 0 ∧ (∀ z : Int, z * z ≥ 0) → winding x [] true = half x + 2 * x + 1
+    on_flag: ∀ b : Bool, (∀ z : Int, z * z ≥ 0) → winding 0 [7] b = winding 0 [7] (b ∧ true)
+  := let r := (if b then half x else let y := x / (x + 1); assert same: y = y; assert all: ∀ z : Int, z = z; y)
+     let first := (match ys with | [] => 1 | y :: _ => if y > x then y % (x + 1) else 0)
+     let big := x > 3 and (∀ y ∈ ys, y < x)
+     let twice := (if big then x + x else 2 * x)
+     match ys with
+     | [] => r + twice + first
+     | y :: rest => match rest with
+       | [] => if b or big then r + first else first + r
+       | y :: _ => half (y * y)
+
+-- Recursive routines can have laws too.
+routine count (xs : List Int) : Int
+  ensures
+    nonneg: result ≥ 0
+  satisfies
+    one: ∀ x : Int, count [x] = 1
+    agrees: ∀ x : Int, ∀ xs : List Int, count (x :: xs) = 1 + count xs
+  := match xs with
+     | [] => 0
+     | _ :: rest => 1 + count rest
+
+routine double (x : Int) : Int := x + x
+
+-- `less` and `x` are parameters here, and a routine and a variable elsewhere.
+-- ✗ Relies on `less`.
+routine twice (less : Int) : Int
+  satisfies
+    agrees: agree twice double 0 ∧ ¬(∃ x : Int, twice x ≠ 2 * x)
+    both: ∀ xs : List Int, both less xs → xs = [] ∨ both less []
+  := less * 2
+
+-- Contracts can call earlier routines, if they can show that the calls are allowed.
+routine atMostHalf (x limit : Int) : Int
+  requires
+    small: x ≤ half limit
+    nonneg: limit ≥ 0
+  ensures
+    still_small: result ≤ half limit
+    shift: ∀ y : Int, half y = half y ∧ result = x
+  := assert same: half limit = half limit
+     x
+
+-- The contract of `atMostHalf` mentions `half`, so its callers have to know about that.
+routine chain (limit : Int) : Int
+  requires
+    nonneg: limit ≥ 0
+  ensures
+    small: result ≤ half limit
+    double: result + result ≤ limit
+  := atMostHalf (half limit) limit
+
+-- The same call always returns the same thing, and `sameHalf` is symmetric.
+routine swap (x y : Int) : Bool
+  requires
+    nonneg: x ≥ 0 ∧ y ≥ 0
+    same: sameHalf x y
+  ensures
+    swapped: result
+  := sameHalf y x
+
+-- ✗ Can't be proved: `double` has no contract or laws, and callers don't see its body.
+routine lawless (x : Int) : Int
+  ensures
+    hidden: result = 2 * x
+  := double x
+
+-- ✗ Wrong: nothing shows that these calls are allowed.
+routine careful (x : Int) (xs : List Int) : Int
+  requires
+    before: half x ≥ 0
+  ensures
+    after: half result = half result
+    members: ∀ y ∈ xs, half y = half y
+  := x
+
+-- ✗ Relies on `careful`, which is wrong.
+-- Names the routines whose contracts call others, so the generated proofs have to follow
+-- their code.
+routine everything (x : Int) : Int
+  satisfies
+    calls: ∀ x : Int, chain x = chain x ∧ swap x x = swap x x ∧ careful x [] = x
+  := x

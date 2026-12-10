@@ -161,6 +161,32 @@ def edit (file old new : String) : IO Unit := do
   if (text.splitOn old).length == 1 then throw (IO.userError s!"{file} doesn't contain {old}")
   IO.FS.writeFile file (text.replace old new)
 
+/-- What `leafel status` says of each routine and record: its module, its name (`record R`
+for a record), and whether it is verified. -/
+def statusMarks (status : String) : List (String × String × Bool) := Id.run do
+  let mut module := ""
+  let mut out := []
+  for line in status.splitOn "\n" do
+    if line.startsWith "src/" then module := ((line.drop 4).toString.splitOn ".").head!
+    else if line.startsWith "  ✓ " || line.startsWith "  ✗ " then
+      out := out ++ [(module, ((line.drop 4).toString.splitOn " (").head!, line.startsWith "  ✓ ")]
+  return out
+
+/-- The routines and records that a source file marks as not expected to verify: one of the
+comment lines just above them starts with `-- ✗`. -/
+def markedWrong (src : String) : List String := Id.run do
+  let mut comments : List String := []
+  let mut out := []
+  for line in src.splitOn "\n" do
+    if line.startsWith "--" then comments := comments ++ [line] else
+    if comments.any (·.startsWith "-- ✗") then
+      match line.splitOn " " with
+      | "routine" :: name :: _ => out := out ++ [name]
+      | "record" :: name :: _ => out := out ++ [s!"record {name}"]
+      | _ => pure ()
+    comments := []
+  return out
+
 def main : IO UInt32 := do
   let f : Failures := { count := ← IO.mkRef 0 }
   for (src, message) in rejected do f.expect src message (errorFor src)
@@ -173,51 +199,53 @@ def main : IO UInt32 := do
   -- Odd programs: everything generated must compile, proved or not.
   let odd := "tests/project-copy"
   copyProject "tests/project" odd
-  for (e, value) in [
-      ("careless 4 0", "contract violation: division by zero"),
+  for (m, e, value) in [
+      ("Basics", "careless 4 0", "contract violation: division by zero"),
       -- Only the calls in the expression itself are tested.
-      ("careless (-4) 1", "-6"),
-      ("half (-4)", "contract violation: half requires x_nonneg: x >= 0"),
-      ("1 + half (half 2 - 3)", "contract violation: half requires x_nonneg: x >= 0"),
-      ("wrongAbs (-3)", "contract violation: wrongAbs ensures nonneg: result ≥ 0"),
-      ("assert small: 2 < 1; 5", "contract violation: the expression asserts small: 2 < 1"),
-      ("forgetful []", "contract violation: forgetful has no case for []"), ("forgetful [\"b\"]", "\"ab\""),
-      ("match [1] with | [] => 2", "contract violation: the expression has no case for x :: rest"),
-      ("first []", "contract violation: first requires nonempty: xs ≠ []"),
-      ("omissions 1 [2, 3]", "6"), ("idents false 5", "false"), ("appends true 0", "[true, true, false]"),
-      ("flips [1, -1]", "[[true, false]]"), ("containsFlag true [false]", "false"), ("ident (1 - 2)", "-1"),
-      ("append [] [\"a\"]", "[\"a\"]"), ("constant isPositive 1 2", "true"), ("mapAny same [1, 2]", "[1, 2]"), ("idents2 false 3", "[false]"),
-      ("guarded [true]", "1"), ("nested [5] [6]", "1"), ("inline [] [6]", "0"), ("inline [5] []", "1"),
-      ("middle 3 false", "10"), ("numerals 1", "true"), ("divides 0 3", "false"),
-      ("noneOrDivides 0 3", "true"), ("shadow 1 2", "6"), ("capture 5 [3]", "5"),
-      ("evens [1, 2, 3, 4]", "[2, 4]"), ("quote \"x\"", "\"-/ \\\"x\\\\\""), ("1 - 2", "-1"),
-      ("span 3 1", "{ start := 1, stop := 3 }"), ("(point 4).stop", "4"), ("{ point 1 with stop := 5 }", "{ start := 1, stop := 5 }"),
-      ("Pos { value := 0 }", "contract violation: the expression makes a Pos, which requires positive: value > 0"),
-      ("posValue (Pos { value := 2 })", "2"), ("points [1, 2] = [point 1, point 2]", "true"),
-      ("densities [span 1 3, point 2]", "[33, 100]"), ("longest [span 1 3, span 9 0]", "{ start := 0, stop := 9 }"),
-      ("pointSpan 4", "0"),
-      ("swapPair (pairUp 1 (point 2))", "{ first := { start := 2, stop := 2 }, second := 1 }"),
-      ("Tagged { tag := \"t\", items := [2], main := 1 }", "contract violation: the expression makes a Tagged, which requires member: main ∈ items"),
-      ("relabel (Pair { first := true, second := [\"a\"] }) 5", "{ first := 5, second := [\"a\"] }"),
-      ("samePair (Pair { first := 1, second := \"a\" }) (pairOf 1 \"a\")", "true"),
-      ("firsts [pairUp 1 (point 2)]", "[1]"), ("noSpans 3", "{ first := 3, second := [] }"),
+      ("Basics", "careless (-4) 1", "-6"),
+      ("Basics", "half (-4)", "contract violation: half requires x_nonneg: x >= 0"),
+      ("Basics", "1 + half (half 2 - 3)", "contract violation: half requires x_nonneg: x >= 0"),
+      ("Basics", "wrongAbs (-3)", "contract violation: wrongAbs ensures nonneg: result ≥ 0"),
+      ("Basics", "assert small: 2 < 1; 5", "contract violation: the expression asserts small: 2 < 1"),
+      ("Matches", "forgetful []", "contract violation: forgetful has no case for []"), ("Matches", "forgetful [\"b\"]", "\"ab\""),
+      ("Matches", "match [1] with | [] => 2", "contract violation: the expression has no case for x :: rest"),
+      ("Matches", "first []", "contract violation: first requires nonempty: xs ≠ []"),
+      ("Matches", "omissions 1 [2, 3]", "6"), ("Generics", "idents false 5", "false"), ("Generics", "appends true 0", "[true, true, false]"),
+      ("Generics", "flips [1, -1]", "[[true, false]]"), ("Generics", "containsFlag true [false]", "false"), ("Generics", "ident (1 - 2)", "-1"),
+      ("Generics", "append [] [\"a\"]", "[\"a\"]"), ("Generics", "constant isPositive 1 2", "true"), ("Generics", "mapAny same [1, 2]", "[1, 2]"), ("Generics", "idents2 false 3", "[false]"),
+      ("Generics", "guarded [true]", "1"), ("Matches", "nested [5] [6]", "1"), ("Matches", "inline [] [6]", "0"), ("Matches", "inline [5] []", "1"),
+      ("Basics", "middle 3 false", "10"), ("Basics", "numerals 1", "true"), ("Basics", "divides 0 3", "false"),
+      ("Basics", "noneOrDivides 0 3", "true"), ("Basics", "shadow 1 2", "6"), ("Basics", "capture 5 [3]", "5"),
+      ("Basics", "evens [1, 2, 3, 4]", "[2, 4]"), ("Basics", "quote \"x\"", "\"-/ \\\"x\\\\\""), ("Basics", "1 - 2", "-1"),
+      ("Records", "span 3 1", "{ start := 1, stop := 3 }"), ("Records", "(point 4).stop", "4"), ("Records", "{ point 1 with stop := 5 }", "{ start := 1, stop := 5 }"),
+      ("Records", "Pos { value := 0 }", "contract violation: the expression makes a Pos, which requires positive: value > 0"),
+      ("Records", "posValue (Pos { value := 2 })", "2"), ("Records", "points [1, 2] = [point 1, point 2]", "true"),
+      ("Records", "densities [span 1 3, point 2]", "[33, 100]"), ("Records", "longest [span 1 3, span 9 0]", "{ start := 0, stop := 9 }"),
+      ("Records", "pointSpan 4", "0"),
+      ("Records", "swapPair (pairUp 1 (point 2))", "{ first := { start := 2, stop := 2 }, second := 1 }"),
+      ("Records", "Tagged { tag := \"t\", items := [2], main := 1 }", "contract violation: the expression makes a Tagged, which requires member: main ∈ items"),
+      ("Records", "relabel (Pair { first := true, second := [\"a\"] }) 5", "{ first := 5, second := [\"a\"] }"),
+      ("Records", "samePair (Pair { first := 1, second := \"a\" }) (pairOf 1 \"a\")", "true"),
+      ("Records", "firsts [pairUp 1 (point 2)]", "[1]"), ("Records", "noSpans 3", "{ first := 3, second := [] }"),
       -- An invariant that calls routines can't be tested.
-      ("halve 4", "{ whole := 4, part := 2 }"), ("Careless { low := -3 }", "{ low := -3 }")] do
-    let out ← run odd ["eval", "Tricky", e]
-    f.expect e value ((out.splitOn "\n").getLast!)
+      ("Records", "halve 4", "{ whole := 4, part := 2 }"), ("Records", "Careless { low := -3 }", "{ low := -3 }")] do
+    let out ← run odd ["eval", m, e]
+    f.expect s!"{m}: {e}" value ((out.splitOn "\n").getLast!)
   discard <| run odd ["prove"]
   let status ← run odd ["status"]
-  for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less", "forgetful", "constant", "unguardedGeneric", "fusion", "moved", "emptied", "swapTwice"] do f.expectPart "status" s!"✗ {r} " status
-  for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap", "map", "triples", "compose", "roundTrip", "assertions", "first", "onlyEmpty", "omissions", "nested", "inline", "ident", "idents", "append", "appends", "mapAny", "mapTwice", "flips", "contains", "containsFlag", "atLeastHalf", "callsAtLeastHalf", "fixedPoint", "same", "pair", "sameAll", "idents2", "guarded", "merge",
-      "atMost", "span", "length2", "point", "points", "keep", "applied", "applyPoint", "spans", "firstSpan", "retitled",
-      "single", "shrink", "startOf", "posValue", "top", "longer", "longest", "density", "densities", "spanOf", "pointSpan",
-      "swapPair", "firstOf", "pairUp", "pairWidth", "swappedWidth", "keptWidth", "tagged", "mainOf", "taggedWidth", "relabel",
-      "started", "noSpans", "firsts", "pairOf", "samePair", "nestedPair", "halve", "partOf",
-      "record Halved", "record Shadow", "headOf", "record Headed", "headed",
-      "smaller", "largestPos", "spanOne", "applySpan", "viaApply", "twiceDensity", "pickPos", "keepAll", "bundled"] do
-    f.expectPart "status" s!"✓ {r} " status
+  -- Each routine and record verifies unless its source marks it with ✗.
+  let reported := statusMarks status
+  for entry in ← System.FilePath.readDir "tests/project/src" do
+    let m := entry.path.fileStem.get!
+    let wrong := markedWrong (← IO.FS.readFile entry.path)
+    let here := reported.filter (·.1 == m)
+    if here.isEmpty then f.expect s!"status of {m}" "reported" "missing"
+    for (_, name, ok) in here do
+      f.expect s!"status of {m}: {name}" (if wrong.contains name then "✗" else "✓") (if ok then "✓" else "✗")
+    for name in wrong do
+      unless here.any (·.2.1 == name) do f.expect s!"status of {m}: {name}" "reported" "missing"
   -- A law that sees a body that passes a routine that takes records relies on what it computes.
-  f.expectPart "computes" "theorem bundled.computes" (← IO.FS.readFile s!"{odd}/Generated/Tricky/Soundness.lean")
+  f.expectPart "computes" "theorem bundled.computes" (← IO.FS.readFile s!"{odd}/Generated/Records/Soundness.lean")
 
   f.expectPart "callee's body" "✗ lawless (0/1 theorems)" status
   f.expectPart "calls in contracts" "✗ careful (2/3 theorems)" status
@@ -227,25 +255,25 @@ def main : IO UInt32 := do
   f.expectPart "guards" "✗ unguarded (0/8 theorems)" status
   f.expectPart "guards" "not automatic: the call to `half` at" ((status.splitOn "unguarded.constant").getLast!)
   f.expectPart "guards" "x ≥ 0 ∧ y ≥ 0 ∧ sameHalf x y = true → sameHalf y x = true"
-    (← IO.FS.readFile s!"{odd}/Generated/Tricky/Theorems.lean")
+    (← IO.FS.readFile s!"{odd}/Generated/Laws/Theorems.lean")
   -- A disallowed `x` must not count as a witness.
-  f.expectPart "guards" "∃ x : Int, x ≥ 0 ∧ half x = -5" (← IO.FS.readFile s!"{odd}/Generated/Tricky/Theorems.lean")
+  f.expectPart "guards" "∃ x : Int, x ≥ 0 ∧ half x = -5" (← IO.FS.readFile s!"{odd}/Generated/Laws/Theorems.lean")
 
   -- Only the third call to `half` is to blame.
-  f.expectPart "blame" "Tricky.halves.calls_half.x_nonneg\n        not automatic: the call to `half` at 133:30\n  ✓" status
+  f.expectPart "blame" "Basics.halves.calls_half.x_nonneg\n        not automatic: the call to `half` at 139:30\n  ✓" status
 
-  f.expectPart "terminates" "unproved: `forever` terminates: some measure of its arguments gets smaller whenever it calls itself\n        Tricky.forever.terminates\n        not automatic: the call to `forever` at 25:6" status
+  f.expectPart "terminates" "unproved: `forever` terminates: some measure of its arguments gets smaller whenever it calls itself\n        Basics.forever.terminates\n        not automatic: the call to `forever` at 27:6" status
 
   f.expectPart "invariant" "unproved: `moved` makes a `Track`, which requires `covered: main ∈ spans`" status
   f.expectPart "generic invariant" "unproved: `emptied` makes a `Tagged`, which requires `nonempty: items ≠ []`" status
 
   -- The calls in an invariant must be allowed, and that is up to the record.
   f.expectPart "invariant calls" "routines and 3 of 4 records verified" status
-  f.expectPart "invariant calls" "✗ record Careless (0/1 theorems)\n      src/Tricky.leafel:963:12: unproved: the invariant of `Careless` calls `half`, which requires `x_nonneg: x >= 0`\n        Tricky.Careless.calls_half.x_nonneg\n        not automatic: the call to `half` at 963:12\n      relies on `wrongAbs`, which isn't verified" status
+  f.expectPart "invariant calls" "✗ record Careless (0/1 theorems)\n      src/Records.leafel:380:12: unproved: the invariant of `Careless` calls `half`, which requires `x_nonneg: x >= 0`\n        Records.Careless.calls_half.x_nonneg\n        not automatic: the call to `half` at 380:12\n      relies on `wrongAbs`, which isn't verified" status
   -- A field named after a function in the theorem is renamed there.
-  f.expectPart "invariant calls" "∀ atMost' : Int,\n  ∀ span : Span," (← IO.FS.readFile s!"{odd}/Generated/Tricky/Theorems.lean")
+  f.expectPart "invariant calls" "∀ atMost' : Int,\n  ∀ span : Span," (← IO.FS.readFile s!"{odd}/Generated/Records/Theorems.lean")
 
-  f.expectPart "omitted case" "`forgetful` omits the case `[]`, so it must be impossible\n        Tricky.forgetful.omits.nil\n        not automatic: the `match` at" status
+  f.expectPart "omitted case" "`forgetful` omits the case `[]`, so it must be impossible\n        Matches.forgetful.omits.nil\n        not automatic: the `match` at" status
 
   -- The example verifies, and stops verifying when someone meddles with it.
   let demo := "examples/demo-copy"

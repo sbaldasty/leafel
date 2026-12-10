@@ -1,0 +1,76 @@
+-- Cases that are left out of a `match`.
+-- A routine or record marked ✗ is wrong on purpose, or can't be proved automatically: its
+-- theorems needn't be proved, but the generated files must still compile and the code must
+-- still run.
+
+-- Cases that are left out, because they can't happen.
+routine first (xs : List Int) : Int
+  requires
+    nonempty: xs ≠ []
+  ensures
+    member: result ∈ xs
+  satisfies
+    one: ∀ x : Int, first [x] = x
+    body: ∀ x : Int, ∀ xs : List Int, first (x :: xs) = x
+  := match xs with
+     | x :: _ => x
+
+routine onlyEmpty (xs : List Int) (b : Bool) : Bool
+  requires
+    empty: xs = []
+  ensures
+    same: result = b
+  satisfies
+    body: ∀ b : Bool, onlyEmpty [] b = b
+  := match xs with | [] => b
+
+-- In the middle of an expression, in either order, and more than once. The omitted case
+-- mustn't clash with `x` and `rest`.
+routine omissions (x : Int) (rest : List Int) : Int
+  requires
+    two: length rest = 2
+  ensures
+    sum: ∃ a : Int, ∃ b : Int, rest = [a, b] ∧ result = x + a + b
+  satisfies
+    body: ∀ x : Int, omissions x [x, x] = 3 * x
+  := let a := (match rest with | a :: _ => a)
+     let none := (match rest with
+                  | _ :: more => (match more with
+                                  | _ :: end_ => end_
+                                  | [] => [7]))
+     let zero := (match none with | [] => 0)
+     x + a + zero + (match rest with | _ :: more => match more with | b :: _ => b)
+
+-- The last case belongs to the outer `match`, because that is where it lines up.
+routine nested (xs ys : List Int) : Int
+  requires
+    one_empty: xs = [] → ys = []
+  ensures
+    meaning: xs ≠ [] → result = 1
+  := match xs with
+     | [] => match ys with
+             | [] => 0
+     | _ :: _ => 1
+
+-- The same on one line, where the second case belongs to the outer `match` because the
+-- inner one already has such a case.
+routine inline (xs ys : List Int) : Int
+  requires
+    some_: xs = [] → ys ≠ []
+  ensures
+    meaning: xs ≠ [] → result = 1
+  := match xs with | [] => match ys with | _ :: _ => 0 | _ :: _ => 1
+
+-- ✗ Wrong: nothing rules out `[]`. Only the second `match` is to blame.
+routine forgetful (xs : List String) : String
+  := let a := (match "a" :: xs with | x :: _ => x)
+     match xs with
+     | x :: _ => a ++ x
+
+-- ✗ Relies on `forgetful`, which is wrong.
+-- Names the routines that leave out cases, so the generated proofs have to follow their code.
+routine everything (x : Int) : Int
+  satisfies
+    cases: ∀ x : Int, nested [x] [] = nested [x] [] ∧ inline [x] [] = inline [x] []
+    omitted: ∀ xs : List String, forgetful xs = forgetful xs
+  := x

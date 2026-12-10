@@ -14,8 +14,15 @@ translator's insides.
 source generates. After changing the generator, run `../../.lake/build/bin/leafel gen`
 in `examples/demo` and commit the result. `tests/project/Generated/` is not committed.
 
-`Tests.lean` matches the text that `leafel status` prints, and lists the routines of
-`tests/project/src/Tricky.leafel` by name, so a new routine there needs an entry.
+`Tests.lean` matches the text that `leafel status` prints.
+
+`tests/project/src/` has one module per topic: `Basics`, `Laws`, `Functions`, `Matches`,
+`Generics` and `Records`. Modules can't import each other, so one that needs a routine from
+another has a copy at the top. Every routine and record there must verify, unless one of the
+comment lines just above it starts with `-- ✗` (wrong on purpose, or not automatic); the test
+checks both ways. So a new test is a new routine, with `-- ✗` if it shouldn't verify. A test
+that names a position, as in `at 139:30`, has to change when lines above it move: add new
+routines at the end of a module.
 
 ## Pipeline
 

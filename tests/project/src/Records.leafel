@@ -1,0 +1,409 @@
+-- Records: invariants, records inside records, generic records.
+-- A routine or record marked ✗ is wrong on purpose, or can't be proved automatically: its
+-- theorems needn't be proved, but the generated files must still compile and the code must
+-- still run.
+
+-- Copied from other modules, which this one can't import.
+routine half (x : Int) : Int
+  requires
+    x_nonneg: x >= 0
+  ensures
+    at_most_half: 2 * result <= x
+  := x / 2
+
+-- ✗ Wrong for negative `x`.
+routine wrongAbs (x : Int) : Int
+  ensures
+    nonneg: result ≥ 0
+  := x
+
+routine first (xs : List Int) : Int
+  requires
+    nonempty: xs ≠ []
+  ensures
+    member: result ∈ xs
+  satisfies
+    one: ∀ x : Int, first [x] = x
+    body: ∀ x : Int, ∀ xs : List Int, first (x :: xs) = x
+  := match xs with
+     | x :: _ => x
+
+predicate related {T U} (f : T → U) (x : T) (y : U) := f x = y
+
+routine mapAny {T U} (f : T → U) (xs : List T) : List U
+  ensures
+    same_length: length result = length xs
+    images: ∀ y ∈ result, ∃ x ∈ xs, related f x y
+  := match xs with
+     | [] => []
+     | x :: rest => f x :: mapAny f rest
+
+routine same {T} (x : T) : T
+  ensures
+    meaning: result = x
+  := x
+
+-- Records. An invariant may call routines that have no `requires`: what is known of them
+-- is their contract.
+routine atMost (a b : Int) : Bool
+  ensures
+    meaning: result = (a ≤ b)
+  := a ≤ b
+
+record Span
+  start stop : Int
+  invariant
+    ordered: atMost start stop
+
+-- A record inside a record, and a list of them.
+record Track
+  name : String
+  spans : List Span
+  main : Span
+  invariant
+    nonempty: spans ≠ []
+    covered: main ∈ spans
+
+-- An invariant with nothing that can go wrong.
+record Pos
+  value : Int
+  invariant
+    positive: value > 0
+
+-- Each branch makes its own `Span`.
+routine span (a b : Int) : Span
+  ensures
+    fits: result.start ≤ result.stop
+  := if a ≤ b then Span { start := a, stop := b } else Span { stop := a, start := b }
+
+-- A `Span` made in the middle of an expression.
+routine length2 (a b : Int) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := let s := (if a ≤ b then Span { start := a, stop := b } else span a b)
+     s.stop - s.start
+
+routine point (x : Int) : Span := Span { start := x, stop := x }
+
+-- Generic routines and function arguments, at a record type.
+routine points (xs : List Int) : List Span
+  ensures
+    size: length result = length xs
+  := mapAny point xs
+
+routine keep (s : Span) : Span
+  ensures
+    ordered: result.start ≤ result.stop
+  := same s
+
+routine applied (f : Int → Span) (x : Int) : Span
+  ensures
+    ordered: result.start ≤ result.stop
+  := f x
+
+routine applyPoint (x : Int) : Span := applied point x
+
+-- Lists of records, built and taken apart.
+routine spans (s t : Span) : List Span
+  ensures
+    size: length result = 3
+  := [s, t] ++ (s :: [])
+
+routine firstSpan (ss : List Span) : Span
+  requires
+    nonempty: ss ≠ []
+  ensures
+    ordered: result.start ≤ result.stop
+  := match ss with
+     | s :: _ => s
+
+-- A copy with one field changed has to satisfy the invariant again.
+routine retitled (t : Track) (name : String) : Track
+  ensures
+    same_main: result.main = t.main
+  := { t with name := name }
+
+routine single (s : Span) : Track := Track { name := "one", spans := [s], main := s }
+
+-- ✗ Wrong: the new main span needn't be one of the spans.
+routine moved (t : Track) (a : Int) : Track := { t with main := point a }
+
+-- Recursion, with a record that has to stay valid on every call.
+routine shrink (s : Span) (n : Int) : Span
+  requires
+    nonnegative: n ≥ 0
+  ensures
+    ordered: result.start ≤ result.stop
+  := if n = 0 then s else shrink s (n - 1)
+
+-- A law about records assumes they are valid.
+routine startOf (s : Span) : Int
+  satisfies
+    ordered: ∀ s : Span, startOf s ≤ s.stop
+  := s.start
+
+routine posValue (p : Pos) : Int
+  ensures
+    positive: result > 0
+  := p.value
+
+-- A routine that takes records can be an argument: wherever it is called, its arguments are
+-- valid. Predicates about it count only valid records.
+predicate ordering {T} (f : T → T → Bool) :=
+  ∀ x : T, ∀ y : T, ∀ z : T, (f x y ∧ f y z → f x z) ∧ (f x y ∨ f y x)
+
+routine top {T} (f : T → T → Bool) (xs : List T) : T
+  requires
+    order: ordering f
+    nonempty: xs ≠ []
+  ensures
+    member: result ∈ xs
+    upper: ∀ x ∈ xs, f x result
+  := match xs with
+     | x :: rest =>
+       if rest = [] then x else
+       let m := top f rest
+       if f x m then m else x
+
+routine longer (s t : Span) : Bool
+  ensures
+    meaning: result = (s.stop - s.start ≤ t.stop - t.start)
+  satisfies
+    ordering: ordering longer
+  := s.stop - s.start ≤ t.stop - t.start
+
+routine longest (ss : List Span) : Span
+  requires
+    nonempty: ss ≠ []
+  ensures
+    longest: ∀ s ∈ ss, s.stop - s.start ≤ result.stop - result.start
+  := top longer ss
+
+-- On an invalid span this could divide by zero, so it is a function only of valid ones.
+routine density (s : Span) : Int := 100 / (s.stop - s.start + 1)
+
+routine densities (ss : List Span) : List Int
+  ensures
+    size: length result = length ss
+  := mapAny density ss
+
+-- A law can name a routine whose body passes one that takes records, here `smaller`. It sees
+-- the body as what the code computes where the call is allowed.
+routine smaller (p q : Pos) : Bool
+  ensures
+    meaning: result = (p.value ≤ q.value)
+  satisfies
+    ordering: ordering smaller
+  := p.value ≤ q.value
+
+routine largestPos (ps : List Pos) : Pos
+  requires
+    nonempty: ps ≠ []
+  satisfies
+    top: ∀ ps : List Pos, ps ≠ [] → largestPos ps = top smaller ps
+  := top smaller ps
+
+routine spanOne (s : Span) : Int := 1
+
+routine applySpan (h : Span → Int) (s : Span) : Int
+  ensures
+    same: result = h s
+  := h s
+
+routine viaApply (s : Span) : Int
+  satisfies
+    one: ∀ s : Span, viaApply s = spanOne s
+  := applySpan spanOne s
+
+-- One that takes a function itself, and one with a type parameter.
+routine twiceDensity (h : Span → Int) (s : Span) : Int
+  satisfies
+    sum: ∀ s : Span, twiceDensity density s = 2 * density s
+  := h s + applySpan density s
+
+routine pickPos {T} (ps : List Pos) (y : T) : Pos
+  requires
+    nonempty: ps ≠ []
+  satisfies
+    picks {U}: ∀ ps : List Pos, ∀ u : U, ps ≠ [] → pickPos ps u = top smaller ps
+  := top smaller ps
+
+-- Every kind of step, on every path: a `let`, an assertion, a new record, a condition, a
+-- `match` on a field and on a call's result, and a join.
+record Bundle
+  spans : List Span
+  flag : Bool
+  invariant
+    nonempty: spans ≠ []
+
+routine keepAll (ss : List Span) : List Span := ss
+
+routine bundled (b : Bundle) (x : Int) : Int
+  satisfies
+    flagged: ∀ b : Bundle, ∀ x : Int, b.flag → bundled b x = density (top longer b.spans) + x
+  := let w := density (top longer b.spans)
+     assert same: w = w
+     let c := Bundle { spans := b.spans, flag := not b.flag }
+     let y := (if x > 0 then applySpan density (top longer c.spans) else x)
+     if c.flag then
+       (match keepAll c.spans with
+        | [] => y
+        | s :: _ => density s)
+     else match b.spans with
+       | [] => w
+       | s :: rest => w + x
+
+-- A function from a type parameter to a record.
+routine spanOf {T} (f : T → Span) (x : T) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := let s := f x
+     s.stop - s.start
+
+routine pointSpan (x : Int) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := spanOf point x
+
+-- Records with type parameters. Validity reaches what they hold.
+record Pair {A B}
+  first : A
+  second : B
+
+record Tagged {T}
+  tag : String
+  items : List T
+  main : T
+  invariant
+    nonempty: items ≠ []
+    member: main ∈ items
+
+routine swapPair {A B} (p : Pair A B) : Pair B A
+  ensures
+    swapped: result.first = p.second ∧ result.second = p.first
+  := Pair { first := p.second, second := p.first }
+
+-- True, but it takes two copies of the body of `swapPair` at different types, which isn't
+-- automatic.
+-- ✗ Not automatic.
+routine swapTwice (x : Int) : Int
+  satisfies
+    twice {C D}: ∀ p : Pair C D, swapPair (swapPair p) = p
+  := x
+
+routine firstOf {A B} (p : Pair A B) : A
+  ensures
+    meaning: result = p.first
+  := p.first
+
+routine pairUp (x : Int) (s : Span) : Pair Int Span := Pair { first := x, second := s }
+
+routine pairWidth (p : Pair Int Span) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := p.second.stop - p.second.start
+
+-- What `swapPair` and `same` return from a valid pair is valid.
+routine swappedWidth (p : Pair Int Span) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := let q := swapPair p
+     q.first.stop - q.first.start
+
+routine keptWidth (p : Pair Int Span) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := let q := same p
+     q.second.stop - q.second.start
+
+routine tagged {T} (x : T) : Tagged T := Tagged { tag := "one", items := [x], main := x }
+
+routine mainOf {T} (t : Tagged T) : T
+  ensures
+    member: result ∈ t.items
+  := t.main
+
+routine taggedWidth (s : Span) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := let m := mainOf (tagged s)
+     m.stop - m.start
+
+-- ✗ Wrong: the copy has no items.
+routine emptied {T} (t : Tagged T) : Tagged T := { t with items := [] }
+
+-- A copy can change what a type parameter stands for.
+routine relabel {A B} (p : Pair A B) (x : Int) : Pair Int B := { p with first := x }
+
+-- `[]` gets its type from the other fields, or from what the result has to be.
+routine started (x : Int) : Tagged Int := Tagged { items := [x], tag := "", main := x }
+routine noSpans (x : Int) : Pair Int (List Span) := Pair { first := x, second := [] }
+
+routine firsts (ps : List (Pair Int Span)) : List Int
+  ensures
+    size: length result = length ps
+  := mapAny firstOf ps
+
+-- A generic routine that makes a record, used at two types.
+routine pairOf {A B} (x : A) (y : B) : Pair A B := Pair { first := x, second := y }
+
+routine samePair (p q : Pair Int String) : Bool := p = q
+
+routine nestedPair (p : Pair (Pair Int Span) (List (Tagged Span))) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := p.first.second.stop - p.first.second.start
+
+-- An invariant can call routines that have a `requires`. Then the record has theorems of
+-- its own, that the calls are allowed.
+record Halved
+  whole : Int
+  part : Int
+  invariant
+    nonnegative: whole ≥ 0
+    halved: part = half whole
+
+routine halve (x : Int) : Halved
+  requires
+    nonnegative: x ≥ 0
+  := Halved { whole := x, part := half x }
+
+routine partOf (h : Halved) : Int
+  ensures
+    small: 2 * result ≤ h.whole
+  := h.part
+
+-- ✗ Wrong: nothing says that `low` isn't negative. It also relies on `wrongAbs`.
+record Careless
+  low : Int
+  invariant
+    small: half low ≤ wrongAbs low
+
+-- A field named after a function in the theorems, a field that is a record, a quantifier
+-- over a field, and a type parameter.
+record Shadow {T}
+  atMost : Int
+  span : Span
+  lists : List (List Int)
+  tags : List T
+  invariant
+    bounded: atMost ≥ 0 ∧ half atMost ≤ span.stop
+    nonempty: ∀ xs ∈ lists, xs ≠ []
+    firsts: ∀ xs ∈ lists, first xs ≤ length tags
+
+-- A generic routine in the invariant of a generic record.
+routine headOf {T} (xs : List T) : T
+  requires
+    nonempty: xs ≠ []
+  ensures
+    member: result ∈ xs
+  := match xs with
+     | x :: _ => x
+
+record Headed {T}
+  items : List T
+  invariant
+    nonempty: items ≠ []
+    head: headOf items ∈ items
+
+routine headed (x : Int) : Headed Int := Headed { items := [x, x] }

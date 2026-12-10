@@ -1,0 +1,92 @@
+-- Functions as parameters, and assertions.
+-- A routine or record marked ✗ is wrong on purpose, or can't be proved automatically: its
+-- theorems needn't be proved, but the generated files must still compile and the code must
+-- still run.
+
+-- Copied from other modules, which this one can't import.
+routine half (x : Int) : Int
+  requires
+    x_nonneg: x >= 0
+  ensures
+    at_most_half: 2 * result <= x
+  := x / 2
+
+routine double (x : Int) : Int := x + x
+
+-- Functions as parameters. `triple` is a parameter here, and a routine further down.
+routine map (triple : Int → Int) (xs : List Int) : List Int
+  ensures
+    same_length: length result = length xs
+    images: ∀ y ∈ result, ∃ x ∈ xs, y = triple x
+  satisfies
+    one: ∀ f : Int → Int, ∀ x : Int, map f [x] = [f x]
+    ours: map double [3, 4] = map double [3, 4]
+  := match xs with
+     | [] => []
+     | x :: rest => triple x :: map triple rest
+
+routine triple (x : Int) : Int
+  ensures
+    meaning: result = 3 * x
+  := 3 * x
+
+-- The second law has to see through a body that passes a routine to another.
+predicate multiple (x n : Int) := ∃ k : Int, x = n * k
+routine triples (xs : List Int) (b : Bool) : List Int
+  requires
+    flag: multiple 6 3 → b ∨ ¬b
+  ensures
+    multiples: ∀ y ∈ result, y % 3 = 0
+  satisfies
+    body: ∀ xs : List Int, ∀ b : Bool, triples xs b = map triple xs
+  := let ys := (if b then map triple xs else (match xs with | [] => map triple [] | _ :: _ => map triple xs))
+     ys
+
+routine compose (f g : Int → Int) (pick : Int → Bool → List Int → Int) (x : Int) : Int
+  requires
+    inverse: ∀ y : Int, f (g y) = y
+  ensures
+    same: pick x true [] = x → result = x
+  satisfies
+    any: ∀ f : Int → Int, ∀ p : Int → Bool → List Int → Int, ∀ x : Int, compose f f p x = compose f f p x
+  := f (g (pick x (x = x) []))
+
+routine pickFirst (x : Int) (b : Bool) (xs : List Int) : Int
+  ensures
+    first: result = x
+  := x
+
+routine negate (x : Int) : Int
+  ensures
+    meaning: result = -x
+  := -x
+
+routine roundTrip (x : Int) : Int
+  ensures
+    same: result = x
+    again: compose negate negate pickFirst x = x
+  := compose negate negate pickFirst x
+
+-- ✗ Wrong: nobody promised that `f` returns something that `half` allows.
+routine halfOf (f : Int → Int) (xs : List Int) : Int
+  ensures
+    allowed: ∀ x : Int, half (f x) = half (f x)
+  := length xs
+
+-- ✗ Wrong: `triple` isn't its own inverse.
+routine wrongInverse (x : Int) : Int
+  := compose triple triple pickFirst x
+
+-- Nothing but assertions after the last step, which is then a tail call.
+routine assertions (x : Int) (b : Bool) : Int
+  requires
+    nonneg: x ≥ 0
+  ensures
+    at_most_x: result ≤ x
+  satisfies
+    body: ∀ x : Int, assertions x true = half x
+  := if b then (let y := half x; assert small: 2 * y ≤ x; y) else
+     let y := (if x > 3 then half x else 0)
+     assert same: y ≤ x
+     assert again: y ≤ x
+     y
