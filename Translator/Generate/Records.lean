@@ -9,30 +9,32 @@ laws. Nothing else depends on them, as with the calls in a contract. -/
 
 namespace Leafel
 
+open Text
+
 /-- The functions in the theorems about a record: those that its invariant calls, and those
 that say which of its fields are valid. -/
-def CheckedRecord.subjects (recs : List CheckedRecord) (rs : List CheckedRoutine) (rd : CheckedRecord) : List Subject :=
-  Leafel.subjects recs rs "" (rd.invariant.flatMap (·.functions) ++ rd.fields.flatMap (·.2.invariantRoutines recs)) []
+def CheckedRecord.subjects (gen : Gen) (rd : CheckedRecord) : List Subject :=
+  Leafel.subjects gen "" (rd.invariant.flatMap (·.functions) ++ rd.fields.flatMap (·.2.invariantRoutines gen)) []
 
 /-- The other routines that must be correct for the theorems about a record to mean anything. -/
-def CheckedRecord.reliesOn (recs : List CheckedRecord) (rs : List CheckedRoutine) (rd : CheckedRecord) : List String :=
-  (rd.subjects recs rs).map (·.routine.sig.name)
+def CheckedRecord.reliesOn (gen : Gen) (rd : CheckedRecord) : List String :=
+  (rd.subjects gen).map (·.routine.sig.name)
 
 /-- The theorems that the calls in a record's invariant are allowed: one for each clause of
 each routine's `requires`, as in a contract. -/
-def CheckedRecord.obligations (recs : List CheckedRecord) (rs : List CheckedRoutine) (rd : CheckedRecord) : Array Obligation := Id.run do
+def CheckedRecord.obligations (gen : Gen) (rd : CheckedRecord) : Array Obligation := Id.run do
   let duties := rd.invariant.flatMap (·.duties)
   if duties.isEmpty then return #[]
-  let ss := rd.subjects recs rs
+  let ss := rd.subjects gen
   -- The fields are variables, renamed where a function has the same name.
   let rec rename (fuel : Nat) (x : String) : String := match fuel with
     | 0 => x
     | fuel + 1 => if ss.any (·.routine.sig.name == x) then rename fuel (x ++ "'") else x
   let fields := rd.fields.map fun (f, t) => (f, rename (ss.length + 1) f, t)
   let σ := fields.map fun (f, y, t) => (f, Pure.var y t)
-  let common := premises <| ss.flatMap (·.known recs) ++ rd.types.map Known.type ++
+  let common := premises <| ss.flatMap (·.known gen) ++ rd.types.map Known.type ++
     fields.map (fun (_, y, t) => Known.var y t) ++
-    fields.filterMap (fun (_, y, t) => (t.validity recs (.var y t)).map (Known.validity y "" ·)) ++
+    fields.filterMap (fun (_, y, t) => (t.validity gen.records (.var y t)).map (Known.validity y "" ·)) ++
     rd.invariant.map fun c => Known.fact "" ((c.prop.subst σ).prop 26)
   let mut out : Array Obligation := #[]
   for d in duties do
@@ -47,13 +49,13 @@ def CheckedRecord.obligations (recs : List CheckedRecord) (rs : List CheckedRout
 
 /-- What it takes for a record to be valid, for type parameters that stand for it. With type
 parameters of its own, it depends on what it takes for values of those to be valid. -/
-def CheckedRecord.instance (module : String) (recs : List CheckedRecord) (rd : CheckedRecord) : String :=
+def CheckedRecord.instance (gen : Gen) (rd : CheckedRecord) : String :=
   let ty := Ty.record rd.name (rd.types.map .var)
-  let body := match ty.validity recs (.var "x" ty) with
-    | some p => s!"fun x => {((p.real module).prop)}"
+  let body := match ty.validity gen.records (.var "x" ty) with
+    | some p => s!"fun x => {((p.real gen).prop)}"
     | none => "fun _ => True"
   -- What a generic routine returns, as a function, needs a value of each type.
-  let nonempty := if (ty.invariantRoutines recs).isEmpty then [] else rd.types.map fun x => s!"[Nonempty {x}]"
+  let nonempty := if (ty.invariantRoutines gen).isEmpty then [] else rd.types.map fun x => s!"[Nonempty {x}]"
   let types := if rd.types.isEmpty then "" else
     s!"{" ".intercalate (typeBinders rd.types ++ nonempty ++ rd.types.map fun x => s!"[Leafel.Valid {x}]")} "
   lines #[s!"/-- What it takes for a `{rd.name}` to be valid. -/",

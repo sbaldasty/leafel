@@ -5,6 +5,8 @@ routine (`Known`), which becomes the premises of a theorem. -/
 
 namespace Leafel
 
+open Text
+
 inductive Kind where
   | requires | ensures | satisfies | terminates | assert
   deriving BEq
@@ -108,6 +110,8 @@ def Obligation.hyp (o : Obligation) : String :=
   "o'" ++ (o.name.drop (o.owner.length + 1)).toString.replace "." "'"
 def Obligation.pathHyp (o : Obligation) (i : Nat) : String := s!"{o.hyp}'{i}"
 
+namespace Text
+
 def conj (ps : List String) : String :=
   if ps.isEmpty then "True" else " ∧ ".intercalate ps
 
@@ -116,5 +120,7 @@ def tuple : List String → String
   | [] => "⟨⟩"
   | [p] => p
   | ps => s!"⟨{", ".intercalate ps}⟩"
+
+end Text
 
 end Leafel

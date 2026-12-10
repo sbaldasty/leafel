@@ -4,6 +4,24 @@ import Translator.Validity
 
 namespace Leafel
 
+/-- What the generator works from: the module, and everything declared in it. -/
+structure Gen where
+  module : String
+  records : List CheckedRecord
+  routines : List CheckedRoutine
+
+/-- The record named `r`. The checker has made sure that there is one. -/
+def Gen.record (gen : Gen) (r : String) : CheckedRecord :=
+  match gen.records.find? (·.name == r) with
+  | some rd => rd
+  | none => panic! s!"there is no record named {r}"
+
+/-- The routine named `f`. The checker has made sure that there is one. -/
+def Gen.routine (gen : Gen) (f : String) : CheckedRoutine :=
+  match gen.routines.find? (·.sig.name == f) with
+  | some r => r
+  | none => panic! s!"there is no routine named {f}"
+
 def Op.lean : Op → String
   | .add => "+" | .sub => "-" | .mul => "*" | .div => "/" | .mod => "%" | .append => "++"
   | .cons => "::" | .eq => "=" | .ne => "≠" | .lt => "<" | .le => "≤" | .gt => ">" | .ge => "≥"
@@ -19,6 +37,43 @@ private def Op.prec : Op → Nat × Nat × Nat
 
 def Ty.lean (t : Ty) : String := t.show
 
+/-! ## Text
+
+Helpers for writing Lean. Their names are generic, so they live in `Leafel.Text`, which only
+the generator opens. -/
+
+namespace Text
+
+def paren (need : Bool) (s : String) : String := if need then s!"({s})" else s
+
+/-- Bind types in a theorem. They have values, as every Leafel type does, and some meaning
+of which values are valid. -/
+def typeBinder (xs : List String) : String :=
+  " ".intercalate (xs.map fun x => s!"({x} : Type) [Nonempty {x}] [Leafel.Valid {x}]")
+
+/-- Declare type parameters. Lean works out what they stand for. -/
+def typeBinders (types : List String) : List String := types.map fun x => s!"\{{x} : Type}"
+
+/-- The type parameters as functions in theorems see them. -/
+def implicitTypes (types : List String) : List String :=
+  typeBinders types ++ types.map fun x => s!"[Nonempty {x}]"
+
+def binders (xs : List (String × Ty)) : String :=
+  " ".intercalate (xs.map fun (x, t) => s!"({x} : {t.lean})")
+
+def indent (lines : Array String) : Array String := lines.map ("  " ++ ·)
+
+def bullet (lines : Array String) : Array String :=
+  lines.mapIdx fun i l => (if i == 0 then "· " else "  ") ++ l
+
+def applied (f : String) (args : List String) : String := " ".intercalate (f :: args)
+
+def lines (ls : Array String) : String := "\n".intercalate ls.toList
+
+end Text
+
+open Text
+
 /-- Will Lean see that this integer expression is an `Int` and not a `Nat`?
 Bare numerals don't say, and `1 - 2` means something else in `Nat`. -/
 private partial def Pure.anchored : Pure → Bool
@@ -27,13 +82,6 @@ private partial def Pure.anchored : Pure → Bool
   | .bin .add a b | .bin .sub a b | .bin .mul a b | .bin .div a b | .bin .mod a b =>
     a.anchored || b.anchored
   | _ => true
-
-def paren (need : Bool) (s : String) : String := if need then s!"({s})" else s
-
-/-- Bind types in a theorem. They have values, as every Leafel type does, and some meaning
-of which values are valid. -/
-def typeBinder (xs : List String) : String :=
-  " ".intercalate (xs.map fun x => s!"({x} : Type) [Nonempty {x}] [Leafel.Valid {x}]")
 
 mutual
 
@@ -99,25 +147,5 @@ partial def Pure.prop (prec : Nat := 0) (e : Pure) : String :=
   | e => paren (prec > 50) s!"{e.term 51} = true"
 
 end
-
-/-- Declare type parameters. Lean works out what they stand for. -/
-def typeBinders (types : List String) : List String := types.map fun x => s!"\{{x} : Type}"
-
-/-- The type parameters as functions in theorems see them. -/
-def implicitTypes (types : List String) : List String :=
-  typeBinders types ++ types.map fun x => s!"[Nonempty {x}]"
-
-def binders (xs : List (String × Ty)) : String :=
-  " ".intercalate (xs.map fun (x, t) => s!"({x} : {t.lean})")
-
-def indent (lines : Array String) : Array String := lines.map ("  " ++ ·)
-
-def bullet (lines : Array String) : Array String :=
-  lines.mapIdx fun i l => (if i == 0 then "· " else "  ") ++ l
-
-def applied (f : String) (args : List String) : String := " ".intercalate (f :: args)
-
-
-def lines (ls : Array String) : String := "\n".intercalate ls.toList
 
 end Leafel

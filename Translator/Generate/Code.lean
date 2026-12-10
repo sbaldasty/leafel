@@ -4,6 +4,8 @@ import Translator.Generate.Print
 
 namespace Leafel
 
+open Text
+
 private def Callee.code : Callee → String
   | .routine sig => sig.name
   | .param f .. => f
@@ -28,7 +30,7 @@ def omittedCase (isNil : Bool) : String := if isNil then "[]" else "x :: rest"
 /-- The code of `who`. With `test`, it tests its assertions, the contracts of what it
 calls, and the invariants of the records it makes. Only `leafel eval` does that, and only
 for the expression itself. -/
-partial def Core.code (recs : List CheckedRecord) (who : String) (test : Bool := false) : Core → Array String
+partial def Core.code (gen : Gen) (who : String) (test : Bool := false) : Core → Array String
   | .ret _ p => #[s!"pure {p.term 1024}"]
   | .call _ x f args k =>
     -- In a call to a generic routine, the arguments have to say what their types are.
@@ -40,44 +42,44 @@ partial def Core.code (recs : List CheckedRecord) (who : String) (test : Bool :=
         (sig.requires.toArray.flatMap (testLines sig.name "requires" · σ),
          sig.ensures.toArray.flatMap (testLines sig.name "ensures" · (("result", .var x sig.result) :: σ)))
       | _, _ => (#[], #[])
-    before ++ if !test && k.returns x then #[call] else #[s!"let {x} ← {call}"] ++ after ++ k.code recs who test
-  | .letIn x p k => #[s!"let {x} : {p.ty.lean} := {p.term}"] ++ k.code recs who test
-  | .assert p k => (if test then testLines who "asserts" p else #[]) ++ k.code recs who test
+    before ++ if !test && k.returns x then #[call] else #[s!"let {x} ← {call}"] ++ after ++ k.code gen who test
+  | .letIn x p k => #[s!"let {x} : {p.ty.lean} := {p.term}"] ++ k.code gen who test
+  | .assert p k => (if test then testLines who "asserts" p else #[]) ++ k.code gen who test
   | .ite c a b =>
-    #[s!"if {c.prop} then do"] ++ indent (a.code recs who test) ++ #["else do"] ++ indent (b.code recs who test)
+    #[s!"if {c.prop} then do"] ++ indent (a.code gen who test) ++ #["else do"] ++ indent (b.code gen who test)
   | .cases xs a h t b =>
-    #[s!"match {xs.term} with", "| [] => do"] ++ indent (a.code recs who test) ++
-    #[s!"| {h} :: {t} => do"] ++ indent (b.code recs who test)
+    #[s!"match {xs.term} with", "| [] => do"] ++ indent (a.code gen who test) ++
+    #[s!"| {h} :: {t} => do"] ++ indent (b.code gen who test)
   | .omitted _ isNil _ => #[s!"Leafel.omitted {s!"{who} has no case for {omittedCase isNil}".quote}"]
   | .make _ x r ts args k =>
     let value := Pure.make r ts args
     let tests := if !test then #[] else
-      let rd := (recs.find? (·.name == r)).getD default
+      let rd := gen.record r
       rd.invariant.toArray.flatMap fun c =>
         testLines s!"{who} makes a {r}, which" "requires" (c.instTypes (rd.types.zip ts)) (rd.fields.map (·.1) |>.zip args)
-    tests ++ #[s!"let {x} : {(Ty.record r ts).lean} := {value.term}"] ++ k.code recs who test
+    tests ++ #[s!"let {x} : {(Ty.record r ts).lean} := {value.term}"] ++ k.code gen who test
   | .join x t m k =>
-    if !test && k.returns x then m.code recs who else
-    #[s!"let {x} ← (do"] ++ indent (indent (m.code recs who test)) ++ #[s!"  : {runTy t})"] ++ k.code recs who test
+    if !test && k.returns x then m.code gen who else
+    #[s!"let {x} ← (do"] ++ indent (indent (m.code gen who test)) ++ #[s!"  : {runTy t})"] ++ k.code gen who test
 
 /-- The type of a parameter in the code, where calling a function may fail. -/
 def codeTy (t : Ty) : String :=
   let (params, result) := t.uncurry
   if params.isEmpty then t.lean else " → ".intercalate (params.map (·.lean) ++ [runTy result])
 
-def CheckedRoutine.code (recs : List CheckedRecord) (r : CheckedRoutine) : Array String :=
+def CheckedRoutine.code (gen : Gen) (r : CheckedRoutine) : Array String :=
   let sig := r.sig
   #[s!"def {applied sig.name (typeBinders sig.typeNames ++ sig.params.map fun (x, t) => s!"({x} : {codeTy t})")} : {runTy sig.result} := do"] ++
-  indent (r.body.code recs sig.name) ++ (if r.recursive then #["partial_fixpoint"] else #[])
+  indent (r.body.code gen sig.name) ++ (if r.recursive then #["partial_fixpoint"] else #[])
 
 def CheckedRecord.code (rd : CheckedRecord) : Array String :=
   #[s!"structure {applied rd.name (rd.types.map fun x => s!"({x} : Type)")} where"] ++ rd.fields.toArray.map (fun (f, t) => s!"  {f} : {t.lean}") ++
     #["  deriving Nonempty, DecidableEq, Repr"]
 
 /-- A program that evaluates one expression, and tests the contracts of the calls in it. -/
-def generateEval (module : String) (recs : List CheckedRecord) (e : Core) (t : Ty) : String :=
-  lines <| #[s!"import Generated.{module}.Code", s!"open {module} in",
-    "def main : IO UInt32 := Leafel.report (do"] ++ indent (indent (e.code recs "the expression" (test := true))) ++
+def generateEval (gen : Gen) (e : Core) (t : Ty) : String :=
+  lines <| #[s!"import Generated.{gen.module}.Code", s!"open {gen.module} in",
+    "def main : IO UInt32 := Leafel.report (do"] ++ indent (indent (e.code gen "the expression" (test := true))) ++
     #[s!"  : {runTy t})", ""]
 
 end Leafel

@@ -42,6 +42,11 @@ in `examples/demo` and commit the result. `tests/project/Generated/` is not comm
    - `Soundness`: `walk`, which goes down each path of a body collecting obligations and
      writing the soundness proof; the statements of correctness; laws.
    - `Records`: the theorems that belong to a record, and its `Leafel.Valid` instance.
+
+   Generator functions take `gen : Gen` (in `Print`): the module's name, records and
+   routines. `gen.record r` and `gen.routine f` look one up, and panic if there is none,
+   since the checker has made sure there is. Helpers for writing text (`indent`, `applied`,
+   `lines`, `conj`, `tuple`, ...) are in `Leafel.Text`, which only the generator opens.
 7. `Main.lean`: the commands. It writes temporary Lean files under `.lake/leafel/` to
    find out what is proved.
 

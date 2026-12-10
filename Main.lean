@@ -12,6 +12,9 @@ structure Module where
   records : List CheckedRecord
   output : Output
 
+/-- What the generator works from, for this module. -/
+def Module.gen (m : Module) : Gen := { module := m.name, records := m.records, routines := m.routines }
+
 def Module.source (m : Module) : String := s!"src/{m.name}.leafel"
 def Module.proofs (m : Module) : FilePath := s!"Proofs/{m.name}.lean"
 
@@ -152,10 +155,10 @@ structure Owner where
 /-- The routines, and the records that have theorems, in the order they were declared. -/
 def Module.owners (m : Module) : List Owner :=
   let records (i : Nat) := (m.records.filter (·.after == i)).filterMap fun rd =>
-    if (rd.obligations m.records m.routines).isEmpty then none
-    else some { name := rd.name, pos := rd.pos, isRecord := true, reliesOn := rd.reliesOn m.records m.routines }
+    if (rd.obligations m.gen).isEmpty then none
+    else some { name := rd.name, pos := rd.pos, isRecord := true, reliesOn := rd.reliesOn m.gen }
   (m.routines.zipIdx.flatMap fun (r, i) => records i ++
-    [{ name := r.sig.name, pos := r.pos, isRecord := false, reliesOn := r.reliesOn m.records m.routines }]) ++
+    [{ name := r.sig.name, pos := r.pos, isRecord := false, reliesOn := r.reliesOn m.gen }]) ++
   records m.routines.length
 
 /-- A routine or record is verified when its theorems are proved and the routines it relies
@@ -275,7 +278,7 @@ def eval (ms : List Module) (name expr : String) : IO UInt32 := do
   let (core, t) ← orFail "expression"
     (parseExpr expr (m.records.map fun r => (r.name, r.types.length)) >>= checkExpr (m.routines.map (·.sig)) m.records)
   build #[s!"Generated.{name}.Code"]
-  let out ← runLean "Eval" (generateEval name m.records core t) #["--run"]
+  let out ← runLean "Eval" (generateEval m.gen core t) #["--run"]
   IO.print out.stdout
   IO.eprint out.stderr
   return out.exitCode
