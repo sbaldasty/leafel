@@ -7,18 +7,6 @@ namespace Demo
 
 set_option linter.unusedVariables false
 
-abbrev Predicate.reflexive {T : Type} [Leafel.Valid T] (f : T → T → Bool) : Prop :=
-  ∀ x : T, Leafel.valid x → f x x = true
-
-abbrev Predicate.antisymmetric {T : Type} [Leafel.Valid T] (f : T → T → Bool) : Prop :=
-  ∀ x : T, Leafel.valid x → (∀ y : T, Leafel.valid y → f x y = true ∧ f y x = true → x = y)
-
-abbrev Predicate.transitive {T : Type} [Leafel.Valid T] (f : T → T → Bool) : Prop :=
-  ∀ x : T, Leafel.valid x → (∀ y : T, Leafel.valid y → (∀ z : T, Leafel.valid z → f x y = true ∧ f y z = true → f x z = true))
-
-abbrev Predicate.total {T : Type} [Leafel.Valid T] (f : T → T → Bool) : Prop :=
-  ∀ x : T, Leafel.valid x → (∀ y : T, Leafel.valid y → f x y = true ∨ f y x = true)
-
 /-- `abs` returns a result, and the result satisfies its contract. -/
 def abs.Correct : Prop :=
   ∀ x : Int,
@@ -409,6 +397,18 @@ def nth.terminates : Prop :=
   Leafel.valid rest →
   ¬(i = 0) →
   measure rest (i - 1) < measure xs i
+
+abbrev Predicate.reflexive {T : Type} [Leafel.Valid T] (f : T → T → Bool) : Prop :=
+  ∀ x : T, Leafel.valid x → f x x = true
+
+abbrev Predicate.antisymmetric {T : Type} [Leafel.Valid T] (f : T → T → Bool) : Prop :=
+  ∀ x : T, Leafel.valid x → (∀ y : T, Leafel.valid y → f x y = true ∧ f y x = true → x = y)
+
+abbrev Predicate.transitive {T : Type} [Leafel.Valid T] (f : T → T → Bool) : Prop :=
+  ∀ x : T, Leafel.valid x → (∀ y : T, Leafel.valid y → (∀ z : T, Leafel.valid z → f x y = true ∧ f y z = true → f x z = true))
+
+abbrev Predicate.total {T : Type} [Leafel.Valid T] (f : T → T → Bool) : Prop :=
+  ∀ x : T, Leafel.valid x → (∀ y : T, Leafel.valid y → f x y = true ∨ f y x = true)
 
 /-- What `le` returns, as a function. -/
 noncomputable abbrev le.Value (a : Int) (b : Int) : Bool :=
@@ -858,6 +858,9 @@ def smallest.single : Prop :=
   (∀ xs : List Int, xs ≠ [] → ∀ x ∈ xs, smallest xs ≤ x) →
   ∀ x : Int, ([x] : List Int) ≠ ([] : List Int) → smallest ([x] : List Int) = x
 
+/-- What it takes for a `Range` to be valid. -/
+noncomputable instance : Leafel.Valid Range := ⟨fun x => x.low ≤ x.high⟩
+
 /-- `widen` returns a result, and the result satisfies its contract. -/
 def widen.Correct : Prop :=
   ∀ r : Range,
@@ -1006,8 +1009,5 @@ def widest.widest : Prop :=
   r ∈ rs →
   (∀ x ∈ rs, wider x r = true) →
   ∀ r' ∈ rs, r'.high - r'.low ≤ r.high - r.low
-
-/-- What it takes for a `Range` to be valid. -/
-noncomputable instance : Leafel.Valid Range := ⟨fun x => x.low ≤ x.high⟩
 
 end Demo

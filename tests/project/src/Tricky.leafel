@@ -782,3 +782,91 @@ routine pointSpan (x : Int) : Int
   ensures
     nonnegative: result ≥ 0
   := spanOf point x
+
+-- Records with type parameters. Validity reaches what they hold.
+record Pair {A B}
+  first : A
+  second : B
+
+record Tagged {T}
+  tag : String
+  items : List T
+  main : T
+  invariant
+    nonempty: items ≠ []
+    member: main ∈ items
+
+routine swapPair {A B} (p : Pair A B) : Pair B A
+  ensures
+    swapped: result.first = p.second ∧ result.second = p.first
+  := Pair { first := p.second, second := p.first }
+
+-- True, but it takes two copies of the body of `swapPair` at different types, which isn't
+-- automatic.
+routine swapTwice (x : Int) : Int
+  satisfies
+    twice {C D}: ∀ p : Pair C D, swapPair (swapPair p) = p
+  := x
+
+routine firstOf {A B} (p : Pair A B) : A
+  ensures
+    meaning: result = p.first
+  := p.first
+
+routine pairUp (x : Int) (s : Span) : Pair Int Span := Pair { first := x, second := s }
+
+routine pairWidth (p : Pair Int Span) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := p.second.stop - p.second.start
+
+-- What `swapPair` and `same` return from a valid pair is valid.
+routine swappedWidth (p : Pair Int Span) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := let q := swapPair p
+     q.first.stop - q.first.start
+
+routine keptWidth (p : Pair Int Span) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := let q := same p
+     q.second.stop - q.second.start
+
+routine tagged {T} (x : T) : Tagged T := Tagged { tag := "one", items := [x], main := x }
+
+routine mainOf {T} (t : Tagged T) : T
+  ensures
+    member: result ∈ t.items
+  := t.main
+
+routine taggedWidth (s : Span) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := let m := mainOf (tagged s)
+     m.stop - m.start
+
+-- Wrong: the copy has no items.
+routine emptied {T} (t : Tagged T) : Tagged T := { t with items := [] }
+
+-- A copy can change what a type parameter stands for.
+routine relabel {A B} (p : Pair A B) (x : Int) : Pair Int B := { p with first := x }
+
+-- `[]` gets its type from the other fields, or from what the result has to be.
+routine started (x : Int) : Tagged Int := Tagged { items := [x], tag := "", main := x }
+routine noSpans (x : Int) : Pair Int (List Span) := Pair { first := x, second := [] }
+
+routine firsts (ps : List (Pair Int Span)) : List Int
+  ensures
+    size: length result = length ps
+  := mapAny firstOf ps
+
+-- A generic routine that makes a record, used at two types.
+routine pairOf {A B} (x : A) (y : B) : Pair A B := Pair { first := x, second := y }
+
+routine samePair (p q : Pair Int String) : Bool := p = q
+
+routine nestedPair (p : Pair (Pair Int Span) (List (Tagged Span))) : Int
+  ensures
+    nonnegative: result ≥ 0
+  := p.first.second.stop - p.first.second.start

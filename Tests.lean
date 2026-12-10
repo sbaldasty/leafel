@@ -9,6 +9,9 @@ open Leafel
 /-- A record with an invariant, for the tests below that need one. -/
 def rangeRecord : String := "record R\n  lo hi : Int\n  invariant\n    ok: lo ≤ hi\n"
 
+/-- A record with a type parameter. -/
+def boxRecord : String := "record Box {A}\n  x y : A\n"
+
 /-- Source text, and the error it must produce. -/
 def rejected : List (String × String) := [
   ("routine f (x : Int) : Int := x + \"a\"", "1:34: expected type Int, but this has type String"),
@@ -123,7 +126,18 @@ def rejected : List (String × String) := [
   (rangeRecord ++ "routine f (r : R) : Int := r.mid", "5:30: `R` has no field `mid`"),
   (rangeRecord ++ "routine f (x : Int) : Int := { x with lo := 1 }", "5:32: expected a record, but this has type Int"),
   (rangeRecord ++ "routine f (r : R) : R := r ++ r", "5:28: `++` joins strings or lists, not R"),
-  (rangeRecord ++ "routine f {R} (x : R) : Int := 1", "5:12: `R` is a record: choose another name")]
+  (rangeRecord ++ "routine f {R} (x : R) : Int := 1", "5:12: `R` is a record: choose another name"),
+  ("record P {A}\n  x : Int", "1:11: `P` needs a field whose type mentions `A`"),
+  ("record P {P}\n  x : P", "1:11: `P` is the name of the record: choose another name"),
+  ("record A {T}\n  x : List (A T)", "2:3: `A` can't contain itself"),
+  (boxRecord ++ "routine f (p : Box) : Int := 1", "3:19: expected a type: `Box` takes 1 type, as in `Box Int`, found `)`"),
+  (boxRecord ++ "routine f {T} (p q : Box T) : Bool := p = q",
+    "3:41: code can't compare values of type Box T, unless it is given a function such as `eq : Box T → Box T → Bool`"),
+  (boxRecord ++ "routine f (x : Int) : Int := let b := Box { x := [], y := [] }\n  1", "3:50: can't tell what type of list `[]` is here"),
+  (boxRecord ++ "routine f (x : Int) : Box Bool := Box { x := true, y := x }", "3:57: expected type Bool, but this has type Int"),
+  (boxRecord ++ "routine f (b : Box Int) : Int := let c := { b with x := true }\n  1", "3:57: expected type Int, but this has type Bool"),
+  (boxRecord ++ "routine f (b : Box Int) : Box Bool := { b with x := true }", "3:39: the field `y` of the copy would have type Bool, but it has type Int"),
+  (boxRecord ++ "routine f (b : Box Int) : Int satisfies l {B}: ∀ b : Box B, f b = 1 := 1", "3:63: expected type Box Int, but this has type Box B")]
 
 def errorFor (src : String) : String :=
   match parseFile src >>= checkFile "Test" with
@@ -185,15 +199,22 @@ def main : IO UInt32 := do
       ("Pos { value := 0 }", "contract violation: the expression makes a Pos, which requires positive: value > 0"),
       ("posValue (Pos { value := 2 })", "2"), ("points [1, 2] = [point 1, point 2]", "true"),
       ("densities [span 1 3, point 2]", "[33, 100]"), ("longest [span 1 3, span 9 0]", "{ start := 0, stop := 9 }"),
-      ("pointSpan 4", "0")] do
+      ("pointSpan 4", "0"),
+      ("swapPair (pairUp 1 (point 2))", "{ first := { start := 2, stop := 2 }, second := 1 }"),
+      ("Tagged { tag := \"t\", items := [2], main := 1 }", "contract violation: the expression makes a Tagged, which requires member: main ∈ items"),
+      ("relabel (Pair { first := true, second := [\"a\"] }) 5", "{ first := 5, second := [\"a\"] }"),
+      ("samePair (Pair { first := 1, second := \"a\" }) (pairOf 1 \"a\")", "true"),
+      ("firsts [pairUp 1 (point 2)]", "[1]"), ("noSpans 3", "{ first := 3, second := [] }")] do
     let out ← run odd ["eval", "Tricky", e]
     f.expect e value ((out.splitOn "\n").getLast!)
   discard <| run odd ["prove"]
   let status ← run odd ["status"]
-  for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less", "forgetful", "constant", "unguardedGeneric", "fusion", "moved"] do f.expectPart "status" s!"✗ {r} " status
+  for r in ["careless", "wrongAbs", "forever", "middle", "halves", "unguarded", "less", "forgetful", "constant", "unguardedGeneric", "fusion", "moved", "emptied", "swapTwice"] do f.expectPart "status" s!"✗ {r} " status
   for r in ["half", "aliased", "divides", "numerals", "evens", "swapped", "sorted", "sameHalf", "add", "count", "atMostHalf", "chain", "swap", "map", "triples", "compose", "roundTrip", "assertions", "first", "onlyEmpty", "omissions", "nested", "inline", "ident", "idents", "append", "appends", "mapAny", "mapTwice", "flips", "contains", "containsFlag", "atLeastHalf", "callsAtLeastHalf", "fixedPoint", "same", "pair", "sameAll", "idents2", "guarded", "merge",
       "atMost", "span", "length2", "point", "points", "keep", "applied", "applyPoint", "spans", "firstSpan", "retitled",
-      "single", "shrink", "startOf", "posValue", "top", "longer", "longest", "density", "densities", "spanOf", "pointSpan"] do
+      "single", "shrink", "startOf", "posValue", "top", "longer", "longest", "density", "densities", "spanOf", "pointSpan",
+      "swapPair", "firstOf", "pairUp", "pairWidth", "swappedWidth", "keptWidth", "tagged", "mainOf", "taggedWidth", "relabel",
+      "started", "noSpans", "firsts", "pairOf", "samePair", "nestedPair"] do
     f.expectPart "status" s!"✓ {r} " status
 
   f.expectPart "callee's body" "✗ lawless (0/1 theorems)" status
@@ -214,6 +235,7 @@ def main : IO UInt32 := do
   f.expectPart "terminates" "unproved: `forever` terminates: some measure of its arguments gets smaller whenever it calls itself\n        Tricky.forever.terminates\n        not automatic: the call to `forever` at 25:6" status
 
   f.expectPart "invariant" "unproved: `moved` makes a `Track`, which requires `covered: main ∈ spans`" status
+  f.expectPart "generic invariant" "unproved: `emptied` makes a `Tagged`, which requires `nonempty: items ≠ []`" status
 
   f.expectPart "omitted case" "`forgetful` omits the case `[]`, so it must be impossible\n        Tricky.forgetful.omits.nil\n        not automatic: the `match` at" status
 

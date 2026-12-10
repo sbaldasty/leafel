@@ -18,8 +18,8 @@ inductive Ty where
   | fn (arg result : Ty)
   /-- A type parameter. It never stands for the type of a function. -/
   | var (name : String)
-  /-- A record type, declared earlier in the file. -/
-  | record (name : String)
+  /-- A record type, declared earlier in the file, and what its type parameters stand for. -/
+  | record (name : String) (args : List Ty)
   deriving Inhabited, BEq, Repr
 
 inductive Op where
@@ -103,6 +103,8 @@ structure Predicate where
 structure Record where
   pos : Pos
   name : String
+  /-- The type parameters. -/
+  types : List (Pos × String)
   fields : List (Pos × String × Ty)
   invariant : List Clause
   deriving Inhabited
@@ -210,8 +212,8 @@ private structure Ctx where
   columns : List Nat := []
   /-- The type parameters in scope. -/
   types : List String := []
-  /-- The records declared so far. -/
-  records : List String := []
+  /-- The records declared so far, and how many type parameters each has. -/
+  records : List (String × Nat) := []
 
 private abbrev P := ReaderT Ctx (StateT Nat (Except SourceError))
 
@@ -265,7 +267,15 @@ private partial def type : P Ty := do
   | .ident "List" => advance; return .list (← type)
   | .ident x =>
     if (← read).types.contains x then advance; return .var x
-    if (← read).records.contains x then advance; return .record x
+    if let some n := (← read).records.lookup x then
+      advance
+      let mut args := []
+      for _ in [0:n] do
+        unless (← peek).tok matches .ident _ || (← peek).tok == .sym "(" do
+          let plural := if n == 1 then "" else "s"
+          failHere s!"a type: `{x}` takes {n} type{plural}, as in `{x} {" ".intercalate (List.replicate n "Int")}`"
+        args := args ++ [← type]
+      return .record x args
     if x.front.isUpper then
       throw ⟨(← peek).pos, s!"unknown type `{x}` (a type parameter must be declared, as in `routine f \{{x}} ...`)"⟩
     failHere "a type (`Int`, `Bool`, `String`, `List ...` or a record)"
@@ -322,7 +332,7 @@ private partial def simpleAtom : P Expr := do
   match t.tok with
   | .ident s =>
     advance
-    if (← read).records.contains s && (← peek).tok == .sym "{" then
+    if (← read).records.any (·.1 == s) && (← peek).tok == .sym "{" then
       advance
       return .make t.pos s (← fieldValues)
     return .ident t.pos s
@@ -528,15 +538,17 @@ private def record : P Record := do
   let pos := (← peek).pos
   expect "record"
   let (_, name) ← ident "a record name"
+  let types ← typeParameters
+  withReader ({ · with types := types.map (·.2) }) do
   let mut fields := []
   while (← peek).tok matches .ident _ do
     let mut names := [← ident "a field name"]
     while (← peek).tok != .sym ":" do names := names ++ [← ident "a field name or `:`"]
     expect ":"
-    let t ← withReader (fun c => { c with records := c.records ++ [name] }) type
+    let t ← withReader (fun c => { c with records := c.records ++ [(name, types.length)] }) type
     fields := fields ++ names.map fun (p, x) => (p, x, t)
   let invariant ← block "invariant"
-  return { pos, name, fields, invariant }
+  return { pos, name, types, fields, invariant }
 
 private partial def decls : P (List Decl) := do
   match (← peek).tok with
@@ -545,14 +557,14 @@ private partial def decls : P (List Decl) := do
   | .sym "routine" => let r ← routine; return .routine r :: (← decls)
   | .sym "record" =>
     let r ← record
-    return .record r :: (← withReader (fun c => { c with records := c.records ++ [r.name] }) decls)
+    return .record r :: (← withReader (fun c => { c with records := c.records ++ [(r.name, r.types.length)] }) decls)
   | _ => failHere "`routine`, `predicate` or `record`"
 
 def parseFile (src : String) : Except SourceError (List Decl) := do
   let src := src.toList.toArray
   (·.1) <$> (decls.run { src, toks := ← tokenize src }).run 0
 
-def parseExpr (src : String) (records : List String := []) : Except SourceError Expr := do
+def parseExpr (src : String) (records : List (String × Nat) := []) : Except SourceError Expr := do
   let src := src.toList.toArray
   let whole : P Expr := do
     let e ← expr

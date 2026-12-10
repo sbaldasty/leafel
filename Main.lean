@@ -247,7 +247,7 @@ def verify (ms : List Module) : IO Unit := do
 def eval (ms : List Module) (name expr : String) : IO UInt32 := do
   let some m := ms.find? (·.name == name) | fail s!"there is no src/{name}.leafel"
   let (core, t) ← orFail "expression"
-    (parseExpr expr (m.records.map (·.name)) >>= checkExpr (m.routines.map (·.sig)) m.records)
+    (parseExpr expr (m.records.map fun r => (r.name, r.types.length)) >>= checkExpr (m.routines.map (·.sig)) m.records)
   build #[s!"Generated.{name}.Code"]
   let out ← runLean "Eval" (generateEval name m.records core t) #["--run"]
   IO.print out.stdout

@@ -10,28 +10,39 @@ namespace Leafel
 /-- What some type parameters stand for. -/
 abbrev Types := List (String × Ty)
 
-def Ty.vars : Ty → List String
-  | .int | .bool | .string | .record _ => []
+partial def Ty.vars : Ty → List String
+  | .int | .bool | .string => []
+  | .record _ args => args.flatMap vars
   | .list t => t.vars
   | .fn a b => a.vars ++ b.vars
   | .var x => [x]
 
 /-- Replace type parameters. -/
-def Ty.inst (τ : Types) : Ty → Ty
+partial def Ty.inst (τ : Types) : Ty → Ty
   | .var x => (τ.lookup x).getD (.var x)
   | .list t => .list (t.inst τ)
   | .fn a b => .fn (a.inst τ) (b.inst τ)
+  | .record r args => .record r (args.map (inst τ))
   | t => t
 
 /-- Find out what the type parameters in `pattern` stand for if it is to be `t`. -/
-def Ty.unify (τ : Types) (pattern t : Ty) : Option Types :=
+partial def Ty.unify (τ : Types) (pattern t : Ty) : Option Types :=
   match pattern, t with
   | .var x, t => match τ.lookup x with
     | some u => if u == t then some τ else none
     | none => if t matches .fn .. then none else some ((x, t) :: τ)
   | .list a, .list b => unify τ a b
   | .fn a b, .fn c d => do unify (← unify τ a c) b d
+  | .record r as, .record r' bs =>
+    if r != r' || as.length != bs.length then none else (as.zip bs).foldlM (fun τ (a, b) => unify τ a b) τ
   | a, b => if a == b then some τ else none
+
+/-- The records that a type mentions. -/
+partial def Ty.records : Ty → List String
+  | .record r args => r :: args.flatMap records
+  | .list t => t.records
+  | .fn a b => a.records ++ b.records
+  | _ => []
 
 /-- What a list is made of, all the way down. -/
 def Ty.element : Ty → Ty
@@ -72,8 +83,9 @@ inductive Pure where
   | holds (predicate : String) (args : List Pure)
   /-- For all types: the type parameters of a law. -/
   | forallTypes (names : List String) (body : Pure)
-  /-- A new record, with its fields in the order they were declared. -/
-  | make (record : String) (fields : List Pure)
+  /-- A new record, with what its type parameters stand for, and its fields in the order
+  they were declared. -/
+  | make (record : String) (types : List Ty) (fields : List Pure)
   | field (e : Pure) (record name : String) (ty : Ty)
   /-- That a value whose type is a type parameter is valid, whatever that means for the type. -/
   | valid (e : Pure)
@@ -84,7 +96,7 @@ partial def Pure.ty : Pure → Ty
   | int _ | neg _ | length _ => .int
   | bool _ | not _ | quant .. | value _ | holds .. | forallTypes .. | valid _ => .bool
   | app _ t .. => t
-  | make r _ => .record r
+  | make r ts _ => .record r ts
   | field _ _ _ t => t
   | cases _ a _ _ _ => a.ty
   | string _ => .string
@@ -117,7 +129,7 @@ partial def Pure.instTypes (τ : Types) : Pure → Pure
   | forallTypes xs body => forallTypes xs (body.instTypes (τ.filter (!xs.contains ·.1)))
   | quant all x over body =>
     quant all x (match over with | .inl t => .inl (t.inst τ) | .inr xs => .inr (xs.instTypes τ)) (body.instTypes τ)
-  | make r es => make r (es.map (instTypes τ))
+  | make r ts es => make r (ts.map (·.inst τ)) (es.map (instTypes τ))
   | field e r f t => field (e.instTypes τ) r f (t.inst τ)
   | valid e => valid (e.instTypes τ)
 
@@ -132,7 +144,7 @@ partial def Pure.mentions (x : String) : Pure → Bool
     (match over with | .inl _ => false | .inr xs => xs.mentions x) || (x != y && body.mentions x)
   | cases xs a h t b => xs.mentions x || a.mentions x || (x != h && x != t && b.mentions x)
   | app f _ args _ => f.mentions x || args.any (mentions x)
-  | holds _ args | make _ args => args.any (mentions x)
+  | holds _ args | make _ _ args => args.any (mentions x)
   | forallTypes _ body | field body .. | valid body => body.mentions x
 
 /-- Does this compare values of a type that might not have a test for equality? Comparing a
@@ -146,7 +158,7 @@ def Pure.needsEquality (op : Op) (a b : Pure) : Bool :=
 /-- Can Lean decide whether this is true? -/
 partial def Pure.decidable : Pure → Bool
   | .var .. | .routine .. | .int _ | .bool _ | .string _ | .default _ => true
-  | .list _ es | .app _ _ es _ | .make _ es => es.all decidable
+  | .list _ es | .app _ _ es _ | .make _ _ es => es.all decidable
   | .bin op a b => a.decidable && b.decidable && !Pure.needsEquality op a b
   | .not a | .neg a | .length a | .value a | .field a .. => a.decidable
   | .valid _ => false
@@ -159,7 +171,7 @@ partial def Pure.decidable : Pure → Bool
 partial def Pure.routines : Pure → List String
   | routine f _ => [f]
   | var .. | int _ | bool _ | string _ | default _ => []
-  | list _ es | holds _ es | make _ es => es.flatMap routines
+  | list _ es | holds _ es | make _ _ es => es.flatMap routines
   | forallTypes _ body | field body .. | valid body => body.routines
   | app f _ args _ => f.routines ++ args.flatMap routines
   | bin _ a b => a.routines ++ b.routines
@@ -172,7 +184,7 @@ partial def Pure.routines : Pure → List String
 partial def Pure.calledVars : Pure → List String
   | app f _ args _ => (match f with | var g _ => [g] | _ => []) ++ args.flatMap calledVars
   | routine .. | var .. | int _ | bool _ | string _ | default _ => []
-  | list _ es | holds _ es | make _ es => es.flatMap calledVars
+  | list _ es | holds _ es | make _ _ es => es.flatMap calledVars
   | forallTypes _ body | field body .. | valid body => body.calledVars
   | bin _ a b => a.calledVars ++ b.calledVars
   | not a | neg a | length a | value a => a.calledVars
@@ -202,7 +214,7 @@ partial def Pure.renameRoutines (ρ : String → String) : Pure → Pure
   | cases xs a h t b => cases (xs.renameRoutines ρ) (a.renameRoutines ρ) h t (b.renameRoutines ρ)
   | quant all x over body =>
     quant all x (match over with | .inl t => .inl t | .inr xs => .inr (xs.renameRoutines ρ)) (body.renameRoutines ρ)
-  | make r es => make r (es.map (renameRoutines ρ))
+  | make r ts es => make r ts (es.map (renameRoutines ρ))
   | field e r f t => field (e.renameRoutines ρ) r f t
   | valid e => valid (e.renameRoutines ρ)
   | e => e
@@ -223,7 +235,7 @@ partial def Pure.subst (σ : List (String × Pure)) : Pure → Pure
   | app f t args pos => app (f.subst σ) t (args.map (subst σ)) pos
   | holds p args => holds p (args.map (subst σ))
   | forallTypes xs body => forallTypes xs (body.subst σ)
-  | make r es => make r (es.map (subst σ))
+  | make r ts es => make r ts (es.map (subst σ))
   | field e r f t => field (e.subst σ) r f t
   | valid e => valid (e.subst σ)
   | cases xs a h t b =>
@@ -279,7 +291,7 @@ structure Signature where
 /-- The type of a routine as a function. -/
 def Signature.ty (sig : Signature) : Ty := sig.params.foldr (fun p t => .fn p.2 t) sig.result
 
-private def Spec.instTypes (τ : Types) (s : Spec) : Spec := { s with
+def Spec.instTypes (τ : Types) (s : Spec) : Spec := { s with
   prop := s.prop.instTypes τ
   duties := s.duties.map fun d => { d with prop := d.prop.instTypes τ } }
 
@@ -299,6 +311,9 @@ structure CheckedPredicate where
   types : List String
   params : List (String × Ty)
   body : Pure
+  /-- How many routines are declared before it, and how many declarations of any kind. -/
+  after : Nat := 0
+  index : Nat := 0
   deriving Inhabited
 
 /-- The parameters and the result of a function. -/
@@ -308,11 +323,14 @@ def Ty.uncurry : Ty → List Ty × Ty
 
 structure CheckedRecord where
   name : String
+  /-- The type parameters. -/
+  types : List String := []
   fields : List (String × Ty)
   /-- Statements about the fields, which are variables named after them. -/
   invariant : List Spec
-  /-- How many routines are declared before it. -/
+  /-- How many routines are declared before it, and how many declarations of any kind. -/
   after : Nat
+  index : Nat := 0
   deriving Inhabited
 
 /-- A name based on `x` that `e` doesn't mention. -/
@@ -321,10 +339,12 @@ partial def Pure.freshFor (e : Pure) (x : String) : String :=
 
 /-- Does a value of this type contain records? -/
 def Ty.hasRecord : Ty → Bool
-  | .record _ => true
+  | .record _ _ => true
   | .list t => t.hasRecord
   | .fn a b => a.hasRecord || b.hasRecord
   | _ => false
+
+mutual
 
 /-- What it takes for `e`, of type `t`, to be valid: every record in it satisfies its
 invariant. `none` if there is nothing to it. Where the type has type parameters and no
@@ -341,11 +361,22 @@ partial def Ty.validity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option
   | .list u =>
     let x := e.freshFor "x"
     (u.validity recs (.var x u)).map fun p => .quant true x (.inr e) p
-  | .record r => do
+  | .record r args => do
     let some rd := recs.find? (·.name == r) | none
-    let fields := rd.fields.map fun (f, ft) => (f, Pure.field e r f ft)
-    let parts := rd.fields.filterMap (fun (f, ft) => ft.validity recs (Pure.field e r f ft)) ++
-      rd.invariant.map (·.prop.subst fields)
+    let τ := rd.types.zip args
+    let fields := rd.fields.map fun (f, ft) => (f, Pure.field e r f (ft.inst τ))
+    -- A part for each field whose declared type can be invalid, so that this has the shape
+    -- that `Leafel.Valid` gives the record whatever its type parameters stand for. Where the
+    -- field is of a type that is always valid, the part says so.
+    let fieldParts := rd.fields.filterMap fun (f, ft) =>
+      if (ft.validity recs (.var f ft)).isNone then none else
+      let v := Pure.field e r f (ft.inst τ)
+      some <| match (ft.inst τ).validity recs v with
+        | some p => (p, false)
+        | none => (if (ft.inst τ).trivialValid recs then .bool true else .valid v, true)
+    let invariant := rd.invariant.map fun c => (c.prop.instTypes τ).subst fields
+    if invariant.isEmpty && fieldParts.all (·.2) then none else
+    let parts := fieldParts.map (·.1) ++ invariant
     parts.getLast?.map fun last => parts.dropLast.foldr (.bin .and) last
   | .fn .. =>
     let (params, result) := t.uncurry
@@ -355,6 +386,17 @@ partial def Ty.validity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option
       xs.foldr (init := goal) fun (x, p) b =>
         .quant true x (.inl p) (match p.validity recs (.var x p) with | some v => .bin .imp v b | none => b)
 
+/-- Is every value of this type valid, by definition? Then `Leafel.valid` means `True` for it.
+For a list or a function, it means that each element or result is valid. -/
+partial def Ty.trivialValid (recs : List CheckedRecord) : Ty → Bool
+  | .int | .bool | .string => true
+  | .record r _ => match recs.find? (·.name == r) with
+    | some rd => let t := Ty.record r (rd.types.map .var); (t.validity recs (.var "x" t)).isNone
+    | none => true
+  | _ => false
+
+end
+
 /-- Write out what can only be said once the types are known. That a value containing records
 is valid becomes what their invariants say, and a predicate used at a type that contains
 records is written out, so that its quantifiers say which records are valid. Other types
@@ -363,7 +405,10 @@ as the generic ones, up to unfolding definitions. -/
 partial def Pure.expand (recs : List CheckedRecord) (preds : List CheckedPredicate) : Pure → Pure
   | valid e =>
     let e := e.expand recs preds
-    if e.ty.vars.isEmpty && e.ty.hasRecord then (e.ty.validity recs e).getD (.bool true) else valid e
+    if !e.ty.hasRecord then valid e else
+    match e.ty.validity recs e with
+    | some p => p
+    | none => if e.ty.trivialValid recs then .bool true else valid e
   | holds p args =>
     let args := args.map (expand recs preds)
     match preds.find? (·.name == p) with
@@ -388,7 +433,7 @@ partial def Pure.expand (recs : List CheckedRecord) (preds : List CheckedPredica
   | forallTypes xs body => forallTypes xs (body.expand recs preds)
   | quant all x over body =>
     quant all x (match over with | .inl t => .inl t | .inr xs => .inr (xs.expand recs preds)) (body.expand recs preds)
-  | make r es => make r (es.map (expand recs preds))
+  | make r ts es => make r ts (es.map (expand recs preds))
   | field e r f t => field (e.expand recs preds) r f t
   | e => e
 
@@ -421,8 +466,9 @@ inductive Core where
   | omitted (pos : Pos) (isNil : Bool) (ty : Ty)
   /-- `let x ← m`, where `m` branches. -/
   | join (x : String) (ty : Ty) (m k : Core)
-  /-- `let x := R { ... }`, which has to satisfy the invariant of `R`. -/
-  | make (pos : Pos) (x : String) (record : String) (fields : List Pure) (k : Core)
+  /-- `let x := R { ... }`, which has to satisfy the invariant of `R`. `types` are what the
+  type parameters of `R` stand for. -/
+  | make (pos : Pos) (x : String) (record : String) (types : List Ty) (fields : List Pure) (k : Core)
   deriving Inhabited
 
 structure CheckedRoutine where
@@ -500,14 +546,22 @@ private def fresh (x : String) : M String := do
   modify fun s => { s with used := y :: s.used }
   return y
 
-def Ty.show : Ty → String
+mutual
+
+partial def Ty.show : Ty → String
   | .int => "Int" | .bool => "Bool" | .string => "String"
-  | .list (.list t) => s!"List ({(Ty.list t).show})"
-  | .list t => s!"List {t.show}"
+  | .list t => s!"List {t.showArg}"
   | .fn (.fn a b) c => s!"({(Ty.fn a b).show}) → {c.show}"
   | .fn a b => s!"{a.show} → {b.show}"
   | .var x => x
-  | .record x => x
+  | .record x args => " ".intercalate (x :: args.map (·.showArg))
+
+/-- As the argument of a type. -/
+partial def Ty.showArg (t : Ty) : String := match t with
+  | .list _ | .record _ (_ :: _) | .fn .. => s!"({t.show})"
+  | t => t.show
+
+end
 
 private def expectTy (pos : Pos) (wanted : Ty) (e : Pure) : M Unit := do
   unless e.ty == wanted do err pos s!"expected type {wanted.show}, but this has type {e.ty.show}"
@@ -528,7 +582,7 @@ private def mkBin (place : Place) (pos posA posB : Pos) (op : Op) (a b : Pure) :
   | .and | .or | .imp => expectTy posA .bool a; expectTy posB .bool b
   | .eq | .ne => expectTy posB a.ty b
   | .append =>
-    if a.ty matches .int | .bool | .var _ | .record _ then err pos s!"`++` joins strings or lists, not {a.ty.show}"
+    if a.ty matches .int | .bool | .var _ | .record .. then err pos s!"`++` joins strings or lists, not {a.ty.show}"
     expectTy posB a.ty b
   | .cons | .mem =>
     expectTy posB (.list a.ty) b
@@ -583,25 +637,61 @@ private def mustWait (env : Env) (τ : Types) (t : Ty) (a : Expr) : M Bool := do
   let .ident _ g := a | return false
   return (env.lookup g).isNone && (← get).sigs.any fun s => s.name == g && !s.types.isEmpty
 
-/-- The record that `e` must be, to take its field `f`. -/
+/-- The record that `e` must be, to take its field `f`, and the type of the field. -/
 private def recordOf (pos : Pos) (e : Pure) (f : String) : M (CheckedRecord × Ty) := do
-  let .record r := e.ty | err pos s!"`{f}` is a field, but this has type {e.ty.show}, which isn't a record"
+  let .record r args := e.ty | err pos s!"`{f}` is a field, but this has type {e.ty.show}, which isn't a record"
   let some rd := (← get).records.find? (·.name == r) | err pos s!"unknown record `{r}`"
   let some (_, t) := rd.fields.find? (·.1 == f) | err pos s!"`{r}` has no field `{f}`"
-  return (rd, t)
+  return (rd, t.inst (rd.types.zip args))
 
-/-- The fields given when making a record, in the order they were declared. `old` supplies
-those not given, for a copy of a record. -/
-private def orderFields (pos : Pos) (rd : CheckedRecord) (supplied : List (Pos × String × Pure))
-    (old : Option Pure := none) : M (List Pure) := do
+/-- What the type parameters of a record stand for, as far as `want` says. -/
+private def recordTypes (rd : CheckedRecord) (want : Option Ty) : Types :=
+  match want with
+  | some (.record r args) => if r == rd.name then rd.types.zip args else []
+  | _ => []
+
+/-- What the type parameters of a record stand for, as far as `want` and the fields of `old`
+that are kept say. -/
+private def seedTypes (rd : CheckedRecord) (want : Option Ty) (fields : List (Pos × String × Expr))
+    (old : Option Pure) : Types :=
+  let τ := recordTypes rd want
+  match (old.map (·.ty) : Option Ty) with
+  | some (.record _ args) =>
+    let τold := rd.types.zip args
+    rd.fields.foldl (init := τ) fun τ (f, t) =>
+      if fields.any (·.2.1 == f) then τ else (t.unify τ (t.inst τold)).getD τ
+  | _ => τ
+
+/-- Check the names of the fields given when making a record. -/
+private def checkFieldNames (rd : CheckedRecord) (supplied : List (Pos × String × Expr)) : M Unit := do
   for ((p, f, _), i) in supplied.zipIdx do
     unless rd.fields.any (·.1 == f) do err p s!"`{rd.name}` has no field `{f}`"
     if (supplied.take i).any (·.2.1 == f) then err p s!"`{f}` is already given"
-  rd.fields.mapM fun (f, t) => do
-    if let some (_, _, v) := supplied.find? (·.2.1 == f) then return v
-    match old with
-    | some e => return .field e rd.name f t
-    | none => err pos s!"`{rd.name}` needs a value for its field `{f}`"
+
+/-- The fields given when making a record, in the order they were declared, and what the type
+parameters stand for. `old` supplies those not given, for a copy of a record, and the copy
+may have different types. `τ` is what is known of them from elsewhere. -/
+private def orderFields (pos : Pos) (rd : CheckedRecord) (τ : Types) (supplied : List (Pos × Pos × String × Pure))
+    (old : Option Pure := none) : M (List Pure × List Ty) := do
+  let mut τ := τ
+  let mut out := []
+  for (f, t) in rd.fields do
+    match supplied.find? (·.2.2.1 == f), old with
+    | some (p, _, _, v), _ =>
+      τ ← bindTypes p τ t v
+      out := out ++ [v]
+    | none, some e =>
+      let (_, u) ← recordOf pos e f
+      let v := Pure.field e rd.name f u
+      let some τ' := t.unify τ u
+        | err pos s!"the field `{f}` of the copy would have type {(t.inst τ).show}, but it has type {u.show}"
+      τ := τ'
+      out := out ++ [v]
+    | none, none => err pos s!"`{rd.name}` needs a value for its field `{f}`"
+  let types ← rd.types.mapM fun x => match τ.lookup x with
+    | some t => pure t
+    | none => err pos s!"can't tell what `{x}` stands for in this `{rd.name}`"
+  return (out, types)
 
 mutual
 
@@ -671,28 +761,16 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
     return .ite pc pa pb
   | .make pos r fields => do
     let some rd := (← get).records.find? (·.name == r) | err pos s!"unknown record `{r}`"
-    let supplied ← fields.mapM fun (p, f, e) => do
-      let want := (rd.fields.lookup f)
-      let v ← checkPure place env want e
-      if let some t := want then expectTy e.pos t v
-      expectValue e.pos v "a field"
-      return (p, f, v)
-    return .make r (← orderFields pos rd supplied)
+    checkFields place env want pos rd fields none
   | .field pos e f => do
     let pe ← checkPure place env none e
     let (rd, t) ← recordOf pos pe f
     return .field pe rd.name f t
   | .update pos e fields => do
     let pe ← checkPure place env none e
-    let .record r := pe.ty | err e.pos s!"expected a record, but this has type {pe.ty.show}"
+    let .record r _ := pe.ty | err e.pos s!"expected a record, but this has type {pe.ty.show}"
     let some rd := (← get).records.find? (·.name == r) | err pos s!"unknown record `{r}`"
-    let supplied ← fields.mapM fun (p, f, e) => do
-      let want := (rd.fields.lookup f)
-      let v ← checkPure place env want e
-      if let some t := want then expectTy e.pos t v
-      expectValue e.pos v "a field"
-      return (p, f, v)
-    return .make r (← orderFields pos rd supplied pe)
+    checkFields place env want pos rd fields pe
   | .quant pos all x over body => do
     checkName pos x
     let (over, t) ← match over with
@@ -716,6 +794,24 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
     return .quant all y over p
   | .letIn pos .. | .assert pos .. | .cases pos .. =>
     err pos "`let`, `assert` and `match` can't be used in a contract"
+
+/-- Check the fields of a new record, or of a copy of `old`. Fields such as `[]` come last,
+because the others may settle their types. -/
+private partial def checkFields (place : Place) (env : Env) (want : Option Ty) (pos : Pos) (rd : CheckedRecord)
+    (fields : List (Pos × String × Expr)) (old : Option Pure) : M Pure := do
+  checkFieldNames rd fields
+  let mut τ := seedTypes rd want fields old
+  let mut out := []
+  for last in [false, true] do
+    for (p, f, e) in fields do
+      if isEmptyList e != last then continue
+      let t := (rd.fields.lookup f).getD .int
+      let v ← checkPure place env (t.known τ) e
+      τ ← bindTypes e.pos τ t v
+      expectValue e.pos v "a field"
+      out := out ++ [(e.pos, p, f, v)]
+  let (es, types) ← orderFields pos rd τ out old
+  return .make rd.name types es
 
 /-- Check an argument that has to be a function of type `t`. `run` says whether a routine is
 to call it, as opposed to a predicate being about it. -/
@@ -917,7 +1013,7 @@ private partial def guardValue (scope : List Bound) (known : List Pure) (e : Pur
   match e with
   | .var .. | .routine .. | .int _ | .bool _ | .string _ | .cases .. | .default _ => return { val := e }
   | .valid _ => return { val := e }
-  | .make r es => return (← guardValues scope known es).map (.make r)
+  | .make r ts es => return (← guardValues scope known es).map (.make r ts)
   | .field a r f t => return (← guardValue scope known a).map (.field · r f t)
   | .list t es => return (← guardValues scope known es).map (.list t)
   | .neg a => return (← guardValue scope known a).map .neg
@@ -1051,7 +1147,7 @@ private partial def lower (env : Env) (want : Option Ty) (name : String) (e : Ex
     let some rd := (← get).records.find? (·.name == r) | err pos s!"unknown record `{r}`"
     makeRecord pos rd fields none
   | .update pos e fields => lower env none "r" e fun old => do
-    let .record r := old.ty | err e.pos s!"expected a record, but this has type {old.ty.show}"
+    let .record r _ := old.ty | err e.pos s!"expected a record, but this has type {old.ty.show}"
     let some rd := (← get).records.find? (·.name == r) | err pos s!"unknown record `{r}`"
     makeRecord pos rd fields old
   -- A branch in the middle of an expression.
@@ -1073,13 +1169,13 @@ where
       return .call pos x (if op == .div then .div else .mod) [pa, pb] (← k (.var x .int))
   /-- Make a record, evaluating the fields in the order they are written. -/
   makeRecord (pos : Pos) (rd : CheckedRecord) (fields : List (Pos × String × Expr)) (old : Option Pure) : M Core := do
-    lowerAll env (fields.map fun (_, f, e) => (e, rd.fields.lookup f)) fun vs => do
-      let supplied := (fields.zip vs).map fun ((p, f, _), v) => (p, f, v)
-      for ((_, f, e), v) in fields.zip vs do
-        if let some t := rd.fields.lookup f then expectTy e.pos t v
-      let args ← orderFields pos rd supplied old
+    checkFieldNames rd fields
+    let τ := seedTypes rd want fields old
+    lowerArgs env τ (fields.map fun (_, f, e) => (e, (rd.fields.lookup f).getD .int)) fun vs τ => do
+      let supplied := (fields.zip vs).map fun ((p, f, e), v) => (e.pos, p, f, v)
+      let (args, types) ← orderFields pos rd τ supplied old
       let x ← fresh (if name == "r" then rd.name.decapitalize else name)
-      return .make pos x rd.name args (← k (.var x (.record rd.name)))
+      return .make pos x rd.name types args (← k (.var x (.record rd.name types)))
 
 private partial def bindLet (x : String) (p : Pure) (k : Env → M Core) : M Core := do
   if let .var .. := p then return ← k [(x, p)]
@@ -1155,7 +1251,7 @@ private partial def lowerTail (env : Env) (want : Option Ty) : Expr → M Core
 private partial def Core.resultTy : Core → Ty
   | .ret _ p => p.ty
   | .omitted _ _ t => t
-  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .join _ _ _ k | .ite _ k _ | .make _ _ _ _ k
+  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .join _ _ _ k | .ite _ k _ | .make _ _ _ _ _ k
   | .cases _ k _ _ _ => k.resultTy
 
 end
@@ -1164,7 +1260,7 @@ end
 partial def Core.passed : Core → List String
   | .ret .. | .omitted .. => []
   | .call _ _ _ args k => args.flatMap (·.routines) ++ k.passed
-  | .letIn _ _ k | .assert _ k | .make _ _ _ _ k => k.passed
+  | .letIn _ _ k | .assert _ k | .make _ _ _ _ _ k => k.passed
   | .ite _ a b | .cases _ a _ _ b | .join _ _ a b => a.passed ++ b.passed
 
 /-- Is the routine, passed as an argument, the same as a pure function? Only if every
@@ -1175,7 +1271,7 @@ def Signature.passedPure (recs : List CheckedRecord) (sig : Signature) : Bool :=
 private partial def Core.calls (f : String) : Core → Bool
   | .ret .. | .omitted .. => false
   | .call _ _ (.routine sig) _ k => sig.name == f || k.calls f
-  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .make _ _ _ _ k => k.calls f
+  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .make _ _ _ _ _ k => k.calls f
   | .ite _ a b | .cases _ a _ _ b | .join _ _ a b => a.calls f || b.calls f
 
 private def checkNewName (pos : Pos) (x : String) : M Unit := do
@@ -1219,12 +1315,17 @@ private def checkRecord (r : Record) : M CheckedRecord := do
   if (s.module :: "Int Bool String List Nat Type Prop Sort True False Leafel Predicate Nonempty Option Unit Except Valid".splitOn " ").contains r.name then
     err r.pos s!"`{r.name}` is reserved: choose another name"
   if r.fields.isEmpty then err r.pos s!"`{r.name}` needs at least one field"
+  for (pos, x) in r.types do
+    if x == r.name then err pos s!"`{x}` is the name of the record: choose another name"
+  let types ← checkTypeNames r.types
+  for (pos, x) in r.types do
+    unless r.fields.any (·.2.2.vars.contains x) do err pos s!"`{r.name}` needs a field whose type mentions `{x}`"
   let mut fields := []
   for (pos, f, t) in r.fields do
     checkName pos f
     if structureNames.contains f then err pos s!"`{f}` is reserved: choose another name"
     if fields.any (·.1 == f) then err pos s!"`{f}` is already a field"
-    if t.element == .record r.name then err pos s!"`{r.name}` can't contain itself"
+    if t.records.contains r.name then err pos s!"`{r.name}` can't contain itself"
     fields := fields ++ [(f, t)]
   modify fun s => { s with used := fields.map (·.1) }
   let env : Env := fields.map fun (f, t) => (f, .var f t)
@@ -1236,7 +1337,7 @@ private def checkRecord (r : Record) : M CheckedRecord := do
       if (s.sigs.find? (·.name == f)).any (!·.requires.isEmpty) then
         err c.pos s!"an invariant can only call routines without a `requires`, and `{f}` has one"
     invariant := invariant ++ [spec]
-  return { name := r.name, fields, invariant, after := s.sigs.length }
+  return { name := r.name, types, fields, invariant, after := s.sigs.length }
 
 private def checkRoutine (module : String) (sigs : List Signature) (predicates : List CheckedPredicate)
     (records : List CheckedRecord) (bodies : List (String × Core)) (r : Routine) : Except SourceError CheckedRoutine := do
@@ -1275,7 +1376,7 @@ private def checkRoutine (module : String) (sigs : List Signature) (predicates :
 
 def checkFile (module : String) (ds : List Decl) : Except SourceError CheckedFile := do
   let mut out : CheckedFile := {}
-  for d in ds do
+  for (d, index) in ds.zipIdx do
     let sigs := out.routines.map (·.sig)
     let state : State := { sigs, module, predicates := out.predicates, records := out.records }
     match d with
@@ -1284,10 +1385,10 @@ def checkFile (module : String) (ds : List Decl) : Except SourceError CheckedFil
       out := { out with routines := out.routines ++ [← checkRoutine module sigs out.predicates out.records bodies r] }
     | .predicate p =>
       let (p, _) ← (checkPredicate p).run state
-      out := { out with predicates := out.predicates ++ [p] }
+      out := { out with predicates := out.predicates ++ [{ p with after := sigs.length, index }] }
     | .record r =>
       let (r, _) ← (checkRecord r).run state
-      out := { out with records := out.records ++ [r] }
+      out := { out with records := out.records ++ [{ r with index }] }
   return out
 
 /-- Check an expression to be evaluated on its own. -/

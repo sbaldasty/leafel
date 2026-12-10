@@ -167,11 +167,21 @@ end of `examples/demo/Proofs/Demo.lean`.
 - `Range { low := 1, high := 2 }` makes a record, `r.low` is a field, and
   `{ r with low := 3 }` is a copy with some fields changed. Code can compare records
   with `=`.
+- A record can have type parameters, as in `record Pair {A B}` with fields `first : A` and
+  `second : B`. Its type is written `Pair Int Bool`, or `List (Pair Int T)`. Making one
+  doesn't mention them: `Pair { first := 1, second := true }`, where the fields settle what
+  they stand for, and a copy such as `{ p with first := "one" }` can change them. Each type
+  parameter must appear in a field. As in a generic routine, the invariant can use `=` and
+  `∈` on the fields whose types are type parameters, but code can't.
 - Every record satisfies its invariant, and so does every record inside a value. Making
   one has to prove that, once for each clause, and everything else can count on it: what
   a routine is given, what its calls return, and the values that contracts, laws and
   predicates quantify over. So a theorem has `r.low ≤ r.high` among its premises for a
   parameter `r : Range`, and `∀ x ∈ rs, x.low ≤ x.high` for `rs : List Range`.
+- A `Pair A B` is valid when its fields are, and when it satisfies its invariant. For
+  `p : Pair Int Range`, that is `True ∧ p.second.low ≤ p.second.high`: the `True` is there
+  for `first`, which can't be invalid, so that the statement has the same shape whatever
+  `A` stands for.
 - An invariant can use predicates, and call routines defined before the record that have
   no `requires`. Then the theorems know those routines by their contracts and laws, and a
   routine that uses the record relies on them being correct.
@@ -250,8 +260,8 @@ a sandbox. `verify` isn't hardened against proof files written to deceive it.
 ## Not supported yet
 
 Type inference for parameters, loops, mutable state, input and output, mutual recursion,
-functions as results, in lists or in records, anonymous functions, records with type
-parameters or that contain themselves, invariants that call routines with a `requires`,
+functions as results, in lists or in records, anonymous functions, records that contain
+themselves, invariants that call routines with a `requires`,
 and imports between source files.
 
 ## This repository
