@@ -282,4 +282,3 @@ themselves, and imports between source files.
 | `Leafel/` | Library used by projects: run time, soundness lemmas, proof automation |
 | `editors/vscode/` | The VSCode plugin |
 | `Tests.lean`, `tests/` | `lake test` |
-| `attic/embedded/` | The first prototype, where code and proofs were fused |
