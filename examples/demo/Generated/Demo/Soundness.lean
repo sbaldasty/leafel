@@ -536,4 +536,39 @@ theorem widest.sound
   refine Leafel.Returns.ret ?_
   exact ⟨h'5, (o'member'1 r h'5 h'3 h'4), (o'widest'1 r h'5 h'3 h'4)⟩
 
+theorem scores.sound
+    (o'calls_largest'nonempty : Demo.scores.calls_largest.nonempty)
+    (o'makes_Scores'nonempty : Demo.scores.makes_Scores.nonempty)
+    (o'makes_Scores'highest : Demo.scores.makes_Scores.highest)
+    (c'largest : Demo.largest.Correct)
+    : Demo.scores.Correct := by
+  have e'largest : ∀ xs : List Int, xs ≠ [] → Demo.largest xs = pure (Demo.largest.Value xs) ∧ Demo.largest.Value xs ∈ xs ∧ (∀ x ∈ xs, x ≤ Demo.largest.Value xs) :=
+    fun xs h'1 => have h' := Leafel.Yields.value.returns (c'largest xs h'1); h'
+  intro xs h'1
+  show Leafel.Returns (Demo.scores xs) fun result => (result.values ≠ [] ∧ result.best = Demo.largest.Value result.values)
+  have o'calls_largest'nonempty'1 := o'calls_largest'nonempty Demo.largest.Value (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'1) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'2) xs h'1
+  have o'makes_Scores'nonempty'1 := o'makes_Scores'nonempty Demo.largest.Value (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'1) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'2) xs h'1
+  have o'makes_Scores'highest'1 := o'makes_Scores'highest Demo.largest.Value (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'1) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'2) xs h'1
+  unfold Demo.scores
+  refine Leafel.Returns.bind (Leafel.Returns.value (c'largest xs (o'calls_largest'nonempty'1))) ?_
+  intro r ⟨h'4, h'2, h'3⟩
+  returns_let
+  intro scores_2 h'5
+  have h'6 : scores_2.values ≠ [] ∧ scores_2.best = Demo.largest.Value scores_2.values := Leafel.valid_eq (P := (fun (v' : Scores) => v'.values ≠ [] ∧ v'.best = Demo.largest.Value v'.values)) h'5 ⟨(o'makes_Scores'nonempty'1 r h'4 h'2 h'3), (o'makes_Scores'highest'1 r h'4 h'2 h'3)⟩
+  refine Leafel.Returns.ret ?_
+  exact h'6
+
+theorem beats.sound
+    (o'meaning : Demo.beats.meaning)
+    (c'largest : Demo.largest.Correct)
+    : Demo.beats.Correct := by
+  have e'largest : ∀ xs : List Int, xs ≠ [] → Demo.largest xs = pure (Demo.largest.Value xs) ∧ Demo.largest.Value xs ∈ xs ∧ (∀ x ∈ xs, x ≤ Demo.largest.Value xs) :=
+    fun xs h'1 => have h' := Leafel.Yields.value.returns (c'largest xs h'1); h'
+  intro x s h'1
+  show Leafel.Returns (Demo.beats x s) fun result => (result = true → (∀ y ∈ s.values, y < x))
+  have o'meaning'1 := o'meaning Demo.largest.Value (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'1) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'2) x s h'1
+  unfold Demo.beats
+  refine Leafel.Returns.ret ?_
+  exact (o'meaning'1)
+
 end Demo

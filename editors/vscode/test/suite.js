@@ -47,8 +47,14 @@ async function tests() {
   // Opening the file checks it.
   await project.queue
   assert.strictEqual(project.failure, undefined)
-  assert.deepStrictEqual(await lenses(), Array(16).fill('✓ verified'))
+  assert.deepStrictEqual(await lenses(), Array(21).fill('✓ verified'))
   assert.deepStrictEqual(problems(), [])
+
+  // A record whose invariant calls a routine that has a `requires` has a theorem of its own.
+  const scores = document.getText().split('\n').indexOf('record Scores') + 1
+  assert.deepStrictEqual(report.theoremsAt(project.fileFor(document), scores).map(t => t.name),
+    ['Demo.Scores.calls_largest.nonempty'])
+  assert.strictEqual(report.marks(project.fileFor(document)).get(scores), 'proved')
 
   // Hovering over a clause shows its theorem.
   const clause = document.positionAt(document.getText().indexOf('divides_a') + 2)

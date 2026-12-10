@@ -135,4 +135,17 @@ def wider (a : Range) (b : Range) : Leafel.Run Bool := do
 def widest (rs : List Range) : Leafel.Run Range := do
   best wider rs
 
+structure Scores where
+  values : List Int
+  best : Int
+  deriving Nonempty, DecidableEq, Repr
+
+def scores (xs : List Int) : Leafel.Run Scores := do
+  let r ← largest xs
+  let scores_2 : Scores := Scores.mk xs r
+  pure scores_2
+
+def beats (x : Int) (s : Scores) : Leafel.Run Bool := do
+  pure (decide (s.best < x))
+
 end Demo

@@ -113,7 +113,6 @@ def rejected : List (String × String) := [
   ("record Option\n  x : Int", "1:1: `Option` is reserved: choose another name"),
   ("record A\n  x : Int\n  invariant\n    ok: y > 0", "4:9: unknown name `y`"),
   ("record A\n  x : Int\n  invariant\n    ok: x", "4:9: expected type Bool, but this has type Int"),
-  ("routine h (x : Int) : Int requires p: x > 0 := x\nrecord A\n  x : Int\n  invariant\n    ok: h x > 0", "5:5: an invariant can only call routines without a `requires`, and `h` has one"),
   (rangeRecord ++ "routine f (r : R) : Int := 1\nroutine g (h : R → Int) (r : R) : Int := h r\nroutine k (r : R) : Int satisfies l: ∀ r : R, k r = 1 := g f r",
     "7:35: a law can't name `k` yet: it sees the body of `k`, which passes `f` to another routine, and `f` takes a record with an invariant"),
   (rangeRecord ++ "routine f (r : R) : Int := 1\nroutine g (h : R → Int) (r : R) : Int := h r\nroutine k (r : R) : Int := g f r\nroutine m (x : Int) : Int satisfies l: ∀ r : R, k r = 1 := x",
@@ -204,7 +203,9 @@ def main : IO UInt32 := do
       ("Tagged { tag := \"t\", items := [2], main := 1 }", "contract violation: the expression makes a Tagged, which requires member: main ∈ items"),
       ("relabel (Pair { first := true, second := [\"a\"] }) 5", "{ first := 5, second := [\"a\"] }"),
       ("samePair (Pair { first := 1, second := \"a\" }) (pairOf 1 \"a\")", "true"),
-      ("firsts [pairUp 1 (point 2)]", "[1]"), ("noSpans 3", "{ first := 3, second := [] }")] do
+      ("firsts [pairUp 1 (point 2)]", "[1]"), ("noSpans 3", "{ first := 3, second := [] }"),
+      -- An invariant that calls routines can't be tested.
+      ("halve 4", "{ whole := 4, part := 2 }"), ("Careless { low := -3 }", "{ low := -3 }")] do
     let out ← run odd ["eval", "Tricky", e]
     f.expect e value ((out.splitOn "\n").getLast!)
   discard <| run odd ["prove"]
@@ -214,7 +215,8 @@ def main : IO UInt32 := do
       "atMost", "span", "length2", "point", "points", "keep", "applied", "applyPoint", "spans", "firstSpan", "retitled",
       "single", "shrink", "startOf", "posValue", "top", "longer", "longest", "density", "densities", "spanOf", "pointSpan",
       "swapPair", "firstOf", "pairUp", "pairWidth", "swappedWidth", "keptWidth", "tagged", "mainOf", "taggedWidth", "relabel",
-      "started", "noSpans", "firsts", "pairOf", "samePair", "nestedPair"] do
+      "started", "noSpans", "firsts", "pairOf", "samePair", "nestedPair", "halve", "partOf",
+      "record Halved", "record Shadow", "headOf", "record Headed", "headed"] do
     f.expectPart "status" s!"✓ {r} " status
 
   f.expectPart "callee's body" "✗ lawless (0/1 theorems)" status
@@ -236,6 +238,12 @@ def main : IO UInt32 := do
 
   f.expectPart "invariant" "unproved: `moved` makes a `Track`, which requires `covered: main ∈ spans`" status
   f.expectPart "generic invariant" "unproved: `emptied` makes a `Tagged`, which requires `nonempty: items ≠ []`" status
+
+  -- The calls in an invariant must be allowed, and that is up to the record.
+  f.expectPart "invariant calls" "routines and 3 of 4 records verified" status
+  f.expectPart "invariant calls" "✗ record Careless (0/1 theorems)\n      src/Tricky.leafel:897:12: unproved: the invariant of `Careless` calls `half`, which requires `x_nonneg: x >= 0`\n        Tricky.Careless.calls_half.x_nonneg\n        not automatic: the call to `half` at 897:12\n      relies on `wrongAbs`, which isn't verified" status
+  -- A field named after a function in the theorem is renamed there.
+  f.expectPart "invariant calls" "∀ atMost' : Int,\n  ∀ span : Span," (← IO.FS.readFile s!"{odd}/Generated/Tricky/Theorems.lean")
 
   f.expectPart "omitted case" "`forgetful` omits the case `[]`, so it must be impossible\n        Tricky.forgetful.omits.nil\n        not automatic: the `match` at" status
 
@@ -281,10 +289,16 @@ def main : IO UInt32 := do
   reset
   edit proofs "theorem Demo.lt.opposite_of_le.proof : Demo.lt.opposite_of_le := by\n  leafel_auto" "theorem Demo.lt.opposite_of_le.proof : Demo.lt.opposite_of_le := by\n  sorry"
   f.expectPart "law with sorry" "Demo.lt.Lawful isn't proved" (← run demo ["verify"])
+  reset
+  let goal := "Demo.Scores.calls_largest.nonempty"
+  edit proofs s!"theorem {goal}.proof : {goal} := by\n  leafel_auto" s!"theorem {goal}.proof : {goal} := by\n  sorry"
+  f.expectPart "record with sorry" s!"{goal} isn't proved" (← run demo ["verify"])
   -- `status --json` describes the source without touching the project's files.
   reset
   let theorems ← IO.FS.readFile s!"{demo}/Generated/Demo/Theorems.lean"
-  f.expectPart "json" "\"state\": \"checked\"" (← run demo ["status", "--json"])
+  let json ← run demo ["status", "--json"]
+  f.expectPart "json" "\"state\": \"checked\"" json
+  f.expectPart "json, records" "\"owner\": \"Scores\"" json
   edit s!"{demo}/src/Demo.leafel" "if x < 0 then -x else x" "if x < 5 then -x else x"
   f.expectPart "json, stale" "\"state\": \"stale\"" (← run demo ["status", "--json"])
   edit s!"{demo}/src/Demo.leafel" "if x < 5 then" "if x then"
@@ -295,7 +309,7 @@ def main : IO UInt32 := do
   edit s!"{demo}/src/Demo.leafel" "  := if b = 0 then a else gcd b" "  := if a = b then a else if b = 0 then a else gcd b"
   edit s!"{demo}/src/Demo.leafel" "    divides_a: a" "    at_least_one: result ≥ 1\n    divides_a: a"
   discard <| run demo ["prove"]
-  f.expectPart "new branch" "all 18 routines are correct" (← run demo ["verify"])
+  f.expectPart "new branch" "all 20 routines are correct, and the calls in 1 invariant are allowed" (← run demo ["verify"])
   for dir in [odd, demo] do discard <| IO.Process.run { cmd := "rm", args := #["-rf", dir] }
 
   let n ← f.count.get

@@ -99,6 +99,7 @@ Every clause has a name, and the theorems take their names from the clauses:
 | `Demo.gcd.calls_mod.nonzero` | every `%` inside `gcd` has a nonzero divisor (`calls_div` for `/`) |
 | `Demo.best.omits.nil` | the case `[]`, which a `match` in `best` omits, is impossible (`omits.cons` for `x :: rest`) |
 | `Demo.widen.makes_Range.ordered` | every `Range` that `widen` makes satisfies `ordered` |
+| `Demo.Scores.calls_largest.nonempty` | every call to `largest` in the invariant of `Scores` meets its `nonempty` |
 | `Demo.le.transitive` | `le` satisfies its law `transitive` |
 | `Demo.gcd.terminates` | some measure of the arguments gets smaller whenever `gcd` calls itself |
 
@@ -182,9 +183,13 @@ end of `examples/demo/Proofs/Demo.lean`.
   `p : Pair Int Range`, that is `True ∧ p.second.low ≤ p.second.high`: the `True` is there
   for `first`, which can't be invalid, so that the statement has the same shape whatever
   `A` stands for.
-- An invariant can use predicates, and call routines defined before the record that have
-  no `requires`. Then the theorems know those routines by their contracts and laws, and a
-  routine that uses the record relies on them being correct.
+- An invariant can use predicates, and call routines defined before the record. The theorems
+  know those routines by their contracts and laws, and a routine that uses the record relies
+  on them being correct.
+- The calls in an invariant must be allowed, as in a contract. The record has theorems that
+  say so, such as `Demo.Scores.calls_largest.nonempty`, which are about any fields that are
+  valid and satisfy the invariant. Nothing else relies on them, so `leafel status` lists the
+  record beside the routines, and `leafel verify` checks them on their own.
 - A type parameter can stand for a record, so theorems about a generic routine say which
   values are valid with `Leafel.valid x`, and a quantifier over a `T`, in a contract, law
   or predicate, counts only valid values. For `Int`, `Bool` and `String`, every value is
@@ -218,7 +223,7 @@ code --extensionDevelopmentPath=$PWD/editors/vscode examples/demo
 To install it, run `npx @vscode/vsce package --allow-missing-repository --skip-license` in
 `editors/vscode`, then `code --install-extension leafel-0.1.0.vsix`.
 
-- Marks in the margin show whether each routine and clause is proved (✓), unproved (○) or
+- Marks in the margin show whether each routine, record and clause is proved (✓), unproved (○) or
   has a proof that no longer works (✗). The Problems panel says why, and which path is to blame.
   Right-clicking a mark offers `Go to Leafel Proof`, which opens the proof of the theorem behind
   it, or asks which one when there are several, such as beside a routine.
@@ -226,7 +231,8 @@ To install it, run `npx @vscode/vsce package --allow-missing-repository --skip-l
   proof yet, the link begins one.
 - Ctrl-clicking a routine or predicate, or `Go to Definition` (F12), goes to where it is
   declared. This works without checking, and in untrusted workspaces too.
-- The line above each routine lists its theorems. The status bar counts verified routines.
+- The line above each routine lists its theorems, and so does the line above a record that
+  has any. The status bar counts verified routines and records.
 - The command palette has `Leafel: Prove What Can Be Proved Automatically` and
   `Leafel: Verify Project`.
 
@@ -246,6 +252,8 @@ for `∧`. `npm test` in `editors/vscode` tests the plugin in a VSCode without a
    the theorems on valid arguments, and the code computes the same with any of them.
    For every routine with laws they also prove `Lawful`: what the code computes satisfies
    them. In these statements `Demo.le.Value` is what `Demo.le` returns, as a function.
+   Every call in an invariant is allowed, whatever the fields are, as long as they are valid
+   and satisfy the invariant.
 3. No proof uses `sorry` or any axiom beyond Lean's standard three.
 4. `leanchecker` accepts each compiled file.
 
@@ -261,8 +269,7 @@ a sandbox. `verify` isn't hardened against proof files written to deceive it.
 
 Type inference for parameters, loops, mutable state, input and output, mutual recursion,
 functions as results, in lists or in records, anonymous functions, records that contain
-themselves, invariants that call routines with a `requires`,
-and imports between source files.
+themselves, and imports between source files.
 
 ## This repository
 

@@ -166,10 +166,14 @@ function showStatusBar() {
   if (!project) return statusBar.hide()
   const checked = project.files.filter(f => f.state === 'checked')
   const routines = checked.flatMap(f => f.routines)
-  const verified = routines.filter(r => r.verified).length
+  const records = checked.flatMap(f => f.records ?? [])
+  const all = [...routines, ...records]
+  const verified = all.filter(r => r.verified).length
   const leftovers = checked.flatMap(f => f.proofErrors).length
+  const count = things => `${things.filter(r => r.verified).length} of ${things.length}`
   statusBar.command = 'leafel.check'
-  statusBar.tooltip = `${verified} of ${routines.length} routines verified. Click to regenerate and check.`
+  statusBar.tooltip = `${count(routines)} routines ${records.length ? `and ${count(records)} records ` : ''}verified. ` +
+    'Click to regenerate and check.'
   if (!vscode.workspace.isTrusted) {
     statusBar.text = '$(shield) Leafel'
     statusBar.tooltip = 'Checking a project builds its Lean files, so it needs a trusted workspace.'
@@ -186,23 +190,23 @@ function showStatusBar() {
     statusBar.text = '$(warning) Leafel: out of date'
     statusBar.tooltip = "The generated files aren't what the source generates. Click to regenerate them."
   } else {
-    const done = verified === routines.length && leftovers === 0
-    statusBar.text = `${done ? '$(check)' : '$(circle-large-outline)'} Leafel ${verified}/${routines.length}`
+    const done = verified === all.length && leftovers === 0
+    statusBar.text = `${done ? '$(check)' : '$(circle-large-outline)'} Leafel ${verified}/${all.length}`
     if (leftovers > 0) statusBar.tooltip += ` The proofs have ${leftovers} error(s).`
   }
   statusBar.show()
 }
 
-/** A line above each routine that says how far along it is. */
+/** A line above each routine, and each record that has theorems, that says how far along it is. */
 const lenses = {
   onDidChangeCodeLenses: lensesChanged.event,
   provideCodeLenses(document) {
     const file = projectOf(document)?.fileFor(document)
     if (file?.state !== 'checked') return []
     const text = document.getText()
-    return file.routines.flatMap(r => {
-      // Look for the routine, since it may have moved since the last check.
-      const at = text.search(new RegExp(`^[^\\S\\n]*routine\\s+${r.name}\\b`, 'm'))
+    return report.owners(file).flatMap(r => {
+      // Look for it, since it may have moved since the last check.
+      const at = text.search(new RegExp(`^[^\\S\\n]*(?:routine|record)\\s+${r.name}\\b`, 'm'))
       if (at < 0) return []
       const range = new vscode.Range(document.positionAt(at), document.positionAt(at))
       const title = report.summary(file, r)
@@ -285,12 +289,12 @@ async function pickProof(document, theorems) {
   if (picked) await openProof(document.uri.fsPath, picked.theorem)
 }
 
-/** The theorems about a routine, or about the whole file. */
-async function showTheorems(routine) {
+/** The theorems about a routine or record, or about the whole file. */
+async function showTheorems(owner) {
   const document = vscode.window.activeTextEditor?.document
   const file = projectOf(document)?.fileFor(document)
   if (file?.state !== 'checked') return
-  await pickProof(document, file.theorems.filter(t => !routine || t.routine === routine))
+  await pickProof(document, file.theorems.filter(t => !owner || t.owner === owner))
 }
 
 /** The theorems behind the mark beside a line. The menu on the margin passes `{ lineNumber, uri }`. */

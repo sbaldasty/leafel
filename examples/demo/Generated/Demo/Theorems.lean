@@ -233,6 +233,10 @@ def gcd.terminates : Prop :=
   r = a % b →
   measure b r < measure a b
 
+/-- What `largest` returns, as a function. -/
+noncomputable abbrev largest.Value (xs : List Int) : Int :=
+  Leafel.value (Demo.largest xs)
+
 /-- `largest` returns a result, and the result satisfies its contract. -/
 def largest.Correct : Prop :=
   ∀ xs : List Int,
@@ -1009,5 +1013,77 @@ def widest.widest : Prop :=
   r ∈ rs →
   (∀ x ∈ rs, wider x r = true) →
   ∀ r' ∈ rs, r'.high - r'.low ≤ r.high - r.low
+
+/-- What it takes for a `Scores` to be valid. -/
+noncomputable instance : Leafel.Valid Scores := ⟨fun x => x.values ≠ [] ∧ x.best = Demo.largest.Value x.values⟩
+
+/-- the invariant of `Scores` calls `largest`, which requires `nonempty: xs ≠ []` -/
+def Scores.calls_largest.nonempty : Prop :=
+  ∀ largest : List Int → Int,
+  (∀ xs : List Int, xs ≠ [] → largest xs ∈ xs) →
+  (∀ xs : List Int, xs ≠ [] → ∀ x ∈ xs, x ≤ largest xs) →
+  ∀ values : List Int,
+  ∀ best : Int,
+  values ≠ [] →
+  best = largest values →
+  values ≠ []
+
+/-- `scores` returns a result, and the result satisfies its contract. -/
+def scores.Correct : Prop :=
+  ∀ xs : List Int,
+  xs ≠ [] →
+  ∃ result, Demo.scores xs = pure result ∧ (result.values ≠ [] ∧ result.best = Demo.largest.Value result.values)
+
+/-- `scores` calls `largest`, which requires `nonempty: xs ≠ []` -/
+def scores.calls_largest.nonempty : Prop :=
+  ∀ largest : List Int → Int,
+  (∀ xs : List Int, xs ≠ [] → largest xs ∈ xs) →
+  (∀ xs : List Int, xs ≠ [] → ∀ x ∈ xs, x ≤ largest xs) →
+  ∀ xs : List Int,
+  xs ≠ [] →
+  xs ≠ []
+
+/-- `scores` makes a `Scores`, which requires `nonempty: values ≠ []` -/
+def scores.makes_Scores.nonempty : Prop :=
+  ∀ largest : List Int → Int,
+  (∀ xs : List Int, xs ≠ [] → largest xs ∈ xs) →
+  (∀ xs : List Int, xs ≠ [] → ∀ x ∈ xs, x ≤ largest xs) →
+  ∀ xs : List Int,
+  xs ≠ [] →
+  ∀ r : Int,
+  r = largest xs →
+  r ∈ xs →
+  (∀ x ∈ xs, x ≤ r) →
+  xs ≠ []
+
+/-- `scores` makes a `Scores`, which requires `highest: best = largest values` -/
+def scores.makes_Scores.highest : Prop :=
+  ∀ largest : List Int → Int,
+  (∀ xs : List Int, xs ≠ [] → largest xs ∈ xs) →
+  (∀ xs : List Int, xs ≠ [] → ∀ x ∈ xs, x ≤ largest xs) →
+  ∀ xs : List Int,
+  xs ≠ [] →
+  ∀ r : Int,
+  r = largest xs →
+  r ∈ xs →
+  (∀ x ∈ xs, x ≤ r) →
+  r = largest xs
+
+/-- `beats` returns a result, and the result satisfies its contract. -/
+def beats.Correct : Prop :=
+  ∀ x : Int,
+  ∀ s : Scores,
+  s.values ≠ [] ∧ s.best = Demo.largest.Value s.values →
+  ∃ result, Demo.beats x s = pure result ∧ (result = true → (∀ y ∈ s.values, y < x))
+
+/-- `beats` ensures `meaning: result → ∀ y ∈ s.values, y < x` -/
+def beats.meaning : Prop :=
+  ∀ largest : List Int → Int,
+  (∀ xs : List Int, xs ≠ [] → largest xs ∈ xs) →
+  (∀ xs : List Int, xs ≠ [] → ∀ x ∈ xs, x ≤ largest xs) →
+  ∀ x : Int,
+  ∀ s : Scores,
+  s.values ≠ [] ∧ s.best = largest s.values →
+  decide (s.best < x) = true → (∀ y ∈ s.values, y < x)
 
 end Demo

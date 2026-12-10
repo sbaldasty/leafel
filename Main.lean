@@ -139,15 +139,30 @@ where
   distinct (ps : Array Path) : Array Path :=
     ps.foldl (init := #[]) fun out p => if out.any (·.pos == p.pos) then out else out.push p
 
-/-- The other routines that `r` and its laws depend on. -/
-def Module.reliesOn (m : Module) (r : CheckedRoutine) : List String := r.reliesOn m.records m.routines
+/-- Something that has theorems of its own: a routine, or a record whose invariant calls
+routines that have a `requires`. -/
+structure Owner where
+  name : String
+  pos : Pos
+  isRecord : Bool
+  /-- The routines that it relies on. -/
+  reliesOn : List String
 
-/-- A routine is verified when its theorems are proved and the routines it relies on
-are verified. -/
-def verifiedRoutines (m : Module) (ts : Array TheoremStatus) : List String :=
-  m.routines.foldl (init := []) fun done r =>
-    let own := ts.all fun t => t.theorem_.routine != r.sig.name || t.proved
-    if own && (m.reliesOn r).all done.contains then done ++ [r.sig.name] else done
+/-- The routines, and the records that have theorems, in the order they were declared. -/
+def Module.owners (m : Module) : List Owner :=
+  let records (i : Nat) := (m.records.filter (·.after == i)).filterMap fun rd =>
+    if (rd.obligations m.records m.routines).isEmpty then none
+    else some { name := rd.name, pos := rd.pos, isRecord := true, reliesOn := rd.reliesOn m.records m.routines }
+  (m.routines.zipIdx.flatMap fun (r, i) => records i ++
+    [{ name := r.sig.name, pos := r.pos, isRecord := false, reliesOn := r.reliesOn m.records m.routines }]) ++
+  records m.routines.length
+
+/-- A routine or record is verified when its theorems are proved and the routines it relies
+on are verified. -/
+def verified (m : Module) (ts : Array TheoremStatus) : List String :=
+  m.owners.foldl (init := []) fun done o =>
+    let own := ts.all fun t => t.theorem_.owner != o.name || t.proved
+    if own && o.reliesOn.all done.contains then done ++ [o.name] else done
 
 /-- Try the automation on everything that has no proof yet. -/
 def prove (ms : List Module) : IO Unit := do
@@ -168,19 +183,22 @@ def printStatus (ms : List Module) : IO Unit := do
   for m in ms do
     let (ts, errors) ← m.status
     let ts ← m.blame ts
-    let verified := verifiedRoutines m ts
-    IO.println s!"{m.source}: {verified.length} of {m.routines.length} routines verified"
-    for r in m.routines do
-      let own := ts.filter (·.theorem_.routine == r.sig.name)
-      let mark := if verified.contains r.sig.name then "✓" else "✗"
-      IO.println s!"  {mark} {r.sig.name} ({(own.filter (·.proved)).size}/{own.size} theorems)"
+    let verified := verified m ts
+    let (records, routines) := m.owners.partition (·.isRecord)
+    let count (os : List Owner) := (os.filter (verified.contains ·.name)).length
+    let records := if records.isEmpty then "" else s!" and {count records} of {records.length} records"
+    IO.println s!"{m.source}: {count routines} of {routines.length} routines{records} verified"
+    for r in m.owners do
+      let own := ts.filter (·.theorem_.owner == r.name)
+      let mark := if verified.contains r.name then "✓" else "✗"
+      IO.println s!"  {mark} {if r.isRecord then "record " else ""}{r.name} ({(own.filter (·.proved)).size}/{own.size} theorems)"
       for t in own do
         let o := t.theorem_
         unless t.proved do
           IO.println s!"      {m.source}:{o.pos.line}:{o.pos.col}: {t.status}: {o.description}"
           IO.println s!"        {m.name}.{o.name}"
           for p in t.suspects do IO.println s!"        not automatic: {p.note} at {p.pos.line}:{p.pos.col}"
-      for f in m.reliesOn r do
+      for f in r.reliesOn do
         unless verified.contains f do IO.println s!"      relies on `{f}`, which isn't verified"
     for e in errors do IO.println s!"  {m.proofs}:{e.line}:{e.col}: {e.message}"
 
@@ -202,16 +220,20 @@ def printStatusJson : IO Unit := do
       build #[s!"Generated.{name}.Soundness"]
       let (ts, errors) ← m.status
       let ts ← m.blame ts
-      let verified := verifiedRoutines m ts
+      let verified := verified m ts
+      let (records, routines) := m.owners.partition (·.isRecord)
+      let owner (o : Owner) : List (String × Lean.Json) :=
+        [("name", .str o.name), ("verified", .bool (verified.contains o.name)),
+         ("unverifiedCallees", .arr ((o.reliesOn.filter (!verified.contains ·)).map Lean.Json.str).toArray)] ++
+        position o.pos
       return entry "checked" [
         ("proofErrors", jsonList errors fun e => ("message", .str e.message) :: position ⟨e.line, e.col⟩),
-        ("routines", jsonList m.routines fun r =>
-          [("name", .str r.sig.name), ("verified", .bool (verified.contains r.sig.name)),
-           ("unverifiedCallees", .arr (((m.reliesOn r).filter (!verified.contains ·)).map Lean.Json.str).toArray)] ++
-          position r.pos),
+        ("routines", jsonList routines owner),
+        -- Only the records that have theorems.
+        ("records", jsonList records owner),
         ("theorems", jsonList ts.toList fun t =>
           let o := t.theorem_
-          [("name", .str s!"{m.name}.{o.name}"), ("routine", .str o.routine), ("kind", .str o.kind.show),
+          [("name", .str s!"{m.name}.{o.name}"), ("owner", .str o.owner), ("kind", .str o.kind.show),
            ("status", .str t.status), ("description", .str o.description),
            ("statement", .str ("\n".intercalate o.statement.toList)),
            ("suspects", jsonList t.suspects.toList fun p => ("note", .str p.note) :: position p.pos)] ++
@@ -234,7 +256,10 @@ def verify (ms : List Module) : IO Unit := do
     for n in names do
       unless found.lookup n == some "proved" do
         fail s!"{m.name}.{n} isn't proved (see `leafel status`)"
-    IO.println s!"✓ {m.source}: all {m.routines.length} routines are correct"
+    let records := (m.owners.filter (·.isRecord)).length
+    let calls := if records == 0 then "" else
+      s!", and the calls in {records} {if records == 1 then "invariant" else "invariants"} are allowed"
+    IO.println s!"✓ {m.source}: all {m.routines.length} routines are correct{calls}"
   let modules := ms.flatMap fun m =>
     ["Code", "Theorems", "Soundness"].map (s!"Generated.{m.name}.{·}") ++ [s!"Proofs.{m.name}"]
   -- One at a time: leanchecker 4.36 can crash when given several modules.

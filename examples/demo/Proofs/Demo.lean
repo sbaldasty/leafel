@@ -196,3 +196,18 @@ theorem Demo.widest.member.proof : Demo.widest.member := by
 
 theorem Demo.widest.widest.proof : Demo.widest.widest := by
   leafel_auto
+
+theorem Demo.scores.calls_largest.nonempty.proof : Demo.scores.calls_largest.nonempty := by
+  leafel_auto
+
+theorem Demo.scores.makes_Scores.nonempty.proof : Demo.scores.makes_Scores.nonempty := by
+  leafel_auto
+
+theorem Demo.scores.makes_Scores.highest.proof : Demo.scores.makes_Scores.highest := by
+  leafel_auto
+
+theorem Demo.beats.meaning.proof : Demo.beats.meaning := by
+  leafel_auto
+
+theorem Demo.Scores.calls_largest.nonempty.proof : Demo.Scores.calls_largest.nonempty := by
+  leafel_auto

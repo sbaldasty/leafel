@@ -323,10 +323,12 @@ def Ty.uncurry : Ty → List Ty × Ty
 
 structure CheckedRecord where
   name : String
+  pos : Pos := ⟨0, 0⟩
   /-- The type parameters. -/
   types : List String := []
   fields : List (String × Ty)
-  /-- Statements about the fields, which are variables named after them. -/
+  /-- Statements about the fields, which are variables named after them. The calls in them
+  must be allowed, as in contracts. -/
   invariant : List Spec
   /-- How many routines are declared before it, and how many declarations of any kind. -/
   after : Nat
@@ -1332,12 +1334,8 @@ private def checkRecord (r : Record) : M CheckedRecord := do
   let mut invariant := []
   for c in r.invariant do
     checkClauseName c (invariant.map (·.name))
-    let spec ← checkSpec env c
-    for f in spec.prop.routines do
-      if (s.sigs.find? (·.name == f)).any (!·.requires.isEmpty) then
-        err c.pos s!"an invariant can only call routines without a `requires`, and `{f}` has one"
-    invariant := invariant ++ [spec]
-  return { name := r.name, types, fields, invariant, after := s.sigs.length }
+    invariant := invariant ++ [← checkSpec env c]
+  return { name := r.name, pos := r.pos, types, fields, invariant, after := s.sigs.length }
 
 private def checkRoutine (module : String) (sigs : List Signature) (predicates : List CheckedPredicate)
     (records : List CheckedRecord) (bodies : List (String × Core)) (r : Routine) : Except SourceError CheckedRoutine := do

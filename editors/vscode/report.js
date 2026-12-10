@@ -32,6 +32,10 @@ function places(theorem) {
   return atCall && theorem.suspects.length > 0 ? theorem.suspects : [theorem]
 }
 
+// What has theorems of its own: the routines, and the records whose invariants call routines
+// that have a `requires`.
+const owners = file => [...file.routines, ...(file.records ?? [])]
+
 // Which mark goes beside each line: the worst of what is there.
 function marks(file) {
   const lines = new Map()
@@ -39,8 +43,8 @@ function marks(file) {
     const old = lines.get(line) ?? 'proved'
     lines.set(line, worst.indexOf(mark) > worst.indexOf(old) ? mark : old)
   }
-  for (const r of file.routines) {
-    const own = file.theorems.filter(t => t.routine === r.name).map(mark)
+  for (const r of owners(file)) {
+    const own = file.theorems.filter(t => t.owner === r.name).map(mark)
     add(r.line, r.verified ? 'proved' : own.includes('broken') ? 'broken' : 'unproved')
   }
   for (const t of file.theorems) for (const p of places(t)) add(p.line, mark(t))
@@ -48,10 +52,10 @@ function marks(file) {
 }
 
 // The theorems behind the mark beside a line, worst first: those shown there, and
-// a routine's own theorems on the line where it begins.
+// a routine's or record's own theorems on the line where it begins.
 function theoremsAt(file, line) {
-  const routines = file.routines.filter(r => r.line === line).map(r => r.name)
-  const here = file.theorems.filter(t => routines.includes(t.routine) || places(t).some(p => p.line === line))
+  const starting = owners(file).filter(r => r.line === line).map(r => r.name)
+  const here = file.theorems.filter(t => starting.includes(t.owner) || places(t).some(p => p.line === line))
   return here.sort((a, b) => worst.indexOf(mark(b)) - worst.indexOf(mark(a)))
 }
 
@@ -66,8 +70,9 @@ function problem(theorem) {
   return `${what}: ${theorem.description}${hint}`
 }
 
+// How far along a routine or record is.
 function summary(file, routine) {
-  const own = file.theorems.filter(t => t.routine === routine.name)
+  const own = file.theorems.filter(t => t.owner === routine.name)
   const proved = own.filter(t => t.status === 'proved').length
   if (routine.verified) return '✓ verified'
   if (proved < own.length) return `✗ ${proved} of ${own.length} theorems proved`
@@ -115,5 +120,5 @@ function definitionAt(text, offset) {
 }
 
 module.exports = {
-  character, definitionAt, findProof, mark, marks, places, problem, proofStub, restOfLine, summary, theoremsAt, wordAt
+  character, definitionAt, findProof, mark, marks, owners, places, problem, proofStub, restOfLine, summary, theoremsAt, wordAt
 }

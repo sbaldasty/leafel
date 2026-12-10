@@ -870,3 +870,57 @@ routine nestedPair (p : Pair (Pair Int Span) (List (Tagged Span))) : Int
   ensures
     nonnegative: result ≥ 0
   := p.first.second.stop - p.first.second.start
+
+-- An invariant can call routines that have a `requires`. Then the record has theorems of
+-- its own, that the calls are allowed.
+record Halved
+  whole : Int
+  part : Int
+  invariant
+    nonnegative: whole ≥ 0
+    halved: part = half whole
+
+routine halve (x : Int) : Halved
+  requires
+    nonnegative: x ≥ 0
+  := Halved { whole := x, part := half x }
+
+routine partOf (h : Halved) : Int
+  ensures
+    small: 2 * result ≤ h.whole
+  := h.part
+
+-- Wrong: nothing says that `low` isn't negative. It also relies on `wrongAbs`.
+record Careless
+  low : Int
+  invariant
+    small: half low ≤ wrongAbs low
+
+-- A field named after a function in the theorems, a field that is a record, a quantifier
+-- over a field, and a type parameter.
+record Shadow {T}
+  atMost : Int
+  span : Span
+  lists : List (List Int)
+  tags : List T
+  invariant
+    bounded: atMost ≥ 0 ∧ half atMost ≤ span.stop
+    nonempty: ∀ xs ∈ lists, xs ≠ []
+    firsts: ∀ xs ∈ lists, first xs ≤ length tags
+
+-- A generic routine in the invariant of a generic record.
+routine headOf {T} (xs : List T) : T
+  requires
+    nonempty: xs ≠ []
+  ensures
+    member: result ∈ xs
+  := match xs with
+     | x :: _ => x
+
+record Headed {T}
+  items : List T
+  invariant
+    nonempty: items ≠ []
+    head: headOf items ∈ items
+
+routine headed (x : Int) : Headed Int := Headed { items := [x, x] }

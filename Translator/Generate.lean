@@ -221,7 +221,8 @@ structure Path where
 /-- Something to prove: that a clause holds on every path that reaches it. There is
 one theorem for each clause, so its name doesn't depend on how many paths there are. -/
 structure Obligation where
-  routine : String
+  /-- The routine it is about, or the record. -/
+  owner : String
   /-- Name of the statement, without the module. -/
   name : String
   kind : Kind
@@ -294,7 +295,7 @@ where binder (xs : List String) (t : Ty) : String := s!"∀ {" ".intercalate xs}
 
 /-- What the soundness proof calls a theorem, and one path of it. -/
 private def Obligation.hyp (o : Obligation) : String :=
-  "o'" ++ (o.name.drop (o.routine.length + 1)).toString.replace "." "'"
+  "o'" ++ (o.name.drop (o.owner.length + 1)).toString.replace "." "'"
 private def Obligation.pathHyp (o : Obligation) (i : Nat) : String := s!"{o.hyp}'{i}"
 
 private def conj (ps : List String) : String :=
@@ -728,7 +729,7 @@ private def oblige (r : CheckedRoutine) (name : String) (kind : Kind) (clausePos
     then premises (functions ++ types) ++ [s!"∃ measure : {measureTy r.sig},"] ++ premises params
     else premises (functions ++ types ++ params)
   let i := (os.findIdx? (·.name == name)).getD os.size
-  let o := os[i]?.getD { routine := r.sig.name, name, kind, pos := clausePos, description,
+  let o := os[i]?.getD { owner := r.sig.name, name, kind, pos := clausePos, description,
                          common, paths := #[] }
   let o := { o with paths := o.paths.push { pos, note, premises := premises here, goal } }
   set (if i < os.size then os.set! i o else os.push o, n)
@@ -1019,7 +1020,7 @@ private def CheckedRoutine.prove (module : String) (recs : List CheckedRecord) (
 
 /-- The theorem for a law. -/
 private def CheckedRoutine.lawObligation (recs : List CheckedRecord) (rs : List CheckedRoutine) (r : CheckedRoutine) (law : Spec) : Obligation :=
-  { routine := r.sig.name, name := s!"{r.sig.name}.{law.name}", kind := .satisfies, pos := law.pos,
+  { owner := r.sig.name, name := s!"{r.sig.name}.{law.name}", kind := .satisfies, pos := law.pos,
     description := s!"`{r.sig.name}` satisfies `{law.text}`"
     common := premises ((r.lawSubjects recs rs [law]).flatMap (·.known recs)), paths := (law.paths.map (·.1)).toArray }
 
@@ -1040,6 +1041,49 @@ private def CheckedRoutine.proveLawful (module : String) (recs : List CheckedRec
   #[s!"theorem {r.sig.name}.lawful"] ++ indent (indent hyps.toArray) ++
     #[s!"    : {module}.{r.sig.name}.Lawful := by"] ++
     indent ((ss.toArray.flatMap (·.establish module recs)).push s!"exact {tuple laws}")
+
+/-! ## Records
+
+An invariant may call routines that have a `requires`, as a contract may, and the calls must
+be allowed. That is up to the record, which has theorems of its own: they are about any fields
+that are valid and satisfy the invariant, and know the routines called by their contracts and
+laws. Nothing else depends on them, as with the calls in a contract. -/
+
+/-- The functions in the theorems about a record: those that its invariant calls, and those
+that say which of its fields are valid. -/
+private def CheckedRecord.subjects (recs : List CheckedRecord) (rs : List CheckedRoutine) (rd : CheckedRecord) : List Subject :=
+  Leafel.subjects recs rs "" (rd.invariant.flatMap (·.functions) ++ rd.fields.flatMap (·.2.invariantRoutines recs)) []
+
+/-- The other routines that must be correct for the theorems about a record to mean anything. -/
+def CheckedRecord.reliesOn (recs : List CheckedRecord) (rs : List CheckedRoutine) (rd : CheckedRecord) : List String :=
+  (rd.subjects recs rs).map (·.routine.sig.name)
+
+/-- The theorems that the calls in a record's invariant are allowed: one for each clause of
+each routine's `requires`, as in a contract. -/
+def CheckedRecord.obligations (recs : List CheckedRecord) (rs : List CheckedRoutine) (rd : CheckedRecord) : Array Obligation := Id.run do
+  let duties := rd.invariant.flatMap (·.duties)
+  if duties.isEmpty then return #[]
+  let ss := rd.subjects recs rs
+  -- The fields are variables, renamed where a function has the same name.
+  let rec rename (fuel : Nat) (x : String) : String := match fuel with
+    | 0 => x
+    | fuel + 1 => if ss.any (·.routine.sig.name == x) then rename fuel (x ++ "'") else x
+  let fields := rd.fields.map fun (f, t) => (f, rename (ss.length + 1) f, t)
+  let σ := fields.map fun (f, y, t) => (f, Pure.var y t)
+  let common := premises <| ss.flatMap (·.known recs) ++ rd.types.map Known.type ++
+    fields.map (fun (_, y, t) => Known.var y t) ++
+    fields.filterMap (fun (_, y, t) => (t.validity recs (.var y t)).map (Known.validity y "" ·)) ++
+    rd.invariant.map fun c => Known.fact "" ((c.prop.subst σ).prop 26)
+  let mut out : Array Obligation := #[]
+  for d in duties do
+    let name := s!"{rd.name}.calls_{d.routine}.{d.clause}"
+    let path : Path := { pos := d.pos, note := s!"the call to `{d.routine}`", premises := [], goal := (d.prop.subst σ).prop }
+    match out.findIdx? (·.name == name) with
+    | some i => out := out.modify i fun o => if o.paths.any (·.goal == path.goal) then o else { o with paths := o.paths.push path }
+    | none =>
+      let description := s!"the invariant of `{rd.name}` calls `{d.routine}`, which requires `{d.text}`"
+      out := out.push { owner := rd.name, name, kind := .requires, pos := d.pos, description, common, paths := #[path] }
+  return out
 
 structure Output where
   code : String
@@ -1068,8 +1112,10 @@ private def CheckedRecord.instance (module : String) (recs : List CheckedRecord)
   let body := match ty.validity recs (.var "x" ty) with
     | some p => s!"fun x => {((p.real module).prop)}"
     | none => "fun _ => True"
+  -- What a generic routine returns, as a function, needs a value of each type.
+  let nonempty := if (ty.invariantRoutines recs).isEmpty then [] else rd.types.map fun x => s!"[Nonempty {x}]"
   let types := if rd.types.isEmpty then "" else
-    s!"{" ".intercalate (typeBinders rd.types ++ rd.types.map fun x => s!"[Leafel.Valid {x}]")} "
+    s!"{" ".intercalate (typeBinders rd.types ++ nonempty ++ rd.types.map fun x => s!"[Leafel.Valid {x}]")} "
   lines #[s!"/-- What it takes for a `{rd.name}` to be valid. -/",
     s!"noncomputable instance {types}: Leafel.Valid {Ty.showArg ty} := ⟨{body}⟩"]
 
@@ -1082,6 +1128,7 @@ def generate (module : String) (source : CheckedFile) : Output := Id.run do
        "\n".intercalate (imports.map ("import " ++ ·)), s!"namespace {module}",
        "set_option linter.unusedVariables false"] ++ body ++ [s!"end {module}\n"]
   let proved := rs.map fun r => (r, r.prove module recs rs)
+  let recordObligations := recs.map fun rd => (rd, rd.obligations recs rs)
   let functions := rs.flatMap (fun r => (r.subjects recs rs ++ r.lawSubjects recs rs r.laws).map (·.routine.sig.name)) ++
     recs.flatMap fun rd => (Ty.record rd.name (rd.types.map .var)).invariantRoutines recs
   let laws (r : CheckedRoutine) : List Obligation := r.laws.map (r.lawObligation recs rs)
@@ -1092,7 +1139,9 @@ def generate (module : String) (source : CheckedFile) : Output := Id.run do
   -- a predicate may be about a record, and an invariant may use predicates and routines.
   let declaredBefore (i : Nat) : List String :=
     let ps := (source.predicates.filter (·.after == i)).map fun p => (p.index, p.lean)
-    let vs := (recs.filter (·.after == i)).map fun rd => (rd.index, rd.instance module recs)
+    let vs := (recordObligations.filter (·.1.after == i)).map fun (rd, os) =>
+      let theorems := os.toList.map fun (o : Obligation) => statement o.description o.name o.statement
+      (rd.index, "\n\n".intercalate (rd.instance module recs :: theorems))
     ((ps ++ vs).mergeSort (·.1 ≤ ·.1)).map (·.2)
   let combine (r : CheckedRoutine) (goal how : String) (os : List Obligation) (hs : List (String × String)) : String :=
     let self := s!"{module}.{r.sig.name}"
@@ -1117,13 +1166,16 @@ def generate (module : String) (source : CheckedFile) : Output := Id.run do
     soundness := file "Proofs that the theorems about each routine make its code correct."
       [s!"Generated.{module}.Theorems", "Leafel.Soundness"] <| proved.flatMap fun (r, _, p) =>
         lines p :: if r.laws.isEmpty then [] else [lines (r.proveLawful module recs rs)]
-    obligations := (proved.map fun (r, os, _) => os ++ (laws r).toArray).toArray.flatten
+    obligations := (proved.map fun (r, os, _) => os ++ (laws r).toArray).toArray.flatten ++
+      (recordObligations.map (·.2)).toArray.flatten
     combined := String.join <| proved.flatMap fun (r, os, _) =>
       combine r "Correct" "sound" os.toList (hypotheses r.callees (r.subjects recs rs)) ::
       if r.laws.isEmpty then [] else
         [combine r "Lawful" "lawful" (laws r) (hypotheses [] (r.lawSubjects recs rs r.laws))]
-    goals := rs.flatMap fun r =>
-      s!"{r.sig.name}.Correct" :: if r.laws.isEmpty then [] else [s!"{r.sig.name}.Lawful"] }
+    -- A record's theorems are goals themselves: there is nothing to combine them into.
+    goals := (rs.flatMap fun r =>
+      s!"{r.sig.name}.Correct" :: if r.laws.isEmpty then [] else [s!"{r.sig.name}.Lawful"]) ++
+      recordObligations.flatMap fun (_, os) => os.toList.map (·.name) }
 
 /-- A program that evaluates one expression, and tests the contracts of the calls in it. -/
 def generateEval (module : String) (recs : List CheckedRecord) (e : Core) (t : Ty) : String :=

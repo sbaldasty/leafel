@@ -180,3 +180,23 @@ routine widest (rs : List Range) : Range
     member: result ∈ rs
     widest: ∀ r ∈ rs, r.high - r.low ≤ result.high - result.low
   := best wider rs
+
+-- An invariant can call routines that have a `requires`, as a contract can. Then the record
+-- has to show that the calls are allowed: here `nonempty` shows it for `largest`.
+record Scores
+  values : List Int
+  best : Int
+  invariant
+    nonempty: values ≠ []
+    highest: best = largest values
+
+routine scores (xs : List Int) : Scores
+  requires
+    nonempty: xs ≠ []
+  := Scores { values := xs, best := largest xs }
+
+-- What `largest` ensures is what `best` is.
+routine beats (x : Int) (s : Scores) : Bool
+  ensures
+    meaning: result → ∀ y ∈ s.values, y < x
+  := s.best < x
