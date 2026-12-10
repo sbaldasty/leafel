@@ -1,0 +1,65 @@
+# Working on Leafel
+
+The README describes the language and the `leafel` command. This file is about the
+translator's insides.
+
+## Commands
+
+- `lake build` builds the tool (`.lake/build/bin/leafel`) and the `Leafel` library.
+- `lake test` runs `Tests.lean`: rejected programs, `eval` results, and `status`/`verify`
+  on copies of `tests/project` and `examples/demo`. It takes several minutes.
+- `cd editors/vscode && npm test` tests the plugin.
+
+`examples/demo/Generated/` is committed, and `lake test` fails if it isn't what the
+source generates. After changing the generator, run `../../.lake/build/bin/leafel gen`
+in `examples/demo` and commit the result. `tests/project/Generated/` is not committed.
+
+`Tests.lean` matches the text that `leafel status` prints, and lists the routines of
+`tests/project/src/Tricky.leafel` by name, so a new routine there needs an entry.
+
+## Pipeline
+
+1. `Translator/Syntax.lean`: tokens, the parser and the source AST (`Expr`, `Decl`).
+2. `Translator/Check.lean`: type checking, and lowering. `Pure` is a checked expression,
+   and `Core` is a routine's body, where each step that can fail (a call, `/`, `%`) is a
+   step of its own. Contracts and laws become `Spec`s, and their `Duty`s are the calls in
+   them that must be allowed.
+3. `Translator/Generate.lean`: `Code.lean`, `Theorems.lean` and `Soundness.lean` from a
+   `CheckedFile`, and the list of `Obligation`s that `leafel status` reports on.
+4. `Main.lean`: the commands. It writes temporary Lean files under `.lake/leafel/` to
+   find out what is proved.
+
+The generated output depends only on the source text, never on positions. A refactor
+of the translator should leave the output for `examples/demo` and `tests/project`
+unchanged, byte for byte, so compare them before and after.
+
+## Names in generated proofs
+
+Leafel identifiers can't contain `'`, so names with `'` never clash with source names.
+`Soundness.lean` uses these:
+
+| Name | Is |
+| --- | --- |
+| `o'<clause>` | the hypothesis for the theorem of one obligation, e.g. `o'calls_half'x_nonneg` |
+| `o'<clause>'i` | path `i` of it, split off with `have ⟨...⟩ := o'...` |
+| `c'f` | hypothesis that `f` is correct (`f.Correct`) |
+| `l'f` | hypothesis that `f` satisfies its laws (`f.Lawful`); `l'f'i'j` is path `j` of law `i` |
+| `k'f` | hypothesis that `f` computes what its body says (`f.Computes`) |
+| `e'f` | that the code of `f` returns `f.Value` and meets its contract |
+| `b'f` | that `f.Value` equals what the body of `f` says |
+| `y'f` | that the code of `f` yields the body's value (`Leafel.Yields`) |
+| `p'f` | that the code of `f`, passed as an argument, equals a pure function |
+| `f'` | the function given to the code for parameter `f`, which may fail |
+| `a'f` | that `f'` agrees with the pure `f` on valid arguments |
+| `h'n` | a fact on the current path: a condition, an equation, a validity |
+| `v'n` | that the `n`th parameter that can be invalid is valid; `v'` is also the bound variable of validity lambdas |
+| `x'n`, `w'n` | inside a `fun` over a function's arguments: argument `n`, and that it is valid |
+| `q'i` | part `i` of what `f` ensures |
+| `measure'`, `main'`, `k'`, `ih'`, `k'lt` | the induction for a recursive routine |
+
+Generated variables that are not proofs get `_2`, `_3`, ... (`fresh` in `Check.lean`).
+
+## Design preferences
+
+When a choice trades complexity in the generated Lean against restrictions in the
+Leafel language, keep the language clean and flexible.
