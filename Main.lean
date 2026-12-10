@@ -168,6 +168,20 @@ def verified (m : Module) (ts : Array TheoremStatus) : List String :=
     let own := ts.all fun t => t.theorem_.owner != o.name || t.proved
     if own && o.reliesOn.all done.contains then done ++ [o.name] else done
 
+/-- What `leafel status` reports about a module. -/
+structure Report where
+  theorems : Array TheoremStatus
+  /-- The errors in the proofs file. -/
+  errors : List ProofError
+  /-- The routines and records that are verified. -/
+  verified : List String
+
+/-- Find out what is proved, and what to blame for the rest. -/
+def Module.report (m : Module) : IO Report := do
+  let (ts, errors) ← m.status
+  let ts ← m.blame ts
+  return { theorems := ts, errors, verified := verified m ts }
+
 /-- Try the automation on everything that has no proof yet. -/
 def prove (ms : List Module) : IO Unit := do
   for m in ms do
@@ -185,15 +199,14 @@ def prove (ms : List Module) : IO Unit := do
 
 def printStatus (ms : List Module) : IO Unit := do
   for m in ms do
-    let (ts, errors) ← m.status
-    let ts ← m.blame ts
-    let verified := verified m ts
+    let report ← m.report
+    let verified := report.verified
     let (records, routines) := m.owners.partition (·.isRecord)
     let count (os : List Owner) := (os.filter (verified.contains ·.name)).length
     let records := if records.isEmpty then "" else s!" and {count records} of {records.length} records"
     IO.println s!"{m.source}: {count routines} of {routines.length} routines{records} verified"
     for r in m.owners do
-      let own := ts.filter (·.theorem_.owner == r.name)
+      let own := report.theorems.filter (·.theorem_.owner == r.name)
       let mark := if verified.contains r.name then "✓" else "✗"
       IO.println s!"  {mark} {if r.isRecord then "record " else ""}{r.name} ({(own.filter (·.proved)).size}/{own.size} theorems)"
       for t in own do
@@ -204,7 +217,7 @@ def printStatus (ms : List Module) : IO Unit := do
           for p in t.suspects do IO.println s!"        not automatic: {p.note} at {p.pos.line}:{p.pos.col}"
       for f in r.reliesOn do
         unless verified.contains f do IO.println s!"      relies on `{f}`, which isn't verified"
-    for e in errors do IO.println s!"  {m.proofs}:{e.line}:{e.col}: {e.message}"
+    for e in report.errors do IO.println s!"  {m.proofs}:{e.line}:{e.col}: {e.message}"
 
 def jsonList {α : Type} (xs : List α) (f : α → List (String × Lean.Json)) : Lean.Json :=
   .arr (xs.map fun x => .mkObj (f x)).toArray
@@ -222,20 +235,19 @@ def printStatusJson : IO Unit := do
       let current ← m.generated.allM fun (f, text) => upToDate f text
       unless current && (← m.proofs.pathExists) do return entry "stale" []
       build #[s!"Generated.{name}.Soundness"]
-      let (ts, errors) ← m.status
-      let ts ← m.blame ts
-      let verified := verified m ts
+      let report ← m.report
+      let verified := report.verified
       let (records, routines) := m.owners.partition (·.isRecord)
       let owner (o : Owner) : List (String × Lean.Json) :=
         [("name", .str o.name), ("verified", .bool (verified.contains o.name)),
          ("unverifiedCallees", .arr ((o.reliesOn.filter (!verified.contains ·)).map Lean.Json.str).toArray)] ++
         position o.pos
       return entry "checked" [
-        ("proofErrors", jsonList errors fun e => ("message", .str e.message) :: position ⟨e.line, e.col⟩),
+        ("proofErrors", jsonList report.errors fun e => ("message", .str e.message) :: position ⟨e.line, e.col⟩),
         ("routines", jsonList routines owner),
         -- Only the records that have theorems.
         ("records", jsonList records owner),
-        ("theorems", jsonList ts.toList fun t =>
+        ("theorems", jsonList report.theorems.toList fun t =>
           let o := t.theorem_
           [("name", .str s!"{m.name}.{o.name}"), ("owner", .str o.owner), ("kind", .str o.kind.show),
            ("status", .str t.status), ("description", .str o.description),
