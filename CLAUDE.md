@@ -30,7 +30,18 @@ in `examples/demo` and commit the result. `tests/project/Generated/` is not comm
    and which it must show (the `Duty`s).
 5. `Translator/Check.lean`: type checking, and lowering source to `Core`.
 6. `Translator/Generate.lean`: `Code.lean`, `Theorems.lean` and `Soundness.lean` from a
-   `CheckedFile`, and the list of `Obligation`s that `leafel status` reports on.
+   `CheckedFile`, and the list of `Obligation`s that `leafel status` reports on. The parts
+   are in `Translator/Generate/`, each importing the one before:
+   - `Print`: expressions and types as Lean text.
+   - `Code`: the program, and the program `leafel eval` runs.
+   - `Obligation`: what has to be proved, and `Known`, what is known at a point in a
+     routine, which becomes a theorem's premises.
+   - `ValidityProofs`: proofs that values are valid.
+   - `Functions`: `Subject`, a routine that a theorem treats as a function, and what the
+     theorem knows about it; and routines that take functions.
+   - `Soundness`: `walk`, which goes down each path of a body collecting obligations and
+     writing the soundness proof; the statements of correctness; laws.
+   - `Records`: the theorems that belong to a record, and its `Leafel.Valid` instance.
 7. `Main.lean`: the commands. It writes temporary Lean files under `.lake/leafel/` to
    find out what is proved.
 

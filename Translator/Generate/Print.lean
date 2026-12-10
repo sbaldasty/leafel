@@ -1,0 +1,123 @@
+import Translator.Validity
+
+/-! Printing checked expressions and types as Lean. -/
+
+namespace Leafel
+
+def Op.lean : Op → String
+  | .add => "+" | .sub => "-" | .mul => "*" | .div => "/" | .mod => "%" | .append => "++"
+  | .cons => "::" | .eq => "=" | .ne => "≠" | .lt => "<" | .le => "≤" | .gt => ">" | .ge => "≥"
+  | .same => "=" | .notSame => "≠"
+  | .mem => "∈" | .and => "∧" | .or => "∨" | .imp => "→"
+
+/-- Lean's precedences: of the operator, and required of each operand. -/
+private def Op.prec : Op → Nat × Nat × Nat
+  | .imp => (25, 26, 25) | .or => (30, 31, 30) | .and => (35, 36, 35)
+  | .eq | .ne | .same | .notSame | .lt | .le | .gt | .ge | .mem => (50, 51, 51)
+  | .append => (65, 65, 66) | .cons => (67, 68, 67)
+  | .add | .sub => (65, 65, 66) | .mul | .div | .mod => (70, 70, 71)
+
+def Ty.lean (t : Ty) : String := t.show
+
+/-- Will Lean see that this integer expression is an `Int` and not a `Nat`?
+Bare numerals don't say, and `1 - 2` means something else in `Nat`. -/
+private partial def Pure.anchored : Pure → Bool
+  | .int _ => false
+  | .neg a => a.anchored
+  | .bin .add a b | .bin .sub a b | .bin .mul a b | .bin .div a b | .bin .mod a b =>
+    a.anchored || b.anchored
+  | _ => true
+
+def paren (need : Bool) (s : String) : String := if need then s!"({s})" else s
+
+/-- Bind types in a theorem. They have values, as every Leafel type does, and some meaning
+of which values are valid. -/
+def typeBinder (xs : List String) : String :=
+  " ".intercalate (xs.map fun x => s!"({x} : Type) [Nonempty {x}] [Leafel.Valid {x}]")
+
+mutual
+
+/-- Print as a Lean value. A `Bool` comes out as a `Bool`. -/
+partial def Pure.term (prec : Nat := 0) (e : Pure) : String :=
+  match e with
+  | .var x _ | .routine x _ => x
+  | .int n => toString n
+  | .bool b => toString b
+  | .string s => s.quote
+  | .list t es => s!"([{", ".intercalate (es.map fun e => e.term)}] : {(Ty.list t).lean})"
+  | .neg a => paren (prec > 75) s!"-{a.term 76}"
+  | .value a => a.term prec
+  | .default t => s!"(Leafel.arbitrary : {t.lean})"
+  | .length a => s!"({a.term 1024}.length : Int)"
+  | .ite c a b => s!"(if {c.prop} then {a.term} else {b.term} : {a.ty.lean})"
+  | .cases xs a h t b => s!"(match {xs.term} with | [] => {a.term} | {h} :: {t} => {b.term} : {a.ty.lean})"
+  -- The arguments have to say what their types are, in case the routine is generic.
+  | .app f _ args _ => paren (prec > 1023) (" ".intercalate (f.term 1024 :: args.map fun a =>
+    if f matches .routine .. then a.typed 1024 else a.term 1024))
+  | .bin .cons a b => paren (prec > 67) s!"{a.typed 68} :: {b.term 67}"
+  | .bin op a b =>
+    if e.ty == .bool then s!"decide ({e.prop})" |> paren (prec > 1023) else
+    let (p, l, r) := op.prec
+    paren (prec > p) s!"{a.term l} {op.lean} {b.term r}"
+  | .not _ | .quant .. | .holds .. | .forallTypes .. | .valid _ => paren (prec > 1023) s!"decide ({e.prop})"
+  | .make r ts es =>
+    let made := " ".intercalate (s!"{r}.mk" :: es.map (·.term 1024))
+    -- Lean can't always tell the type parameters from the fields, as with `1` or `[]`.
+    if ts.isEmpty then paren (prec > 1023) made else s!"({made} : {(Ty.record r ts).lean})"
+  | .field a _ f _ => s!"{a.term 1024}.{f}"
+
+/-- Print a value where Lean can't tell its type from the context. -/
+partial def Pure.typed (prec : Nat) (e : Pure) : String :=
+  if e.anchored then e.term prec else s!"({e.term} : Int)"
+
+/-- Print a `Bool` expression as a Lean proposition. -/
+partial def Pure.prop (prec : Nat := 0) (e : Pure) : String :=
+  match e with
+  | .bool b => if b then "True" else "False"
+  | .not a => paren (prec > 1023) s!"¬{a.prop 1024}"
+  -- Predicates have a namespace of their own, because a law may share a predicate's name.
+  | .holds p args => paren (prec > 1023) (" ".intercalate (s!"Predicate.{p}" :: args.map (·.typed 1024)))
+  | .forallTypes xs body => paren (prec > 0) s!"∀ {typeBinder xs}, {body.prop}"
+  | .valid a => paren (prec > 1023) s!"Leafel.valid {a.term 1024}"
+  | .quant all x over body =>
+    let range := match over with
+      | .inl t => s!" : {t.lean}"
+      | .inr xs => s!" ∈ {xs.term 51}"
+    paren (prec > 0) s!"{if all then "∀" else "∃"} {x}{range}, {body.prop}"
+  | .bin op a b =>
+    let (p, l, r) := op.prec
+    match op with
+    | .and | .or | .imp => paren (prec > p) s!"{a.prop l} {op.lean} {b.prop r}"
+    | .eq | .ne =>
+      if a.ty == .bool then
+        let iff := s!"({a.prop 21} ↔ {b.prop 21})"
+        if op == .eq then iff else paren (prec > 1023) s!"¬{iff}"
+      else if b matches .list _ [] && !(a matches .list ..) then paren (prec > p) s!"{a.term l} {op.lean} []"
+      else paren (prec > p) s!"{if b.anchored then a.term l else a.typed l} {op.lean} {b.term r}"
+    | .mem => paren (prec > p) s!"{a.typed l} {op.lean} {b.term r}"
+    | _ => paren (prec > p) s!"{if b.anchored then a.term l else a.typed l} {op.lean} {b.term r}"
+  | e => paren (prec > 50) s!"{e.term 51} = true"
+
+end
+
+/-- Declare type parameters. Lean works out what they stand for. -/
+def typeBinders (types : List String) : List String := types.map fun x => s!"\{{x} : Type}"
+
+/-- The type parameters as functions in theorems see them. -/
+def implicitTypes (types : List String) : List String :=
+  typeBinders types ++ types.map fun x => s!"[Nonempty {x}]"
+
+def binders (xs : List (String × Ty)) : String :=
+  " ".intercalate (xs.map fun (x, t) => s!"({x} : {t.lean})")
+
+def indent (lines : Array String) : Array String := lines.map ("  " ++ ·)
+
+def bullet (lines : Array String) : Array String :=
+  lines.mapIdx fun i l => (if i == 0 then "· " else "  ") ++ l
+
+def applied (f : String) (args : List String) : String := " ".intercalate (f :: args)
+
+
+def lines (ls : Array String) : String := "\n".intercalate ls.toList
+
+end Leafel
