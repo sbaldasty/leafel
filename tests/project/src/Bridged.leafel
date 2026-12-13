@@ -1,0 +1,87 @@
+-- Predicates and functions defined in Lean, in Bridge/Bridged.lean.
+-- A routine or record marked ✗ is wrong on purpose, or can't be proved automatically: its
+-- theorems needn't be proved, but the generated files must still compile and the code must
+-- still run.
+
+function twice (x : Int) : Int from Lean
+function applyTwice (f : Int → Int) (x : Int) : Int from Lean
+predicate monotone (f : Int → Int) from Lean
+predicate nonnegative {T} (f : T → Int) from Lean
+predicate fixes {T} (f : T → T) (x : T) from Lean
+predicate permutation {T} (xs ys : List T) from Lean
+predicate ascending (xs : List Int) from Lean
+
+-- A function from Lean as the specification.
+routine double (x : Int) : Int
+  ensures
+    reference: result = twice x
+  := x + x
+
+-- The law holds where `half` is defined, which is what its domain says.
+routine half (x : Int) : Int
+  requires
+    x_nonneg: x ≥ 0
+  satisfies
+    mono: monotone half
+  := x / 2
+
+-- ✗ Negation isn't monotone.
+routine negate (x : Int) : Int
+  satisfies
+    mono: monotone negate
+  := -x
+
+routine same {T} (xs : List T) : List T
+  ensures
+    perm: permutation result xs
+  := xs
+
+record Span
+  low high : Int
+  invariant
+    ordered: low ≤ high
+
+-- Only valid spans count: the domain says so.
+routine width (s : Span) : Int
+  satisfies
+    nonneg: nonnegative width
+  := s.high - s.low
+
+-- The domain of a generic routine is the values that are valid.
+routine keep {T} (x : T) : T
+  satisfies
+    fixed {U}: ∀ y : U, fixes keep y
+  := x
+
+routine inc (x : Int) : Int
+  satisfies
+    twice_is_two: ∀ x : Int, applyTwice inc x = x + 2
+  := x + 1
+
+-- What comes from Lean can be in `requires`, and callers must show it.
+routine smallest (xs : List Int) : Int
+  requires
+    sorted: ascending xs
+    nonempty: xs ≠ []
+  := match xs with
+     | x :: _ => x
+
+routine smallestAgain (xs : List Int) : Int
+  requires
+    sorted: ascending xs
+    nonempty: xs ≠ []
+  := smallest xs
+
+-- ✗ Nothing says that `xs` is in order.
+routine careless (xs : List Int) : Int
+  requires
+    nonempty: xs ≠ []
+  := smallest xs
+
+-- And in an invariant.
+record Ladder
+  steps : List Int
+  invariant
+    ordered: ascending steps
+
+routine ground (x : Int) : Ladder := Ladder { steps := [] }

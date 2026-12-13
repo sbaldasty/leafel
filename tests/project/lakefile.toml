@@ -12,3 +12,7 @@ globs = ["Generated.+"]
 [[lean_lib]]
 name = "Proofs"
 globs = ["Proofs.+"]
+
+[[lean_lib]]
+name = "Bridge"
+globs = ["Bridge.+"]

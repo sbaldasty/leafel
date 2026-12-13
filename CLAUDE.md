@@ -17,8 +17,9 @@ in `examples/demo` and commit the result. `tests/project/Generated/` is not comm
 `Tests.lean` matches the text that `leafel status` prints.
 
 `tests/project/src/` has one module per topic: `Basics`, `Laws`, `Functions`, `Matches`,
-`Generics` and `Records`. Modules can't import each other, so one that needs a routine from
-another has a copy at the top. Every routine and record there must verify, unless one of the
+`Generics`, `Records` and `Bridged`. `Bridged` uses definitions from Lean, in
+`tests/project/Bridge/Bridged.lean`, which is committed. Modules can't import each other,
+so one that needs a routine from another has a copy at the top. Every routine and record there must verify, unless one of the
 comment lines just above it starts with `-- ✗` (wrong on purpose, or not automatic); the test
 checks both ways. So a new test is a new routine, with `-- ✗` if it shouldn't verify. A test
 that names a position, as in `at 139:30`, has to change when lines above it move: add new
@@ -30,7 +31,10 @@ routines at the end of a module.
 2. `Translator/Checked.lean`: the checked program. `Pure` is a checked expression, and
    `Core` is a routine's body, where each step that can fail (a call, `/`, `%`) is a step
    of its own. Contracts and laws are `Spec`s, and their `Duty`s are the calls in them
-   that must be allowed.
+   that must be allowed. `Pure.bridged` is a use of a predicate or function from Lean
+   (`predicate ... from Lean`, `function ... from Lean`); each function among its arguments is
+   followed by its domain, a `Pure.lam`, which `checkApp` (in `Check`) builds from the
+   function's validity and `requires`.
 3. `Translator/Validity.lean`: what it takes for a value to be valid (every record in it
    satisfies its invariant), and writing that out once types are known.
 4. `Translator/Guard.lean`: which `requires` of the calls in a contract or law it may assume,
@@ -92,9 +96,13 @@ Leafel identifiers can't contain `'`, so names with `'` never clash with source 
 | `a'f` | that `f'` agrees with the pure `f` on valid arguments |
 | `h'n` | a fact on the current path: a condition, an equation, a validity |
 | `v'n` | that the `n`th parameter that can be invalid is valid; `v'` is also the bound variable of validity lambdas |
-| `x'n`, `w'n` | inside a `fun` over a function's arguments: argument `n`, and that it is valid |
+| `x'n`, `w'n` | inside a `fun` over a function's arguments: argument `n`, and that it is valid; `x'n` is also argument `n` of a domain in `Theorems.lean` |
 | `q'i` | part `i` of what `f` ensures |
 | `measure'`, `main'`, `k'`, `ih'`, `k'lt` | the induction for a recursive routine |
+| `dom'f` (in `Theorems.lean`) | the domain of `f`, in the check that a definition from Lean has its declared type |
+
+Theorems refer to a predicate `p` as `Predicate.p`, and to a definition from Lean as
+`Bridge.p`, because a law's theorem may have the same name.
 
 Generated variables that are not proofs get `_2`, `_3`, ... (`fresh` in `Check.lean`).
 

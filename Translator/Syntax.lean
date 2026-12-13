@@ -109,10 +109,23 @@ structure Record where
   invariant : List Clause
   deriving Inhabited
 
+/-- A predicate or a function that a Lean file defines, declared with its type in Leafel
+types. It is used only in contracts, laws and invariants. -/
+structure Bridged where
+  pos : Pos
+  name : String
+  /-- The type parameters. -/
+  types : List (Pos × String)
+  params : List (Pos × String × Ty)
+  /-- `none` for a predicate. -/
+  result : Option Ty
+  deriving Inhabited
+
 inductive Decl where
   | routine (r : Routine)
   | predicate (p : Predicate)
   | record (r : Record)
+  | bridged (b : Bridged)
   deriving Inhabited
 
 /-! ## Tokens -/
@@ -130,7 +143,7 @@ structure Token where
   stop : Nat
   deriving Inhabited
 
-private def keywords := ["routine", "predicate", "record", "invariant", "requires", "ensures", "satisfies", "if", "then",
+private def keywords := ["routine", "predicate", "function", "record", "invariant", "requires", "ensures", "satisfies", "if", "then",
   "else", "let", "assert", "match", "with", "true", "false", "and", "or", "not", "in", "forall", "exists"]
 
 /-- Longest first. Each ASCII spelling is turned into its Unicode equivalent. -/
@@ -504,15 +517,36 @@ private def parameters (type : P Ty) : P (List (Pos × String × Ty)) := do
     params := params ++ names.map fun (p, x) => (p, x, t)
   return params
 
-private def predicate : P Predicate := do
+/-- `from Lean`, which takes the place of a body. -/
+private def fromLean : P Bool := do
+  unless (← peek).tok == .ident "from" do return false
+  advance
+  unless (← peek).tok == .ident "Lean" do failHere "`Lean`"
+  advance
+  return true
+
+private def predicate : P (Predicate ⊕ Bridged) := do
   let pos := (← peek).pos
   expect "predicate"
   let (_, name) ← ident "a predicate name"
   let types ← typeParameters
   withReader ({ · with types := types.map (·.2) }) do
     let params ← parameters paramType
-    expect ":="
-    return { pos, name, types, params, body := ← expr }
+    if ← fromLean then return .inr { pos, name, types, params, result := none }
+    unless ← accept ":=" do failHere "`:=` or `from Lean`"
+    return .inl { pos, name, types, params, body := ← expr }
+
+private def function : P Bridged := do
+  let pos := (← peek).pos
+  expect "function"
+  let (_, name) ← ident "a function name"
+  let types ← typeParameters
+  withReader ({ · with types := types.map (·.2) }) do
+    let params ← parameters paramType
+    expect ":"
+    let result ← type
+    unless ← fromLean do failHere "`from Lean` (a function is defined in Lean)"
+    return { pos, name, types, params, result := some result }
 
 private def routine : P Routine := do
   let pos := (← peek).pos
@@ -553,12 +587,15 @@ private def record : P Record := do
 private partial def decls : P (List Decl) := do
   match (← peek).tok with
   | .eof => return []
-  | .sym "predicate" => let p ← predicate; return .predicate p :: (← decls)
+  | .sym "predicate" =>
+    let d := match ← predicate with | .inl p => Decl.predicate p | .inr b => .bridged b
+    return d :: (← decls)
+  | .sym "function" => let b ← function; return .bridged b :: (← decls)
   | .sym "routine" => let r ← routine; return .routine r :: (← decls)
   | .sym "record" =>
     let r ← record
     return .record r :: (← withReader (fun c => { c with records := c.records ++ [(r.name, r.types.length)] }) decls)
-  | _ => failHere "`routine`, `predicate` or `record`"
+  | _ => failHere "`routine`, `predicate`, `function` or `record`"
 
 def parseFile (src : String) : Except SourceError (List Decl) := do
   let src := src.toList.toArray

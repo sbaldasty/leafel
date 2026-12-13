@@ -90,13 +90,18 @@ inductive Pure where
   | field (e : Pure) (record name : String) (ty : Ty)
   /-- That a value whose type is a type parameter is valid, whatever that means for the type. -/
   | valid (e : Pure)
+  /-- A predicate (`result = none`) or a function that a Lean file defines. Each argument
+  that is a function is followed by its domain, a `lam`. -/
+  | bridged (name : String) (args : List Pure) (result : Option Ty)
+  /-- A condition on some arguments, `fun x'1 x'2 => body`: the domain of a function. -/
+  | lam (params : List (String × Ty)) (body : Pure)
   deriving Inhabited, BEq
 
 /-- The expressions directly inside this one, in order. -/
 def Pure.children : Pure → List Pure
-  | .list _ es | .holds _ es | .make _ _ es => es
+  | .list _ es | .holds _ es | .make _ _ es | .bridged _ es _ => es
   | .bin _ a b => [a, b]
-  | .not a | .neg a | .length a | .value a | .forallTypes _ a | .field a .. | .valid a => [a]
+  | .not a | .neg a | .length a | .value a | .forallTypes _ a | .field a .. | .valid a | .lam _ a => [a]
   | .ite c a b | .cases c a _ _ b => [c, a, b]
   | .quant _ _ over body => (match over with | .inl _ => [] | .inr xs => [xs]) ++ [body]
   | .app f _ args _ => f :: args
@@ -120,6 +125,8 @@ def Pure.mapChildren (f : Pure → Pure) : Pure → Pure
   | .make r ts es => .make r ts (es.map f)
   | .field e r n t => .field (f e) r n t
   | .valid e => .valid (f e)
+  | .bridged p args t => .bridged p (args.map f) t
+  | .lam xs body => .lam xs (f body)
   | e => e
 
 /-- This expression and every one inside it, each before those inside it. -/
@@ -128,7 +135,9 @@ partial def Pure.subterms (e : Pure) : List Pure := e :: e.children.flatMap subt
 partial def Pure.ty : Pure → Ty
   | var _ t | routine _ t | default t => t
   | int _ | neg _ | length _ => .int
-  | bool _ | not _ | quant .. | value _ | holds .. | forallTypes .. | valid _ => .bool
+  | bool _ | not _ | quant .. | value _ | holds .. | forallTypes .. | valid _ | bridged _ _ none => .bool
+  | bridged _ _ (some t) => t
+  | lam xs _ => xs.foldr (fun (_, t) r => .fn t r) .bool
   | app _ t .. => t
   | make r ts _ => .record r ts
   | field _ _ _ t => t
@@ -154,6 +163,8 @@ partial def Pure.instTypes (τ : Types) : Pure → Pure
     quant all x (match over with | .inl t => .inl (t.inst τ) | .inr xs => .inr (xs.instTypes τ)) (body.instTypes τ)
   | make r ts es => make r (ts.map (·.inst τ)) (es.map (instTypes τ))
   | field e r f t => field (e.instTypes τ) r f (t.inst τ)
+  | bridged p args t => bridged p (args.map (instTypes τ)) (t.map (·.inst τ))
+  | lam xs body => lam (xs.map fun (x, t) => (x, t.inst τ)) (body.instTypes τ)
   | e => e.mapChildren (instTypes τ)
 
 partial def Pure.mentions (x : String) : Pure → Bool
@@ -161,6 +172,7 @@ partial def Pure.mentions (x : String) : Pure → Bool
   | quant _ y over body =>
     (match over with | .inl _ => false | .inr xs => xs.mentions x) || (x != y && body.mentions x)
   | cases xs a h t b => xs.mentions x || a.mentions x || (x != h && x != t && b.mentions x)
+  | lam xs body => !xs.any (·.1 == x) && body.mentions x
   | e => e.children.any (mentions x)
 
 /-- Does this compare values of a type that might not have a test for equality? Comparing a
@@ -171,10 +183,12 @@ def Pure.needsEquality (op : Op) (a b : Pure) : Bool :=
   | .mem => !a.ty.vars.isEmpty
   | _ => false
 
-/-- Can Lean decide whether this is true? -/
+/-- Can Lean decide whether this is true? Or, if it isn't a `Bool`, can it be a value? -/
 partial def Pure.decidable : Pure → Bool
   | .bin op a b => a.decidable && b.decidable && !Pure.needsEquality op a b
-  | .valid _ | .quant _ _ (.inl _) _ | .holds .. | .forallTypes .. => false
+  | .valid _ | .quant _ _ (.inl _) _ | .holds .. | .forallTypes .. | .bridged _ _ none | .lam .. => false
+  -- A domain is never a value, but it is only ever an argument of something from Lean.
+  | .bridged _ args (some _) => args.all fun a => a matches .lam .. || a.decidable
   | e => e.children.all decidable
 
 /-- The routines that are mentioned, whether or not they are called. -/
@@ -185,8 +199,12 @@ def Pure.routines (e : Pure) : List String :=
 def Pure.calledVars (e : Pure) : List String :=
   e.subterms.filterMap fun | app (var g _) .. => some g | _ => none
 
-/-- Does this depend on a routine, or on what a function returns? -/
-def Pure.calls (p : Pure) : Bool := !p.routines.isEmpty || !p.calledVars.isEmpty
+/-- Does this use something defined in Lean? -/
+def Pure.usesLean (e : Pure) : Bool := e.subterms.any (· matches .bridged ..)
+
+/-- Does this depend on a routine, or on what a function returns? Something defined in Lean
+counts, since a routine's code can't see it. -/
+def Pure.calls (p : Pure) : Bool := !p.routines.isEmpty || !p.calledVars.isEmpty || p.usesLean
 
 /-- Can `leafel eval` test this contract? A function it calls might fail, or never return. -/
 def Pure.testable (p : Pure) : Bool := p.decidable && !p.calls
@@ -214,6 +232,10 @@ partial def Pure.subst (σ : List (String × Pure)) : Pure → Pure
     let y := fresh [x] [] body x
     let over := match over with | .inl t => .inl t | .inr xs => .inr (xs.subst σ)
     quant all y over (body.subst ((x, var y elemTy) :: σ))
+  | lam xs body =>
+    let names := xs.map (·.1)
+    let ys := xs.foldl (init := []) fun ys (x, _) => ys ++ [fresh names ys body x]
+    lam (ys.zip (xs.map (·.2))) (body.subst ((xs.zip ys).map (fun ((x, t), y) => (x, var y t)) ++ σ))
   | e => e.mapChildren (subst σ)
 where
   /-- A name based on `y` for a variable bound in `body`, where the variables in `bound`
@@ -269,6 +291,15 @@ def Signature.instTypes (τ : Types) (sig : Signature) : Signature := { sig with
 
 /-- The names of the type parameters. -/
 def Signature.typeNames (sig : Signature) : List String := sig.types.flatMap (·.vars)
+
+/-- A predicate or function that a Lean file defines. -/
+structure CheckedBridged where
+  name : String
+  types : List String
+  params : List (String × Ty)
+  /-- `none` for a predicate. -/
+  result : Option Ty
+  deriving Inhabited
 
 structure CheckedPredicate where
   name : String
@@ -364,6 +395,7 @@ structure CheckedRoutine where
   deriving Inhabited
 
 structure CheckedFile where
+  bridged : List CheckedBridged := []
   predicates : List CheckedPredicate := []
   routines : List CheckedRoutine := []
   records : List CheckedRecord := []

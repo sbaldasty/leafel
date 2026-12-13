@@ -21,6 +21,8 @@ async function tests() {
   const record = 'record Range\n  low high : Int\nroutine w (r : Range) : Int := r.high - r.low\n'
   assert.strictEqual(report.definitionAt(record, record.indexOf(': Range') + 3), 7)
   assert.strictEqual(report.definitionAt(record, record.indexOf('low')), -1)
+  const bridged = 'function twice (x : Int) : Int from Lean\nroutine d (x : Int) : Int ensures a: result = twice x := x + x\n'
+  assert.strictEqual(report.definitionAt(bridged, bridged.indexOf('twice x')), 9)
 
   const root = vscode.workspace.workspaceFolders[0].uri.fsPath
   const source = path.join(root, 'src', 'Demo.leafel')

@@ -10,7 +10,7 @@
       "patterns": [{ "name": "constant.character.escape.leafel", "match": "\\\\." }]
     },
     {
-      "match": "\\b(routine|predicate)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "match": "\\b(routine|predicate|function)\\s+([A-Za-z_][A-Za-z0-9_]*)",
       "captures": {
         "1": { "name": "keyword.other.leafel" },
         "2": { "name": "entity.name.function.leafel" }
@@ -32,6 +32,7 @@
         "3": { "name": "entity.name.tag.leafel" }
       }
     },
+    { "name": "keyword.other.leafel", "match": "\\bfrom\\s+Lean\\b" },
     { "name": "keyword.control.leafel", "match": "\\b(requires|ensures|satisfies|invariant|assert|if|then|else|let|match|with)\\b" },
     { "name": "keyword.operator.word.leafel", "match": "\\b(and|or|not|in|forall|exists)\\b" },
     { "name": "constant.language.leafel", "match": "\\b(true|false)\\b" },

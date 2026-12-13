@@ -17,6 +17,7 @@ def Module.gen (m : Module) : Gen := { module := m.name, records := m.records, r
 
 def Module.source (m : Module) : String := s!"src/{m.name}.leafel"
 def Module.proofs (m : Module) : FilePath := s!"Proofs/{m.name}.lean"
+def Module.bridge (m : Module) : FilePath := s!"Bridge/{m.name}.lean"
 
 def Module.generated (m : Module) : List (FilePath × String) :=
   [("Code", m.output.code), ("Theorems", m.output.theorems), ("Soundness", m.output.soundness)].map
@@ -65,6 +66,17 @@ def gen (ms : List Module) : IO Unit := do
       IO.FS.writeFile m.proofs
         s!"import Generated.{m.name}.Theorems\nimport Leafel.Prove\n\n-- Proofs of the theorems in Generated/{m.name}/Theorems.lean.\n-- This file is yours: `leafel prove` only ever adds to the end of it.\n"
       IO.println s!"wrote {m.proofs}"
+    if let some text := m.output.bridge then
+      unless ← m.bridge.pathExists do
+        IO.FS.createDirAll "Bridge"
+        IO.FS.writeFile m.bridge text
+        IO.println s!"wrote {m.bridge}: define what {m.source} declares `from Lean` there"
+  -- The theorems import the Lean definitions, which Lake has to know how to build.
+  if ms.any (·.output.bridge.isSome) then
+    let lakefile : FilePath := "lakefile.toml"
+    if ← lakefile.pathExists then
+      unless ((← IO.FS.readFile lakefile).splitOn "name = \"Bridge\"").length > 1 do
+        IO.eprintln "warning: lakefile.toml needs a library for Bridge/:\n\n[[lean_lib]]\nname = \"Bridge\"\nglobs = [\"Bridge.+\"]"
 
 def lake (args : Array String) : IO IO.Process.Output := IO.Process.output { cmd := "lake", args }
 
@@ -277,6 +289,7 @@ def verify (ms : List Module) : IO Unit := do
       s!", and the calls in {records} {if records == 1 then "invariant" else "invariants"} are allowed"
     IO.println s!"✓ {m.source}: all {m.routines.length} routines are correct{calls}"
   let modules := ms.flatMap fun m =>
+    (if m.output.bridge.isSome then [s!"Bridge.{m.name}"] else []) ++
     ["Code", "Theorems", "Soundness"].map (s!"Generated.{m.name}.{·}") ++ [s!"Proofs.{m.name}"]
   -- One at a time: leanchecker 4.36 can crash when given several modules.
   for m in modules do

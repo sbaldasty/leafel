@@ -6,6 +6,7 @@ namespace Leafel
 
 private structure State where
   sigs : List Signature
+  bridged : List CheckedBridged := []
   predicates : List CheckedPredicate := []
   records : List CheckedRecord := []
   module : String
@@ -202,6 +203,7 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
       if e.ty matches .fn .. then err pos s!"`{x}` is a function and needs arguments"
       return e
     if (← get).predicates.any (·.name == x) then err pos s!"`{x}` is a predicate and needs arguments"
+    if (← get).bridged.any (·.name == x) then err pos s!"`{x}` comes from Lean and needs arguments"
     if (← get).sigs.any (·.name == x) then err pos s!"`{x}` is a routine and needs arguments"
     if x == "result" then err pos "`result` can only be used in `ensures`"
     if place == .law then err pos s!"unknown name `{x}` (a law can't use the parameters, but it can begin with `∀ {x} : ...`)"
@@ -350,6 +352,16 @@ private partial def checkApp (place : Place) (env : Env) (want : Option Ty) (pos
     if place == .code then err pos s!"`{f}` is a predicate, so it can't be used in code"
     let s ← get
     return (Pure.holds f (← checkArgs false [] (p.params.map (·.2))).1).expand s.records s.predicates
+  if let some b := (← get).bridged.find? (·.name == f) then
+    if place == .code then err pos s!"`{f}` comes from Lean, so it can only be used in contracts, laws and invariants"
+    let τ := match want, b.result with
+      | some w, some r => (r.unify [] w).getD []
+      | _, _ => []
+    let (args, τ) ← checkArgs false τ (b.params.map (·.2))
+    -- Each function comes with its domain, which the Lean definition can't see otherwise.
+    let args ← args.flatMapM fun a => do
+      if a.ty matches .fn .. then return [a, ← domain a] else return [a]
+    return .bridged f args (b.result.map (·.inst τ))
   match place with
   | .code => err pos s!"a quantifier can't call routines such as `{f}`, except in a contract"
   | .predicate =>
@@ -366,6 +378,26 @@ private partial def checkApp (place : Place) (env : Env) (want : Option Ty) (pos
       | err pos s!"unknown routine or predicate `{f}` (both must be defined before they are used)"
     call sig
 where
+  /-- The arguments that the function `g` is defined for: those that are valid, and, if it is
+  a routine, those that meet its `requires`. -/
+  domain (g : Pure) : M Pure := do
+    let s ← get
+    let params := g.ty.uncurry.1
+    let xs := params.zipIdx.map fun (t, i) => (s!"x'{i + 1}", t)
+    let vars := xs.map fun (x, t) => Pure.var x t
+    let valid := xs.filterMap fun (x, t) => t.validity s.records (.var x t)
+    let requires := match g with
+      | .routine f ty => match s.sigs.find? (·.name == f) with
+        | some sig =>
+          let sig := sig.instExpand s.records s.predicates ((sig.ty.unify [] ty).getD [])
+          sig.requires.map (·.prop.subst ((sig.params.map (·.1)).zip vars))
+        | none => []
+      | _ => []
+    let parts := valid ++ requires
+    let body := match parts.getLast? with
+      | some last => parts.dropLast.foldr (Pure.bin .and) last
+      | none => .bool true
+    return .lam xs (body.expand s.records s.predicates)
   call (sig : Signature) : M Pure := do
     let (args, τ) ← checkArgs true ((want.bind (sig.result.unify [])).getD []) (sig.params.map (·.2))
     let sig := sig.instTypes τ
@@ -398,7 +430,7 @@ private def checkTypeNames (types : List (Pos × String)) : M (List String) := d
   for (pos, x) in types do
     unless x.front.isUpper do err pos s!"`{x}` must start with a capital letter, because it is a type"
     -- The generated files rely on these.
-    if (module :: "Int Bool String List Nat Type Prop Sort True False Leafel Predicate Nonempty Option Unit Except Valid".splitOn " ").contains x then
+    if (module :: "Int Bool String List Nat Type Prop Sort True False Leafel Predicate Bridge Nonempty Option Unit Except Valid".splitOn " ").contains x then
       err pos s!"`{x}` is reserved: choose another name"
     if out.contains x then err pos s!"`{x}` is already a type parameter"
     if (← get).records.any (·.name == x) then err pos s!"`{x}` is a record: choose another name"
@@ -461,6 +493,8 @@ private partial def lower (env : Env) (want : Option Ty) (name : String) (e : Ex
         let x ← fresh name
         return .call pos x (.param g t result) ps (← k (.var x result))
     if (← get).predicates.any (·.name == f) then err pos s!"`{f}` is a predicate, so it can't be used in code"
+    if (← get).bridged.any (·.name == f) then
+      err pos s!"`{f}` comes from Lean, so it can only be used in contracts, laws and invariants"
     let some sig := (← get).sigs.find? (·.name == f)
       | err pos s!"unknown routine `{f}` (routines must be defined before they are used)"
     unless args.length == sig.params.length do
@@ -600,7 +634,8 @@ private def Core.calls (f : String) (c : Core) : Bool :=
 private def checkNewName (pos : Pos) (x : String) : M Unit := do
   checkName pos x
   let s ← get
-  if s.sigs.any (·.name == x) || s.predicates.any (·.name == x) then err pos s!"`{x}` is already defined"
+  if s.sigs.any (·.name == x) || s.predicates.any (·.name == x) || s.bridged.any (·.name == x) then
+    err pos s!"`{x}` is already defined"
 
 /-- Check some type parameters. The arguments must settle what they stand for. -/
 private def checkTypes (f : String) (types : List (Pos × String)) (params : List (Pos × String × Ty)) : M (List String) := do
@@ -627,6 +662,14 @@ private def checkPredicate (p : Predicate) : M CheckedPredicate := do
   expectTy p.body.pos .bool body
   return { name := p.name, types, params, body }
 
+/-- A predicate or function that a Lean file defines. Only its type is checked here: Lean
+checks that the definition has that type when it builds the theorems. -/
+private def checkBridged (b : Bridged) : M CheckedBridged := do
+  checkNewName b.pos b.name
+  let types ← checkTypes b.name b.types b.params
+  let params ← checkParams b.pos b.name b.params
+  return { name := b.name, types, params, result := b.result }
+
 /-- Names that Lean gives to things about a structure, which fields can't have. -/
 private def structureNames : List String :=
   "mk rd recOn casesOn noConfusion noConfusionType below brecOn ibelow binductionOn ctorIdx toCtorIdx inj injEq ext ext_iff eta".splitOn " "
@@ -635,7 +678,7 @@ private def checkRecord (r : Record) : M CheckedRecord := do
   let s ← get
   if s.records.any (·.name == r.name) then err r.pos s!"`{r.name}` is already defined"
   unless r.name.front.isUpper do err r.pos s!"`{r.name}` must start with a capital letter, because it is a type"
-  if (s.module :: "Int Bool String List Nat Type Prop Sort True False Leafel Predicate Nonempty Option Unit Except Valid".splitOn " ").contains r.name then
+  if (s.module :: "Int Bool String List Nat Type Prop Sort True False Leafel Predicate Bridge Nonempty Option Unit Except Valid".splitOn " ").contains r.name then
     err r.pos s!"`{r.name}` is reserved: choose another name"
   if r.fields.isEmpty then err r.pos s!"`{r.name}` needs at least one field"
   for (pos, x) in r.types do
@@ -658,8 +701,8 @@ private def checkRecord (r : Record) : M CheckedRecord := do
     invariant := invariant ++ [← checkSpec env c]
   return { name := r.name, pos := r.pos, types, fields, invariant, after := s.sigs.length }
 
-private def checkRoutine (module : String) (sigs : List Signature) (predicates : List CheckedPredicate)
-    (records : List CheckedRecord) (r : Routine) : Except SourceError CheckedRoutine := do
+private def checkRoutine (module : String) (sigs : List Signature) (bridged : List CheckedBridged)
+    (predicates : List CheckedPredicate) (records : List CheckedRecord) (r : Routine) : Except SourceError CheckedRoutine := do
   let go : M CheckedRoutine := do
     checkNewName r.pos r.name
     -- The routine's own name is off limits for variables: the code has to refer to it.
@@ -683,16 +726,19 @@ private def checkRoutine (module : String) (sigs : List Signature) (predicates :
     modify fun s => { s with used }
     let body ← lowerTail env (some r.result) r.body
     return { sig, pos := r.pos, recursive := body.calls r.name, laws, body }
-  (·.1) <$> go.run { sigs, predicates, records, module, self := r.name }
+  (·.1) <$> go.run { sigs, bridged, predicates, records, module, self := r.name }
 
 def checkFile (module : String) (ds : List Decl) : Except SourceError CheckedFile := do
   let mut out : CheckedFile := {}
   for (d, index) in ds.zipIdx do
     let sigs := out.routines.map (·.sig)
-    let state : State := { sigs, module, predicates := out.predicates, records := out.records }
+    let state : State := { sigs, module, bridged := out.bridged, predicates := out.predicates, records := out.records }
     match d with
     | .routine r =>
-      out := { out with routines := out.routines ++ [← checkRoutine module sigs out.predicates out.records r] }
+      out := { out with routines := out.routines ++ [← checkRoutine module sigs out.bridged out.predicates out.records r] }
+    | .bridged b =>
+      let (b, _) ← (checkBridged b).run state
+      out := { out with bridged := out.bridged ++ [b] }
     | .predicate p =>
       let (p, _) ← (checkPredicate p).run state
       out := { out with predicates := out.predicates ++ [{ p with after := sigs.length, index }] }

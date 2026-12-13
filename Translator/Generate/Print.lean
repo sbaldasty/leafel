@@ -110,7 +110,11 @@ partial def Pure.term (prec : Nat := 0) (e : Pure) : String :=
     if e.ty == .bool then s!"decide ({e.prop})" |> paren (prec > 1023) else
     let (p, l, r) := op.prec
     paren (prec > p) s!"{a.term l} {op.lean} {b.term r}"
-  | .not _ | .quant .. | .holds .. | .forallTypes .. | .valid _ => paren (prec > 1023) s!"decide ({e.prop})"
+  | .not _ | .quant .. | .holds .. | .forallTypes .. | .valid _ | .bridged _ _ none =>
+    paren (prec > 1023) s!"decide ({e.prop})"
+  -- Something from Lean has a namespace of its own, as predicates do.
+  | .bridged f args (some _) => paren (prec > 1023) (" ".intercalate (s!"Bridge.{f}" :: args.map (·.typed 1024)))
+  | .lam xs body => s!"(fun {binders xs} => {body.prop})"
   | .make r ts es =>
     let made := " ".intercalate (s!"{r}.mk" :: es.map (·.term 1024))
     -- Lean can't always tell the type parameters from the fields, as with `1` or `[]`.
@@ -128,6 +132,7 @@ partial def Pure.prop (prec : Nat := 0) (e : Pure) : String :=
   | .not a => paren (prec > 1023) s!"¬{a.prop 1024}"
   -- Predicates have a namespace of their own, because a law may share a predicate's name.
   | .holds p args => paren (prec > 1023) (" ".intercalate (s!"Predicate.{p}" :: args.map (·.typed 1024)))
+  | .bridged f args none => paren (prec > 1023) (" ".intercalate (s!"Bridge.{f}" :: args.map (·.typed 1024)))
   | .forallTypes xs body => paren (prec > 0) s!"∀ {typeBinder xs}, {body.prop}"
   | .valid a => paren (prec > 1023) s!"Leafel.valid {a.term 1024}"
   | .quant all x over body =>

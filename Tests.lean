@@ -133,7 +133,18 @@ def rejected : List (String × String) := [
   (boxRecord ++ "routine f (x : Int) : Box Bool := Box { x := true, y := x }", "3:57: expected type Bool, but this has type Int"),
   (boxRecord ++ "routine f (b : Box Int) : Int := let c := { b with x := true }\n  1", "3:57: expected type Int, but this has type Bool"),
   (boxRecord ++ "routine f (b : Box Int) : Box Bool := { b with x := true }", "3:39: the field `y` of the copy would have type Bool, but it has type Int"),
-  (boxRecord ++ "routine f (b : Box Int) : Int satisfies l {B}: ∀ b : Box B, f b = 1 := 1", "3:63: expected type Box Int, but this has type Box B")]
+  (boxRecord ++ "routine f (b : Box Int) : Int satisfies l {B}: ∀ b : Box B, f b = 1 := 1", "3:63: expected type Box Int, but this has type Box B"),
+  ("function f (x : Int) : Int from Lean\nroutine g (x : Int) : Int := f x", "2:30: `f` comes from Lean, so it can only be used in contracts, laws and invariants"),
+  ("function f (x : Int) : Int from Lean\nroutine g (x : Int) : Bool := ∀ y ∈ [x], f y = y", "2:42: `f` comes from Lean, so it can only be used in contracts, laws and invariants"),
+  ("function f (x : Int) : Int from Lean\nroutine g (x : Int) : Int ensures a: f = 1 := x", "2:38: `f` comes from Lean and needs arguments"),
+  ("function f (x : Int) : Int from Lean\nroutine g (x : Int) : Int ensures a: f true = 1 := x", "2:40: expected type Int, but this has type Bool"),
+  ("function f (x : Int) : Int from Lean\npredicate f (x : Int) := true", "2:1: `f` is already defined"),
+  ("function f (x : Int) : Int := x", "1:28: expected `from Lean` (a function is defined in Lean), found `:=`"),
+  ("predicate p (x : Int) from Python", "1:28: expected `Lean`, found `Python`"),
+  ("predicate p (x : Int) = true", "1:23: expected `:=` or `from Lean`, found `=`"),
+  ("function f {T} (x : Int) : Int from Lean", "1:13: `f` needs a parameter whose type mentions `T`"),
+  ("predicate p (f : Int → Bool) from Lean\nroutine g (x : Int) : Bool ensures a: p g := true", "2:41: `g` can't be an argument in its own body or contract"),
+  ("function f (x : Int) : Int from Lean\nroutine g {Bridge} (x : Bridge) : Int := 1", "2:12: `Bridge` is reserved: choose another name")]
 
 def errorFor (src : String) : String :=
   match parseFile src >>= checkFile "Test" with
@@ -228,7 +239,9 @@ def main : IO UInt32 := do
       ("Records", "samePair (Pair { first := 1, second := \"a\" }) (pairOf 1 \"a\")", "true"),
       ("Records", "firsts [pairUp 1 (point 2)]", "[1]"), ("Records", "noSpans 3", "{ first := 3, second := [] }"),
       -- An invariant that calls routines can't be tested.
-      ("Records", "halve 4", "{ whole := 4, part := 2 }"), ("Records", "Careless { low := -3 }", "{ low := -3 }")] do
+      ("Records", "halve 4", "{ whole := 4, part := 2 }"), ("Records", "Careless { low := -3 }", "{ low := -3 }"),
+      -- What comes from Lean is in contracts, which code never sees, so they can't be tested.
+      ("Bridged", "double 3", "6"), ("Bridged", "smallest [3, 1]", "3"), ("Bridged", "ground 0", "{ steps := [] }")] do
     let out ← run odd ["eval", m, e]
     f.expect s!"{m}: {e}" value ((out.splitOn "\n").getLast!)
   discard <| run odd ["prove"]

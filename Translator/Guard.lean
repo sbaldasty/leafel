@@ -130,7 +130,9 @@ private partial def guardProp (scope : List Bound) (positive : Bool) (known : Li
 private partial def guardValue (scope : List Bound) (known : List Pure) (e : Pure) : M (Guarded Pure) := do
   match e with
   | .var .. | .routine .. | .int _ | .bool _ | .string _ | .cases .. | .default _ => return { val := e }
-  | .valid _ => return { val := e }
+  -- A domain is a routine's `requires`, whose calls are allowed wherever it holds.
+  | .valid _ | .lam .. => return { val := e }
+  | .bridged p args t => return (← guardValues scope known args).map (.bridged p · t)
   | .make r ts es => return (← guardValues scope known es).map (.make r ts)
   | .field a r f t => return (← guardValue scope known a).map (.field · r f t)
   | .list t es => return (← guardValues scope known es).map (.list t)

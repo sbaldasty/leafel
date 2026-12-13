@@ -25,6 +25,9 @@ structure Output where
   combined : String
   /-- What has to be proved in the end, without the module. -/
   goals : List String
+  /-- A start for the Lean file that defines what the module declares `from Lean`, if it
+  declares anything. -/
+  bridge : Option String
 
 private def statement (doc name : String) (body : Array String) : String :=
   -- Source text quoted in the comment must not be able to end it.
@@ -33,6 +36,47 @@ private def statement (doc name : String) (body : Array String) : String :=
 private def CheckedPredicate.lean (p : CheckedPredicate) : String :=
   let valid := p.types.map fun x => s!"[Leafel.Valid {x}]"
   lines #[s!"abbrev {applied s!"Predicate.{p.name}" (typeBinders p.types ++ valid)} {binders p.params} : Prop :=", s!"  {p.body.prop}"]
+
+/-- The parameters of something from Lean, as the Lean definition takes them: each function
+is followed by its domain, named with `domain`. -/
+private def CheckedBridged.leanParams (b : CheckedBridged) (domain : String → String) : List (String × String) :=
+  b.params.flatMap fun (x, t) =>
+    let (params, _) := t.uncurry
+    if params.isEmpty then [(x, t.lean)] else
+    [(x, t.lean), (domain x, " → ".intercalate (params.map (·.lean) ++ ["Prop"]))]
+
+private def CheckedBridged.resultLean (b : CheckedBridged) : String := (b.result.map (·.lean)).getD "Prop"
+
+private def CheckedBridged.kind (b : CheckedBridged) : String := if b.result.isSome then "function" else "predicate"
+
+/-- That the Lean definition has the type that the source declares. -/
+private def CheckedBridged.check (module : String) (b : CheckedBridged) : String :=
+  let ps := b.leanParams (s!"dom'{·}")
+  let valid := b.types.map fun x => s!"[Leafel.Valid {x}]"
+  lines #[s!"-- The {b.kind} `{b.name}` comes from Lean: Bridge/{module}.lean must define it with this type.",
+    s!"example {" ".intercalate (implicitTypes b.types ++ valid ++ ps.map fun (x, t) => s!"({x} : {t})")} : {b.resultLean} :=",
+    s!"  {applied s!"Bridge.{b.name}" (ps.map (·.1))}"]
+
+/-- A start for the file that defines what `source` declares `from Lean`. -/
+private def bridgeFile (module : String) (source : CheckedFile) : String :=
+  let defs := source.bridged.map fun b =>
+    let taken := b.params.map (·.1)
+    let rec name (fuel : Nat) (x : String) : String :=
+      match fuel with
+      | 0 => x
+      | fuel + 1 => if taken.contains x then name fuel (x ++ "'") else x
+    let ps := b.leanParams fun x => name (taken.length + 1) s!"{x}_dom"
+    lines #[s!"def {applied b.name (typeBinders b.types ++ ps.map fun (x, t) => s!"({x} : {t})")} : {b.resultLean} :=",
+      "  sorry"]
+  "\n\n".intercalate <| [
+    s!"import Generated.{module}.Code",
+    lines #[s!"/-! The predicates and functions that src/{module}.leafel declares `from Lean`. Each",
+      s!"needs a definition here, in the namespace `{module}.Bridge`, with the type that the source",
+      "declares. A parameter that is a function comes with its domain, which holds for the",
+      "arguments that are valid and meet the function's `requires`.",
+      "",
+      "This file is yours: `leafel gen` only writes it if it is missing. -/"],
+    s!"namespace {module}.Bridge"] ++ defs ++ [s!"end {module}.Bridge\n"]
 
 def generate (module : String) (source : CheckedFile) : Output := Id.run do
   let gen : Gen := { module, records := source.records, routines := source.routines }
@@ -72,7 +116,8 @@ def generate (module : String) (source : CheckedFile) : Output := Id.run do
   return {
     code := file "The program." ["Leafel.Runtime"] code
     theorems := file "What has to be proved. `Correct` is the goal for each routine, and `Lawful` if it has laws; the rest are steps toward them."
-      [s!"Generated.{gen.module}.Code"] <| (proved.zipIdx.flatMap fun ((r, os, _), i) =>
+      ([s!"Generated.{gen.module}.Code"] ++ if source.bridged.isEmpty then [] else [s!"Bridge.{gen.module}"]) <|
+      source.bridged.map (·.check gen.module) ++ (proved.zipIdx.flatMap fun ((r, os, _), i) =>
         declaredBefore i ++
         (if functions.contains r.sig.name then
           [lines #[s!"/-- What `{r.sig.name}` returns, as a function. -/",
@@ -101,5 +146,6 @@ def generate (module : String) (source : CheckedFile) : Output := Id.run do
     -- A record's theorems are goals themselves: there is nothing to combine them into.
     goals := (gen.routines.flatMap fun r =>
       s!"{r.sig.name}.Correct" :: if r.laws.isEmpty then [] else [s!"{r.sig.name}.Lawful"]) ++
-      recordObligations.flatMap fun (_, os) => os.toList.map (·.name) }
+      recordObligations.flatMap fun (_, os) => os.toList.map (·.name)
+    bridge := if source.bridged.isEmpty then none else some (bridgeFile module source) }
 end Leafel

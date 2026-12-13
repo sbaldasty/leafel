@@ -70,6 +70,7 @@ routine widen (r : Range) (d : Int) : Range
 | `Generated/Demo/Theorems.lean` | Statements to prove, and nothing else | `leafel gen` |
 | `Generated/Demo/Soundness.lean` | Proof that those theorems make the code correct | `leafel gen` |
 | `Proofs/Demo.lean` | Proofs of the theorems | `leafel prove` and you |
+| `Bridge/Demo.lean` | Definitions from Lean, if the source uses any | you, from a start by `leafel gen` |
 
 ## Commands
 
@@ -201,6 +202,19 @@ end of `examples/demo/Proofs/Demo.lean`.
   `∀ r : Range, widest [r] = r` does for `widest`, whose body is `best wider rs`. The code
   computes what that body says only where the call to `best` is allowed, so `Lawful` relies
   on the theorems that say it is, such as `Demo.widest.calls_best.order`.
+- `predicate sorted (xs : List Int) from Lean` and `function twice (x : Int) : Int from Lean`
+  declare a predicate and a function that `Bridge/Demo.lean` defines, in the namespace
+  `Demo.Bridge`. Contracts, laws, invariants and predicates can use them, but code can't.
+  `leafel gen` starts the file if it is missing, with `sorry` for each definition, and
+  nothing that uses one is proved until it is defined. The project's `lakefile.toml` needs
+  a `Bridge` library, as in `tests/project`.
+- Leafel trusts the declared type, and Lean checks that the definition has it when it builds
+  `Theorems.lean`. In Lean, each parameter that is a function is followed by its domain:
+  the arguments that are valid and meet its `requires`. For `monotone half`, where `half`
+  requires `x ≥ 0`, the theorem says `Bridge.monotone half (fun (x'1 : Int) => x'1 ≥ 0)`, so
+  the definition can say what holds where `half` is defined:
+  `abbrev monotone (f : Int → Int) (dom : Int → Prop) : Prop := ∀ a b, dom a → dom b → a ≤ b → f a ≤ f b`.
+  An `abbrev` lets `leafel_auto` see through the definition, and a `def` leaves that to you.
 - Dividing requires a nonzero divisor. In contracts, `x / 0` is `0` and `x % 0` is `x`,
   as in Lean.
 - Contracts may also use `∀ x ∈ xs, p` and `∀ x : Int, p` (and `∃`).
@@ -212,7 +226,7 @@ It stops with a message only if it divides by zero or needs a case that a `match
 
 `leafel eval` does test the contracts of the calls in the expression you give it, and the
 invariants of the records it makes, though not of the calls that those make. It can't test contracts that quantify over a whole type,
-call routines or functions, or use predicates, and it never tests laws.
+call routines or functions, or use predicates or definitions from Lean, and it never tests laws.
 
 ## VSCode
 
@@ -261,8 +275,8 @@ for `∧`. `npm test` in `editors/vscode` tests the plugin in a VSCode without a
 
 You still trust the translator to say in Lean what the source says, Lean's kernel, and
 Lean's compiler. `Correct` is about mathematics, so it doesn't rule out running out of
-memory or stack. You also have to read the contracts: proofs show that the code meets
-them, not that they say what was intended.
+memory or stack. You also have to read the contracts, and the definitions from Lean that
+they use: proofs show that the code meets them, not that they say what was intended.
 
 Lean files can run arbitrary code when they are built, so verify a stranger's project in
 a sandbox. `verify` isn't hardened against proof files written to deceive it.
