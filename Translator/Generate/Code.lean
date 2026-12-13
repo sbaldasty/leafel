@@ -18,7 +18,7 @@ def Core.returns (x : String) : Core → Bool
   | .assert _ k => k.returns x
   | _ => false
 
-private def runTy (t : Ty) : String := s!"Leafel.Run {Ty.showArg t}"
+private def runTy (t : Ty) : String := s!"Leafel.Run {t.showArg (qualify := true)}"
 
 /-- A step that tests a contract, if that is possible. -/
 private def testLines (who kind : String) (s : Spec) (σ : List (String × Pure) := []) : Array String :=

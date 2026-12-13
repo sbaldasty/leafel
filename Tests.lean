@@ -144,7 +144,23 @@ def rejected : List (String × String) := [
   ("predicate p (x : Int) = true", "1:23: expected `:=` or `from Lean`, found `=`"),
   ("function f {T} (x : Int) : Int from Lean", "1:13: `f` needs a parameter whose type mentions `T`"),
   ("predicate p (f : Int → Bool) from Lean\nroutine g (x : Int) : Bool ensures a: p g := true", "2:41: `g` can't be an argument in its own body or contract"),
-  ("function f (x : Int) : Int from Lean\nroutine g {Bridge} (x : Bridge) : Int := 1", "2:12: `Bridge` is reserved: choose another name")]
+  ("function f (x : Int) : Int from Lean\nroutine g {Bridge} (x : Bridge) : Int := 1", "2:12: `Bridge` is reserved: choose another name"),
+  ("type Nat from Lean\nroutine f (n : Nat) : Int := 1", "2:12: `Nat` comes from Lean, so it can only be used in contracts, laws and invariants"),
+  ("type Nat from Lean\nroutine f (x : Int) : List Nat := []", "2:23: `Nat` comes from Lean, so it can only be used in contracts, laws and invariants"),
+  ("type Nat from Lean\nroutine f (g : Int → Nat) : Int := 1", "2:12: `Nat` comes from Lean, so it can only be used in contracts, laws and invariants"),
+  ("type Nat from Lean\nrecord R\n  n : Nat", "3:3: `Nat` comes from Lean, so it can only be used in contracts, laws and invariants"),
+  ("type Nat from Lean\nroutine f {Nat} (x : Nat) : Int := 1", "2:12: `Nat` is reserved: choose another name"),
+  ("type Num from Lean\nroutine f {Num} (x : Num) : Int := 1", "2:12: `Num` is a type from Lean: choose another name"),
+  ("type Int from Lean", "1:1: `Int` is reserved: choose another name"),
+  ("type num from Lean", "1:1: `num` must start with a capital letter, because it is a type"),
+  ("type Num from Lean\ntype Num from Lean", "2:1: `Num` is already defined"),
+  ("type Num from Lean\nrecord Num\n  x : Int", "2:1: `Num` is already defined"),
+  ("type Num := Int", "1:10: expected `from Lean` (a type is defined in Lean), found `:=`"),
+  ("type Set {T} from Lean\nfunction f (s : Set) : Int from Lean", "2:20: expected a type: `Set` takes 1 type, as in `Set Int`, found `)`"),
+  ("type Num from Lean\nfunction z (x : Int) : Num from Lean\nroutine f (x : Int) : Int ensures a: [z x = z x] = [true] := x",
+    "3:43: a condition that can't be tested can't be in a list"),
+  ("type Num from Lean\nfunction z (x : Int) : Num from Lean\nroutine f (x : Int) : Int ensures a: z x = x := x",
+    "3:44: expected type Num, but this has type Int")]
 
 def errorFor (src : String) : String :=
   match parseFile src >>= checkFile "Test" with

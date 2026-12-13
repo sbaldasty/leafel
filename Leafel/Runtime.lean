@@ -43,6 +43,16 @@ instance {α : Type} [Valid α] : Valid (List α) := ⟨fun xs => ∀ x ∈ xs, 
 /-- A function is valid if it takes valid arguments to valid results. -/
 instance {α β : Type} [Valid α] [Valid β] : Valid (α → β) := ⟨fun f => ∀ x, valid x → valid (f x)⟩
 
+/-- Every value of the type is valid: it has no records in it, or it comes from Lean. -/
+class AllValid (α : Type) [Valid α] : Prop where
+  all : ∀ x : α, valid x
+
+instance : AllValid Int := ⟨fun _ => trivial⟩
+instance : AllValid Bool := ⟨fun _ => trivial⟩
+instance : AllValid String := ⟨fun _ => trivial⟩
+instance {α : Type} [Valid α] [AllValid α] : AllValid (List α) := ⟨fun _ x _ => AllValid.all x⟩
+instance {α β : Type} [Valid α] [Valid β] [AllValid β] : AllValid (α → β) := ⟨fun f x _ => AllValid.all (f x)⟩
+
 /-- Every value is valid. Facts about a generic routine that hold for this choice hold for
 any value at all. -/
 @[reducible] def Valid.trivial (α : Type) : Valid α := ⟨fun _ => True⟩

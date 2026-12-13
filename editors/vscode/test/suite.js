@@ -23,6 +23,8 @@ async function tests() {
   assert.strictEqual(report.definitionAt(record, record.indexOf('low')), -1)
   const bridged = 'function twice (x : Int) : Int from Lean\nroutine d (x : Int) : Int ensures a: result = twice x := x + x\n'
   assert.strictEqual(report.definitionAt(bridged, bridged.indexOf('twice x')), 9)
+  const leanType = 'type Nat from Lean\nfunction f (n : Nat) : Int from Lean\n'
+  assert.strictEqual(report.definitionAt(leanType, leanType.indexOf(': Nat') + 2), 5)
 
   const root = vscode.workspace.workspaceFolders[0].uri.fsPath
   const source = path.join(root, 'src', 'Demo.leafel')

@@ -34,7 +34,9 @@ routines at the end of a module.
    that must be allowed. `Pure.bridged` is a use of a predicate or function from Lean
    (`predicate ... from Lean`, `function ... from Lean`); each function among its arguments is
    followed by its domain, a `Pure.lam`, which `checkApp` (in `Check`) builds from the
-   function's validity and `requires`.
+   function's validity and `requires`. `Ty.bridged` is a type from Lean (`type ... from
+   Lean`), which code never has a value of (`checkRuns` in `Check`), and whose values are
+   always valid.
 3. `Translator/Validity.lean`: what it takes for a value to be valid (every record in it
    satisfies its invariant), and writing that out once types are known.
 4. `Translator/Guard.lean`: which `requires` of the calls in a contract or law it may assume,

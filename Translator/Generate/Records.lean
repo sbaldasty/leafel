@@ -59,6 +59,6 @@ def CheckedRecord.instance (gen : Gen) (rd : CheckedRecord) : String :=
   let types := if rd.types.isEmpty then "" else
     s!"{" ".intercalate (typeBinders rd.types ++ nonempty ++ rd.types.map fun x => s!"[Leafel.Valid {x}]")} "
   lines #[s!"/-- What it takes for a `{rd.name}` to be valid. -/",
-    s!"noncomputable instance {types}: Leafel.Valid {Ty.showArg ty} := ⟨{body}⟩"]
+    s!"noncomputable instance {types}: Leafel.Valid {ty.showArg (qualify := true)} := ⟨{body}⟩"]
 
 end Leafel

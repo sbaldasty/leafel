@@ -215,6 +215,13 @@ end of `examples/demo/Proofs/Demo.lean`.
   the definition can say what holds where `half` is defined:
   `abbrev monotone (f : Int → Int) (dom : Int → Prop) : Prop := ∀ a b, dom a → dom b → a ≤ b → f a ≤ f b`.
   An `abbrev` lets `leafel_auto` see through the definition, and a `def` leaves that to you.
+- `type Nat from Lean` declares a type that the same file defines, as in
+  `abbrev Nat : Type := _root_.Nat`, and `type Bag {T} from Lean` one with a type
+  parameter. Leafel knows nothing about it except what comes from Lean says, so `0` isn't a
+  `Nat`: convert with a function from Lean. Its values are always valid, and it must have
+  one (`Nonempty`). Contracts, laws, invariants, predicates and what comes from Lean can use
+  it, as in `∀ n : Nat, ...`, but a routine's parameters and result and a record's fields
+  can't, since code never has a value of it.
 - Dividing requires a nonzero divisor. In contracts, `x / 0` is `0` and `x % 0` is `x`,
   as in Lean.
 - Contracts may also use `∀ x ∈ xs, p` and `∀ x : Int, p` (and `∃`).

@@ -38,14 +38,17 @@ private def CheckedPredicate.lean (p : CheckedPredicate) : String :=
   lines #[s!"abbrev {applied s!"Predicate.{p.name}" (typeBinders p.types ++ valid)} {binders p.params} : Prop :=", s!"  {p.body.prop}"]
 
 /-- The parameters of something from Lean, as the Lean definition takes them: each function
-is followed by its domain, named with `domain`. -/
-private def CheckedBridged.leanParams (b : CheckedBridged) (domain : String → String) : List (String × String) :=
+is followed by its domain, named with `domain`. Without `qualify`, types from Lean are
+written as in the namespace `Bridge`. -/
+private def CheckedBridged.leanParams (b : CheckedBridged) (domain : String → String) (qualify := true) :
+    List (String × String) :=
   b.params.flatMap fun (x, t) =>
     let (params, _) := t.uncurry
-    if params.isEmpty then [(x, t.lean)] else
-    [(x, t.lean), (domain x, " → ".intercalate (params.map (·.lean) ++ ["Prop"]))]
+    if params.isEmpty then [(x, t.show qualify)] else
+    [(x, t.show qualify), (domain x, " → ".intercalate (params.map (·.show qualify) ++ ["Prop"]))]
 
-private def CheckedBridged.resultLean (b : CheckedBridged) : String := (b.result.map (·.lean)).getD "Prop"
+private def CheckedBridged.resultLean (b : CheckedBridged) (qualify := true) : String :=
+  (b.result.map (·.show qualify)).getD "Prop"
 
 private def CheckedBridged.kind (b : CheckedBridged) : String := if b.result.isSome then "function" else "predicate"
 
@@ -57,6 +60,21 @@ private def CheckedBridged.check (module : String) (b : CheckedBridged) : String
     s!"example {" ".intercalate (implicitTypes b.types ++ valid ++ ps.map fun (x, t) => s!"({x} : {t})")} : {b.resultLean} :=",
     s!"  {applied s!"Bridge.{b.name}" (ps.map (·.1))}"]
 
+/-- That the Lean definition of a type is one, and has a value; and that every value of it is
+valid. -/
+private def CheckedLeanType.lean (module : String) (t : CheckedLeanType) : String :=
+  let ty := Ty.bridged t.name (t.types.map .var)
+  let binders (bs : List String) := String.join (bs.map (s!" {·}"))
+  lines #[s!"-- The type `{t.name}` comes from Lean: Bridge/{module}.lean must define it, and it must have a value.",
+    s!"example{binders (implicitTypes t.types)} : Nonempty ({ty.lean} : Type) := inferInstance",
+    "",
+    s!"/-- Every value of a type from Lean is valid. -/",
+    s!"instance{binders (typeBinders t.types)} : Leafel.Valid {ty.showArg true} := ⟨fun _ => True⟩",
+    s!"instance{binders (typeBinders t.types)} : Leafel.AllValid {ty.showArg true} := ⟨fun _ => trivial⟩"]
+
+/-- Does the module use anything from Lean? -/
+def CheckedFile.usesLean (f : CheckedFile) : Bool := !f.leanTypes.isEmpty || !f.bridged.isEmpty
+
 /-- A start for the file that defines what `source` declares `from Lean`. -/
 private def bridgeFile (module : String) (source : CheckedFile) : String :=
   let defs := source.bridged.map fun b =>
@@ -65,18 +83,22 @@ private def bridgeFile (module : String) (source : CheckedFile) : String :=
       match fuel with
       | 0 => x
       | fuel + 1 => if taken.contains x then name fuel (x ++ "'") else x
-    let ps := b.leanParams fun x => name (taken.length + 1) s!"{x}_dom"
-    lines #[s!"def {applied b.name (typeBinders b.types ++ ps.map fun (x, t) => s!"({x} : {t})")} : {b.resultLean} :=",
+    let ps := b.leanParams (qualify := false) fun x => name (taken.length + 1) s!"{x}_dom"
+    lines #[s!"def {applied b.name (typeBinders b.types ++ ps.map fun (x, t) => s!"({x} : {t})")} : {b.resultLean false} :=",
       "  sorry"]
+  let types := source.leanTypes.map fun t =>
+    let ty := Ty.bridged t.name (t.types.map .var)
+    lines #[s!"def {applied t.name (t.types.map fun x => s!"({x} : Type)")} : Type :=", "  sorry",
+      "", s!"instance{String.join ((typeBinders t.types).map (s!" {·}"))} : Nonempty {ty.showArg} :=", "  sorry"]
   "\n\n".intercalate <| [
     s!"import Generated.{module}.Code",
-    lines #[s!"/-! The predicates and functions that src/{module}.leafel declares `from Lean`. Each",
+    lines #[s!"/-! The types, predicates and functions that src/{module}.leafel declares `from Lean`. Each",
       s!"needs a definition here, in the namespace `{module}.Bridge`, with the type that the source",
       "declares. A parameter that is a function comes with its domain, which holds for the",
       "arguments that are valid and meet the function's `requires`.",
       "",
       "This file is yours: `leafel gen` only writes it if it is missing. -/"],
-    s!"namespace {module}.Bridge"] ++ defs ++ [s!"end {module}.Bridge\n"]
+    s!"namespace {module}.Bridge"] ++ types ++ defs ++ [s!"end {module}.Bridge\n"]
 
 def generate (module : String) (source : CheckedFile) : Output := Id.run do
   let gen : Gen := { module, records := source.records, routines := source.routines }
@@ -116,8 +138,9 @@ def generate (module : String) (source : CheckedFile) : Output := Id.run do
   return {
     code := file "The program." ["Leafel.Runtime"] code
     theorems := file "What has to be proved. `Correct` is the goal for each routine, and `Lawful` if it has laws; the rest are steps toward them."
-      ([s!"Generated.{gen.module}.Code"] ++ if source.bridged.isEmpty then [] else [s!"Bridge.{gen.module}"]) <|
-      source.bridged.map (·.check gen.module) ++ (proved.zipIdx.flatMap fun ((r, os, _), i) =>
+      ([s!"Generated.{gen.module}.Code"] ++ if source.usesLean then [s!"Bridge.{gen.module}"] else []) <|
+      source.leanTypes.map (·.lean gen.module) ++ source.bridged.map (·.check gen.module) ++
+      (proved.zipIdx.flatMap fun ((r, os, _), i) =>
         declaredBefore i ++
         (if functions.contains r.sig.name then
           [lines #[s!"/-- What `{r.sig.name}` returns, as a function. -/",
@@ -147,5 +170,5 @@ def generate (module : String) (source : CheckedFile) : Output := Id.run do
     goals := (gen.routines.flatMap fun r =>
       s!"{r.sig.name}.Correct" :: if r.laws.isEmpty then [] else [s!"{r.sig.name}.Lawful"]) ++
       recordObligations.flatMap fun (_, os) => os.toList.map (·.name)
-    bridge := if source.bridged.isEmpty then none else some (bridgeFile module source) }
+    bridge := if source.usesLean then some (bridgeFile module source) else none }
 end Leafel

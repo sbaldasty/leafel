@@ -99,7 +99,7 @@ function bound(declaration) {
   return names
 }
 
-// Where the routine, predicate, function or record named at an offset of a source file is declared, as
+// Where the routine, predicate, function, type or record named at an offset of a source file is declared, as
 // the offset of its name, or -1. A variable of the same name hides it, and a clause's
 // name isn't a use of it.
 function definitionAt(text, offset) {
@@ -108,7 +108,7 @@ function definitionAt(text, offset) {
   const name = /^[A-Za-z_]\w*/.exec(text.slice(start))?.[0]
   if (!name || start + name.length < offset) return -1
   if (/^\s*:(?![:=])/.test(text.slice(start + name.length))) return -1
-  const declarations = [...text.matchAll(/^[^\S\n]*(?:routine|predicate|function|record)\s+(\w+)/gm)]
+  const declarations = [...text.matchAll(/^[^\S\n]*(?:routine|predicate|function|type|record)\s+(\w+)/gm)]
   const declaration = declarations.find(d => d[1] === name)
   if (!declaration) return -1
   const at = declaration.index + declaration[0].length - name.length

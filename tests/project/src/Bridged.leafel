@@ -85,3 +85,42 @@ record Ladder
     ordered: ascending steps
 
 routine ground (x : Int) : Ladder := Ladder { steps := [] }
+
+-- Types from Lean, which only contracts, laws and invariants can use.
+type Nat from Lean
+type Bag {T} from Lean
+function toNat (x : Int) : Nat from Lean
+function fromNat (n : Nat) : Int from Lean
+function bagOf {T} (xs : List T) : Bag T from Lean
+predicate sameBag {T} (a b : Bag T) from Lean
+predicate small (n : Nat) := fromNat n < 10
+
+routine countUp (x : Int) : Int
+  requires
+    nonneg: x ≥ 0
+  ensures
+    round_trip: fromNat (toNat result) = result
+  := x + 1
+
+-- A quantifier over a type from Lean.
+routine clampLow (x : Int) : Int
+  satisfies
+    keeps_nats: ∀ n : Nat, clampLow (fromNat n) = fromNat n
+  := if x < 0 then 0 else x
+
+routine shuffle {T} (xs : List T) : List T
+  ensures
+    same_items: sameBag (bagOf result) (bagOf xs)
+  := xs
+
+-- A generic routine, at a type from Lean.
+routine keepNat (x : Int) : Int
+  satisfies
+    keeps: ∀ n : Nat, keep n = n
+  := x
+
+-- ✗ Not every natural number is small.
+routine allSmall (x : Int) : Int
+  satisfies
+    wrong: ∀ n : Nat, small n
+  := x

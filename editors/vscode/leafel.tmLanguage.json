@@ -17,7 +17,7 @@
       }
     },
     {
-      "match": "\\b(record)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "match": "\\b(record|type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
       "captures": {
         "1": { "name": "keyword.other.leafel" },
         "2": { "name": "entity.name.type.leafel" }

@@ -20,6 +20,9 @@ inductive Ty where
   | var (name : String)
   /-- A record type, declared earlier in the file, and what its type parameters stand for. -/
   | record (name : String) (args : List Ty)
+  /-- A type that a Lean file defines, declared earlier, and what its type parameters stand
+  for. Only contracts, laws and invariants can use it. -/
+  | bridged (name : String) (args : List Ty)
   deriving Inhabited, BEq, Repr
 
 inductive Op where
@@ -82,6 +85,7 @@ structure Routine where
   types : List (Pos × String)
   params : List (Pos × String × Ty)
   result : Ty
+  resultPos : Pos
   requires : List Clause
   ensures : List Clause
   /-- The routine's laws. -/
@@ -109,6 +113,14 @@ structure Record where
   invariant : List Clause
   deriving Inhabited
 
+/-- A type that a Lean file defines. Only contracts, laws and invariants can use it. -/
+structure LeanType where
+  pos : Pos
+  name : String
+  /-- The type parameters. -/
+  types : List (Pos × String)
+  deriving Inhabited
+
 /-- A predicate or a function that a Lean file defines, declared with its type in Leafel
 types. It is used only in contracts, laws and invariants. -/
 structure Bridged where
@@ -126,6 +138,7 @@ inductive Decl where
   | predicate (p : Predicate)
   | record (r : Record)
   | bridged (b : Bridged)
+  | leanType (t : LeanType)
   deriving Inhabited
 
 /-! ## Tokens -/
@@ -143,7 +156,7 @@ structure Token where
   stop : Nat
   deriving Inhabited
 
-private def keywords := ["routine", "predicate", "function", "record", "invariant", "requires", "ensures", "satisfies", "if", "then",
+private def keywords := ["routine", "predicate", "function", "type", "record", "invariant", "requires", "ensures", "satisfies", "if", "then",
   "else", "let", "assert", "match", "with", "true", "false", "and", "or", "not", "in", "forall", "exists"]
 
 /-- Longest first. Each ASCII spelling is turned into its Unicode equivalent. -/
@@ -227,6 +240,8 @@ private structure Ctx where
   types : List String := []
   /-- The records declared so far, and how many type parameters each has. -/
   records : List (String × Nat) := []
+  /-- The same for the types from Lean. -/
+  leanTypes : List (String × Nat) := []
 
 private abbrev P := ReaderT Ctx (StateT Nat (Except SourceError))
 
@@ -280,7 +295,7 @@ private partial def type : P Ty := do
   | .ident "List" => advance; return .list (← type)
   | .ident x =>
     if (← read).types.contains x then advance; return .var x
-    if let some n := (← read).records.lookup x then
+    let typeArgs (n : Nat) : P (List Ty) := do
       advance
       let mut args := []
       for _ in [0:n] do
@@ -288,7 +303,9 @@ private partial def type : P Ty := do
           let plural := if n == 1 then "" else "s"
           failHere s!"a type: `{x}` takes {n} type{plural}, as in `{x} {" ".intercalate (List.replicate n "Int")}`"
         args := args ++ [← type]
-      return .record x args
+      return args
+    if let some n := (← read).records.lookup x then return .record x (← typeArgs n)
+    if let some n := (← read).leanTypes.lookup x then return .bridged x (← typeArgs n)
     if x.front.isUpper then
       throw ⟨(← peek).pos, s!"unknown type `{x}` (a type parameter must be declared, as in `routine f \{{x}} ...`)"⟩
     failHere "a type (`Int`, `Bool`, `String`, `List ...` or a record)"
@@ -556,6 +573,7 @@ private def routine : P Routine := do
   withReader ({ · with types := types.map (·.2) }) do
   let params ← parameters paramType
   expect ":"
+  let resultPos := (← peek).pos
   let result ← type
   let requires ← block "requires"
   let ensures ← block "ensures"
@@ -566,7 +584,15 @@ private def routine : P Routine := do
     if t.first && !(requires ++ ensures ++ satisfies).isEmpty && !(t.tok matches .sym _ | .eof) then
       throw ⟨t.pos, "this needs a name, as in `positive: x > 0`"⟩
     failHere "`requires`, `ensures`, `satisfies` (in that order, and once each) or `:=`"
-  return { pos, name, types, params, result, requires, ensures, satisfies, body := ← expr }
+  return { pos, name, types, params, result, resultPos, requires, ensures, satisfies, body := ← expr }
+
+private def leanType : P LeanType := do
+  let pos := (← peek).pos
+  expect "type"
+  let (_, name) ← ident "a type name"
+  let types ← typeParameters
+  unless ← fromLean do failHere "`from Lean` (a type is defined in Lean)"
+  return { pos, name, types }
 
 private def record : P Record := do
   let pos := (← peek).pos
@@ -591,11 +617,14 @@ private partial def decls : P (List Decl) := do
     let d := match ← predicate with | .inl p => Decl.predicate p | .inr b => .bridged b
     return d :: (← decls)
   | .sym "function" => let b ← function; return .bridged b :: (← decls)
+  | .sym "type" =>
+    let t ← leanType
+    return .leanType t :: (← withReader (fun c => { c with leanTypes := c.leanTypes ++ [(t.name, t.types.length)] }) decls)
   | .sym "routine" => let r ← routine; return .routine r :: (← decls)
   | .sym "record" =>
     let r ← record
     return .record r :: (← withReader (fun c => { c with records := c.records ++ [(r.name, r.types.length)] }) decls)
-  | _ => failHere "`routine`, `predicate`, `function` or `record`"
+  | _ => failHere "`routine`, `predicate`, `function`, `type` or `record`"
 
 def parseFile (src : String) : Except SourceError (List Decl) := do
   let src := src.toList.toArray

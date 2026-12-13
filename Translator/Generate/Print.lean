@@ -38,7 +38,7 @@ private def Op.prec : Op → Nat × Nat × Nat
   | .append => (65, 65, 66) | .cons => (67, 68, 67)
   | .add | .sub => (65, 65, 66) | .mul | .div | .mod => (70, 70, 71)
 
-def Ty.lean (t : Ty) : String := t.show
+def Ty.lean (t : Ty) : String := t.show (qualify := true)
 
 /-! ## Text
 

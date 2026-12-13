@@ -12,12 +12,14 @@ invariant. `none` if there is nothing to it. Where the type has type parameters 
 records, this is `Pure.valid`, which leaves the meaning open. Otherwise it is written out,
 in the shape that `Leafel.Valid` gives it. -/
 partial def Ty.validity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option Pure :=
+  -- A value of a type from Lean is always valid.
+  if t matches .bridged .. then none else
   -- A function is valid if its results are, and those of some types always are.
   let result := t.uncurry.2
   if result.vars.isEmpty && !result.hasRecord then none else
   if !t.hasRecord then (if t.vars.isEmpty then none else some (.valid e)) else
   match t with
-  | .int | .bool | .string => none
+  | .int | .bool | .string | .bridged .. => none
   | .var _ => some (.valid e)
   | .list u =>
     let x := e.freshFor "x"
@@ -50,7 +52,7 @@ partial def Ty.validity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option
 /-- Is every value of this type valid, by definition? Then `Leafel.valid` means `True` for it.
 For a list or a function, it means that each element or result is valid. -/
 partial def Ty.trivialValid (recs : List CheckedRecord) : Ty → Bool
-  | .int | .bool | .string => true
+  | .int | .bool | .string | .bridged .. => true
   | .record r _ => match recs.find? (·.name == r) with
     | some rd => let t := Ty.record r (rd.types.map .var); (t.validity recs (.var "x" t)).isNone
     | none => true

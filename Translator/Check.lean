@@ -6,6 +6,7 @@ namespace Leafel
 
 private structure State where
   sigs : List Signature
+  leanTypes : List CheckedLeanType := []
   bridged : List CheckedBridged := []
   predicates : List CheckedPredicate := []
   records : List CheckedRecord := []
@@ -434,6 +435,7 @@ private def checkTypeNames (types : List (Pos × String)) : M (List String) := d
       err pos s!"`{x}` is reserved: choose another name"
     if out.contains x then err pos s!"`{x}` is already a type parameter"
     if (← get).records.any (·.name == x) then err pos s!"`{x}` is a record: choose another name"
+    if (← get).leanTypes.any (·.name == x) then err pos s!"`{x}` is a type from Lean: choose another name"
     out := out ++ [x]
   return out
 
@@ -670,13 +672,32 @@ private def checkBridged (b : Bridged) : M CheckedBridged := do
   let params ← checkParams b.pos b.name b.params
   return { name := b.name, types, params, result := b.result }
 
+/-- Check that code doesn't need a value of a type from Lean. -/
+private def checkRuns (pos : Pos) (t : Ty) : M Unit := do
+  if let some x := t.leanName then
+    err pos s!"`{x}` comes from Lean, so it can only be used in contracts, laws and invariants"
+
+/-- A type that a Lean file defines. Lean checks, when it builds the theorems, that there is
+one, and that it has a value. -/
+private def checkLeanType (t : LeanType) : M CheckedLeanType := do
+  let s ← get
+  unless t.name.front.isUpper do err t.pos s!"`{t.name}` must start with a capital letter, because it is a type"
+  -- The parser reads these as Leafel's own, and the theorems name things `Bridge.f`.
+  if ["Int", "Bool", "String", "List", "Bridge"].contains t.name then
+    err t.pos s!"`{t.name}` is reserved: choose another name"
+  if s.records.any (·.name == t.name) || s.leanTypes.any (·.name == t.name) then
+    err t.pos s!"`{t.name}` is already defined"
+  for (pos, x) in t.types do
+    if x == t.name then err pos s!"`{x}` is the name of the type: choose another name"
+  return { name := t.name, types := ← checkTypeNames t.types }
+
 /-- Names that Lean gives to things about a structure, which fields can't have. -/
 private def structureNames : List String :=
   "mk rd recOn casesOn noConfusion noConfusionType below brecOn ibelow binductionOn ctorIdx toCtorIdx inj injEq ext ext_iff eta".splitOn " "
 
 private def checkRecord (r : Record) : M CheckedRecord := do
   let s ← get
-  if s.records.any (·.name == r.name) then err r.pos s!"`{r.name}` is already defined"
+  if s.records.any (·.name == r.name) || s.leanTypes.any (·.name == r.name) then err r.pos s!"`{r.name}` is already defined"
   unless r.name.front.isUpper do err r.pos s!"`{r.name}` must start with a capital letter, because it is a type"
   if (s.module :: "Int Bool String List Nat Type Prop Sort True False Leafel Predicate Bridge Nonempty Option Unit Except Valid".splitOn " ").contains r.name then
     err r.pos s!"`{r.name}` is reserved: choose another name"
@@ -692,6 +713,7 @@ private def checkRecord (r : Record) : M CheckedRecord := do
     if structureNames.contains f then err pos s!"`{f}` is reserved: choose another name"
     if fields.any (·.1 == f) then err pos s!"`{f}` is already a field"
     if t.records.contains r.name then err pos s!"`{r.name}` can't contain itself"
+    checkRuns pos t
     fields := fields ++ [(f, t)]
   modify fun s => { s with used := fields.map (·.1) }
   let env : Env := fields.map fun (f, t) => (f, .var f t)
@@ -701,8 +723,9 @@ private def checkRecord (r : Record) : M CheckedRecord := do
     invariant := invariant ++ [← checkSpec env c]
   return { name := r.name, pos := r.pos, types, fields, invariant, after := s.sigs.length }
 
-private def checkRoutine (module : String) (sigs : List Signature) (bridged : List CheckedBridged)
-    (predicates : List CheckedPredicate) (records : List CheckedRecord) (r : Routine) : Except SourceError CheckedRoutine := do
+private def checkRoutine (module : String) (sigs : List Signature) (leanTypes : List CheckedLeanType)
+    (bridged : List CheckedBridged) (predicates : List CheckedPredicate) (records : List CheckedRecord) (r : Routine) :
+    Except SourceError CheckedRoutine := do
   let go : M CheckedRoutine := do
     checkNewName r.pos r.name
     -- The routine's own name is off limits for variables: the code has to refer to it.
@@ -710,6 +733,8 @@ private def checkRoutine (module : String) (sigs : List Signature) (bridged : Li
     let outside := (← get).used
     let types ← checkTypes r.name r.types r.params
     let params ← checkParams r.pos r.name r.params
+    for (pos, _, t) in r.params do checkRuns pos t
+    checkRuns r.resultPos r.result
     let mut renamed := []
     for (x, t) in params do renamed := renamed ++ [(x, ← fresh x, t)]
     let env : Env := renamed.map fun (x, y, t) => (x, .var y t)
@@ -726,16 +751,21 @@ private def checkRoutine (module : String) (sigs : List Signature) (bridged : Li
     modify fun s => { s with used }
     let body ← lowerTail env (some r.result) r.body
     return { sig, pos := r.pos, recursive := body.calls r.name, laws, body }
-  (·.1) <$> go.run { sigs, bridged, predicates, records, module, self := r.name }
+  (·.1) <$> go.run { sigs, leanTypes, bridged, predicates, records, module, self := r.name }
 
 def checkFile (module : String) (ds : List Decl) : Except SourceError CheckedFile := do
   let mut out : CheckedFile := {}
   for (d, index) in ds.zipIdx do
     let sigs := out.routines.map (·.sig)
-    let state : State := { sigs, module, bridged := out.bridged, predicates := out.predicates, records := out.records }
+    let state : State := { sigs, module, leanTypes := out.leanTypes, bridged := out.bridged, predicates := out.predicates,
+                           records := out.records }
     match d with
     | .routine r =>
-      out := { out with routines := out.routines ++ [← checkRoutine module sigs out.bridged out.predicates out.records r] }
+      out := { out with
+        routines := out.routines ++ [← checkRoutine module sigs out.leanTypes out.bridged out.predicates out.records r] }
+    | .leanType t =>
+      let (t, _) ← (checkLeanType t).run state
+      out := { out with leanTypes := out.leanTypes ++ [t] }
     | .bridged b =>
       let (b, _) ← (checkBridged b).run state
       out := { out with bridged := out.bridged ++ [b] }

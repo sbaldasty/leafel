@@ -13,7 +13,7 @@ abbrev Types := List (String × Ty)
 
 partial def Ty.vars : Ty → List String
   | .int | .bool | .string => []
-  | .record _ args => args.flatMap vars
+  | .record _ args | .bridged _ args => args.flatMap vars
   | .list t => t.vars
   | .fn a b => a.vars ++ b.vars
   | .var x => [x]
@@ -24,6 +24,7 @@ partial def Ty.inst (τ : Types) : Ty → Ty
   | .list t => .list (t.inst τ)
   | .fn a b => .fn (a.inst τ) (b.inst τ)
   | .record r args => .record r (args.map (inst τ))
+  | .bridged r args => .bridged r (args.map (inst τ))
   | t => t
 
 /-- Find out what the type parameters in `pattern` stand for if it is to be `t`. -/
@@ -34,13 +35,14 @@ partial def Ty.unify (τ : Types) (pattern t : Ty) : Option Types :=
     | none => if t matches .fn .. then none else some ((x, t) :: τ)
   | .list a, .list b => unify τ a b
   | .fn a b, .fn c d => do unify (← unify τ a c) b d
-  | .record r as, .record r' bs =>
+  | .record r as, .record r' bs | .bridged r as, .bridged r' bs =>
     if r != r' || as.length != bs.length then none else (as.zip bs).foldlM (fun τ (a, b) => unify τ a b) τ
   | a, b => if a == b then some τ else none
 
 /-- The records that a type mentions. -/
 partial def Ty.records : Ty → List String
   | .record r args => r :: args.flatMap records
+  | .bridged _ args => args.flatMap records
   | .list t => t.records
   | .fn a b => a.records ++ b.records
   | _ => []
@@ -175,12 +177,26 @@ partial def Pure.mentions (x : String) : Pure → Bool
   | lam xs body => !xs.any (·.1 == x) && body.mentions x
   | e => e.children.any (mentions x)
 
+/-- The first type from Lean that this type mentions. -/
+partial def Ty.leanName : Ty → Option String
+  | .bridged x _ => some x
+  | .record _ args => args.findSome? leanName
+  | .list t => t.leanName
+  | .fn a b => a.leanName <|> b.leanName
+  | _ => none
+
+/-- Does this type mention a type from Lean? -/
+def Ty.fromLean (t : Ty) : Bool := t.leanName.isSome
+
+/-- Might values of this type have no test for equality? -/
+def Ty.opaque (t : Ty) : Bool := !t.vars.isEmpty || t.fromLean
+
 /-- Does this compare values of a type that might not have a test for equality? Comparing a
 list with `[]` doesn't need one. -/
 def Pure.needsEquality (op : Op) (a b : Pure) : Bool :=
   match op with
-  | .eq | .ne | .same | .notSame => !a.ty.vars.isEmpty && !(a matches .list _ []) && !(b matches .list _ [])
-  | .mem => !a.ty.vars.isEmpty
+  | .eq | .ne | .same | .notSame => a.ty.opaque && !(a matches .list _ []) && !(b matches .list _ [])
+  | .mem => a.ty.opaque
   | _ => false
 
 /-- Can Lean decide whether this is true? Or, if it isn't a `Bool`, can it be a value? -/
@@ -301,6 +317,12 @@ structure CheckedBridged where
   result : Option Ty
   deriving Inhabited
 
+/-- A type that a Lean file defines. -/
+structure CheckedLeanType where
+  name : String
+  types : List String
+  deriving Inhabited
+
 structure CheckedPredicate where
   name : String
   types : List String
@@ -334,7 +356,8 @@ structure CheckedRecord where
 partial def Pure.freshFor (e : Pure) (x : String) : String :=
   if e.mentions x then e.freshFor (x ++ "'") else x
 
-/-- Does a value of this type contain records? -/
+/-- Does a value of this type contain records? A value of a type from Lean doesn't, as far as
+validity goes: it is always valid. -/
 def Ty.hasRecord : Ty → Bool
   | .record _ _ => true
   | .list t => t.hasRecord
@@ -343,19 +366,22 @@ def Ty.hasRecord : Ty → Bool
 
 mutual
 
-/-- The type, as Lean writes it. -/
-partial def Ty.show : Ty → String
+/-- The type, as the source writes it, or with `qualify` as Lean does: a type from Lean is
+then in the namespace `Bridge`. -/
+partial def Ty.show (t : Ty) (qualify : Bool := false) : String :=
+  match t with
   | .int => "Int" | .bool => "Bool" | .string => "String"
-  | .list t => s!"List {t.showArg}"
-  | .fn (.fn a b) c => s!"({(Ty.fn a b).show}) → {c.show}"
-  | .fn a b => s!"{a.show} → {b.show}"
+  | .list t => s!"List {t.showArg qualify}"
+  | .fn (.fn a b) c => s!"({(Ty.fn a b).show qualify}) → {c.show qualify}"
+  | .fn a b => s!"{a.show qualify} → {b.show qualify}"
   | .var x => x
-  | .record x args => " ".intercalate (x :: args.map (·.showArg))
+  | .record x args => " ".intercalate (x :: args.map (·.showArg qualify))
+  | .bridged x args => " ".intercalate ((if qualify then s!"Bridge.{x}" else x) :: args.map (·.showArg qualify))
 
 /-- As the argument of a type. -/
-partial def Ty.showArg (t : Ty) : String := match t with
-  | .list _ | .record _ (_ :: _) | .fn .. => s!"({t.show})"
-  | t => t.show
+partial def Ty.showArg (t : Ty) (qualify : Bool := false) : String := match t with
+  | .list _ | .record _ (_ :: _) | .bridged _ (_ :: _) | .fn .. => s!"({t.show qualify})"
+  | t => t.show qualify
 
 end
 
@@ -395,6 +421,7 @@ structure CheckedRoutine where
   deriving Inhabited
 
 structure CheckedFile where
+  leanTypes : List CheckedLeanType := []
   bridged : List CheckedBridged := []
   predicates : List CheckedPredicate := []
   routines : List CheckedRoutine := []

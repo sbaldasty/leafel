@@ -21,3 +21,19 @@ abbrev permutation {T : Type} (xs ys : List T) : Prop := xs.Perm ys
 abbrev ascending (xs : List Int) : Prop := xs.Pairwise (· ≤ ·)
 
 end Bridged.Bridge
+
+namespace Bridged.Bridge
+
+abbrev Nat : Type := _root_.Nat
+
+abbrev Bag (T : Type) : Type := List T
+
+abbrev toNat (x : Int) : Nat := x.toNat
+
+abbrev fromNat (n : Nat) : Int := n
+
+abbrev bagOf {T : Type} (xs : List T) : Bag T := xs
+
+abbrev sameBag {T : Type} (a b : Bag T) : Prop := a.Perm b
+
+end Bridged.Bridge

@@ -188,7 +188,7 @@ where
       else if t matches .fn .. then some (functionValidity gen known t a)
       else some (validProof gen known a)
     if sig.name != r.sig.name then
-      return (applied s!"c'{sig.name}" (sig.types.map Ty.showArg), valid ++ requires)
+      return (applied s!"c'{sig.name}" (sig.types.map (·.showArg (qualify := true))), valid ++ requires)
     let smaller ← oblige r "terminates" .terminates r.pos
       s!"`{sig.name}` terminates: some measure of its arguments gets smaller whenever it calls itself"
       pos note known (measured := true)
