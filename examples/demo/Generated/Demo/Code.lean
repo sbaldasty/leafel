@@ -169,4 +169,7 @@ def half (x : Int) : Leafel.Run Int := do
 def size (x : Int) : Leafel.Run Int := do
   abs x
 
+def span (r : Range) : Leafel.Run Int := do
+  pure (r.high - r.low)
+
 end Demo

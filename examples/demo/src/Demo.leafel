@@ -249,3 +249,16 @@ routine size (x : Int) : Int
   satisfies
     natural: ∀ n : Nat, size (fromNat n) = fromNat n
   := abs x
+
+-- A type from Lean can have type parameters. Then Bridge/Demo.lean says which of its values
+-- are valid: a bag of ranges is when its ranges are. So `∀ b : Bag Range` is about bags of
+-- valid ranges, as `∀ rs : List Range` is about lists of them.
+type Bag {T} from Lean
+function contents {T} (b : Bag T) : List T from Lean
+
+routine span (r : Range) : Int
+  ensures
+    nonnegative: result ≥ 0
+  satisfies
+    in_bags: ∀ b : Bag Range, ∀ r ∈ contents b, span r ≥ 0
+  := r.high - r.low

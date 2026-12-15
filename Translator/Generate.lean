@@ -22,6 +22,9 @@ structure LeanDecl where
   pos : Pos
   /-- A start for its definition, in the namespace `<Module>.Bridge`. -/
   stub : String
+  /-- For a type with type parameters, a start for the instances that say which of its
+  values are valid. -/
+  validity : String := ""
   deriving Inhabited
 
 structure Output where
@@ -70,17 +73,27 @@ private def CheckedBridged.check (module : String) (b : CheckedBridged) : String
     s!"example {" ".intercalate (implicitTypes b.types ++ valid ++ ps.map fun (x, t) => s!"({x} : {t})")} : {b.resultLean} :=",
     s!"  {applied s!"Bridge.{b.name}" (ps.map (·.1))}"]
 
-/-- That the Lean definition of a type is one, and has a value; and that every value of it is
-valid. -/
+/-- That the Lean definition of a type is one, and has a value. Every value of a type
+without type parameters is valid. One with them says which are, for any choice of them, and
+that all are when all values of those types are. -/
 private def CheckedLeanType.lean (module : String) (t : CheckedLeanType) : String :=
   let ty := Ty.bridged t.name (t.types.map .var)
   let binders (bs : List String) := String.join (bs.map (s!" {·}"))
-  lines #[s!"-- The type `{t.name}` comes from Lean: Bridge/{module}.lean must define it, and it must have a value.",
-    s!"example{binders (implicitTypes t.types)} : Nonempty ({ty.lean} : Type) := inferInstance",
-    "",
-    s!"/-- Every value of a type from Lean is valid. -/",
-    s!"instance{binders (typeBinders t.types)} : Leafel.Valid {ty.showArg true} := ⟨fun _ => True⟩",
-    s!"instance{binders (typeBinders t.types)} : Leafel.AllValid {ty.showArg true} := ⟨fun _ => trivial⟩"]
+  let nonempty := s!"example{binders (implicitTypes t.types)} : Nonempty ({ty.lean} : Type) := inferInstance"
+  if t.types.isEmpty then
+    lines #[s!"-- The type `{t.name}` comes from Lean: Bridge/{module}.lean must define it, and it must have a value.",
+      nonempty,
+      "",
+      s!"/-- Every value of a type from Lean without type parameters is valid. -/",
+      s!"instance : Leafel.Valid {ty.showArg true} := ⟨fun _ => True⟩",
+      s!"instance : Leafel.AllValid {ty.showArg true} := ⟨fun _ => trivial⟩"]
+  else
+    let valid := typeBinders t.types ++ t.types.map (s!"[Leafel.Valid {·}]")
+    lines #[s!"-- The type `{t.name}` comes from Lean: Bridge/{module}.lean must define it, it must have a value,",
+      "-- and it must say which values are valid, and that all are when all values of its type parameters are.",
+      nonempty,
+      s!"example{binders valid} : Leafel.Valid {ty.showArg true} := inferInstance",
+      s!"example{binders (valid ++ t.types.map (s!"[Leafel.AllValid {·}]"))} : Leafel.AllValid {ty.showArg true} := inferInstance"]
 
 /-- Does the module use anything from Lean? -/
 def CheckedFile.usesLean (f : CheckedFile) : Bool := !f.leanTypes.isEmpty || !f.bridged.isEmpty
@@ -101,6 +114,19 @@ private def CheckedLeanType.stub (t : CheckedLeanType) : String :=
   lines #[s!"abbrev {applied t.name (t.types.map fun x => s!"({x} : Type)")} : Type :=", "  sorry",
     "", s!"instance{String.join ((typeBinders t.types).map (s!" {·}"))} : Nonempty {ty.showArg} :=", "  sorry"]
 
+/-- For a type with type parameters, a start for the instances that say which values are
+valid. -/
+private def CheckedLeanType.validityStub (t : CheckedLeanType) : String :=
+  if t.types.isEmpty then "" else
+  let ty := Ty.bridged t.name (t.types.map .var)
+  let valid := typeBinders t.types ++ t.types.map (s!"[Leafel.Valid {·}]")
+  let params := ", ".intercalate (t.types.map (s!"`{·}`"))
+  lines #[s!"/-- Which values are valid: usually those whose parts of type {params} are. -/",
+    s!"instance{String.join (valid.map (s!" {·}"))} : Leafel.Valid {ty.showArg} :=", "  sorry", "",
+    s!"/-- All are when all values of type {params} are. -/",
+    s!"instance{String.join ((valid ++ t.types.map (s!"[Leafel.AllValid {·}]")).map (s!" {·}"))} : Leafel.AllValid {ty.showArg} :=",
+    "  sorry"]
+
 /-- Definitions in the namespace where Theorems.lean looks for what comes from Lean. -/
 def bridgeSection (module : String) (defs : List String) : String :=
   "\n\n".intercalate ([s!"namespace {module}.Bridge"] ++ defs ++ [s!"end {module}.Bridge"])
@@ -112,14 +138,19 @@ private def bridgeFile (module : String) (decls : List LeanDecl) : String :=
     lines #[s!"/-! The types, predicates and functions that src/{module}.leafel declares `from Lean`. Each",
       s!"needs a definition here, in the namespace `{module}.Bridge`, with the type that the source",
       "declares. A parameter that is a function comes with its domain, which holds for the",
-      "arguments that are valid and meet the function's `requires`. With `abbrev`, `leafel_auto`",
-      "sees through a definition; with `def`, that is left to you.",
+      "arguments that are valid and meet the function's `requires`. A type with type parameters",
+      "says which of its values are valid (`Leafel.Valid`), and that all are when all values of",
+      "those types are (`Leafel.AllValid`); with a `@[grind =]` lemma that says what validity",
+      "means, `leafel_auto` can use it. With `abbrev`, `leafel_auto` sees through a",
+      "definition; with `def`, that is left to you.",
       "",
       "This file is yours: `leafel gen` only writes it if it is missing. -/"],
     bridgeSection module (decls.map (·.stub))] ++ "\n"
 
 def generate (module : String) (source : CheckedFile) : Output := Id.run do
-  let fromLean := source.leanTypes.map (fun t => { name := t.name, pos := t.pos, stub := t.stub }) ++
+  let fromLean := source.leanTypes.map (fun t =>
+      { name := t.name, pos := t.pos, stub := s!"{t.stub}{if t.types.isEmpty then "" else "\n\n"}{t.validityStub}",
+        validity := t.validityStub }) ++
     source.bridged.map fun b => { name := b.name, pos := b.pos, stub := b.stub : LeanDecl }
   let gen : Gen := { module, records := source.records, routines := source.routines }
   let file (what : String) (imports : List String) (body : List String) (options : List String := []) : String :=

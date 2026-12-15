@@ -722,4 +722,28 @@ theorem size.lawful
     fun x => y'size x _ (e'size x).1
   exact o'natural Demo.abs.Value (fun x => have ⟨q'1, q'2⟩ := (e'abs x).2; q'1) (fun x => have ⟨q'1, q'2⟩ := (e'abs x).2; q'2) Demo.size.Value b'size (fun x => have q'1 := (e'size x).2; q'1)
 
+theorem span.sound
+    (o'nonnegative : Demo.span.nonnegative)
+    : Demo.span.Correct := by
+  intro r h'1
+  show Leafel.Returns (Demo.span r) fun result => result ≥ 0
+  have o'nonnegative'1 := o'nonnegative r h'1
+  unfold Demo.span
+  refine Leafel.Returns.ret ?_
+  exact (o'nonnegative'1)
+
+theorem span.lawful
+    (o'in_bags : Demo.span.in_bags)
+    (c'span : Demo.span.Correct)
+    : Demo.span.Lawful := by
+  have e'span : ∀ r : Range, r.low ≤ r.high → Demo.span r = pure (Demo.span.Value r) ∧ Demo.span.Value r ≥ 0 :=
+    fun r v'1 => have h' := Leafel.Yields.value.returns (c'span r v'1); h'
+  have y'span : ∀ r : Range, Leafel.Yields (Demo.span r) (r.high - r.low) := by
+    intro r
+    unfold Demo.span
+    exact Leafel.Yields.ret
+  have b'span : ∀ r : Range, r.low ≤ r.high → Demo.span.Value r = r.high - r.low :=
+    fun r v'1 => y'span r _ (e'span r v'1).1
+  exact o'in_bags Demo.span.Value b'span (fun r v'1 => have q'1 := (e'span r v'1).2; q'1)
+
 end Demo

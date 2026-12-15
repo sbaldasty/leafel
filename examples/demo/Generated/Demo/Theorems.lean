@@ -11,9 +11,15 @@ set_option linter.unusedVariables false
 -- The type `Nat` comes from Lean: Bridge/Demo.lean must define it, and it must have a value.
 example : Nonempty (Bridge.Nat : Type) := inferInstance
 
-/-- Every value of a type from Lean is valid. -/
+/-- Every value of a type from Lean without type parameters is valid. -/
 instance : Leafel.Valid Bridge.Nat := ⟨fun _ => True⟩
 instance : Leafel.AllValid Bridge.Nat := ⟨fun _ => trivial⟩
+
+-- The type `Bag` comes from Lean: Bridge/Demo.lean must define it, it must have a value,
+-- and it must say which values are valid, and that all are when all values of its type parameters are.
+example {T : Type} [Nonempty T] : Nonempty (Bridge.Bag T : Type) := inferInstance
+example {T : Type} [Leafel.Valid T] : Leafel.Valid (Bridge.Bag T) := inferInstance
+example {T : Type} [Leafel.Valid T] [Leafel.AllValid T] : Leafel.AllValid (Bridge.Bag T) := inferInstance
 
 -- The predicate `sorted` comes from Lean: Bridge/Demo.lean must define it with this type.
 example (xs : List Int) : Prop :=
@@ -34,6 +40,10 @@ example (x : Int) : Bridge.Nat :=
 -- The function `fromNat` comes from Lean: Bridge/Demo.lean must define it with this type.
 example (n : Bridge.Nat) : Int :=
   Bridge.fromNat n
+
+-- The function `contents` comes from Lean: Bridge/Demo.lean must define it with this type.
+example {T : Type} [Nonempty T] [Leafel.Valid T] (b : Bridge.Bag T) : List T :=
+  Bridge.contents b
 
 /-- What `abs` returns, as a function. -/
 noncomputable abbrev abs.Value (x : Int) : Int :=
@@ -896,6 +906,7 @@ def smallest.single : Prop :=
 
 /-- What it takes for a `Range` to be valid. -/
 noncomputable instance : Leafel.Valid Range := ⟨fun x => x.low ≤ x.high⟩
+@[grind =] theorem Range.valid'def (x : Range) : Leafel.valid x = (x.low ≤ x.high) := rfl
 
 /-- `widen` returns a result, and the result satisfies its contract. -/
 def widen.Correct : Prop :=
@@ -1073,6 +1084,7 @@ def widest.single : Prop :=
 
 /-- What it takes for a `Scores` to be valid. -/
 noncomputable instance : Leafel.Valid Scores := ⟨fun x => x.values ≠ [] ∧ x.best = Demo.largest.Value x.values⟩
+@[grind =] theorem Scores.valid'def (x : Scores) : Leafel.valid x = (x.values ≠ [] ∧ x.best = Demo.largest.Value x.values) := rfl
 
 /-- the invariant of `Scores` calls `largest`, which requires `nonempty: xs ≠ []` -/
 def Scores.calls_largest.nonempty : Prop :=
@@ -1263,5 +1275,32 @@ def size.natural : Prop :=
   (∀ x : Int, size x = abs x) →
   (∀ x : Int, size x = Bridge.fromNat (Bridge.natAbs x)) →
   ∀ n : Bridge.Nat, size (Bridge.fromNat n) = Bridge.fromNat n
+
+/-- What `span` returns, as a function. -/
+noncomputable abbrev span.Value (r : Range) : Int :=
+  Leafel.value (Demo.span r)
+
+/-- `span` returns a result, and the result satisfies its contract. -/
+def span.Correct : Prop :=
+  ∀ r : Range,
+  r.low ≤ r.high →
+  ∃ result, Demo.span r = pure result ∧ result ≥ 0
+
+/-- `span` ensures `nonnegative: result ≥ 0` -/
+def span.nonnegative : Prop :=
+  ∀ r : Range,
+  r.low ≤ r.high →
+  r.high - r.low ≥ 0
+
+/-- The code of `span` satisfies its laws. -/
+def span.Lawful : Prop :=
+  (∀ b : Bridge.Bag Range, Leafel.valid b → (∀ r ∈ Bridge.contents b, Demo.span.Value r ≥ 0))
+
+/-- `span` satisfies `in_bags: ∀ b : Bag Range, ∀ r ∈ contents b, span r ≥ 0` -/
+def span.in_bags : Prop :=
+  ∀ span : Range → Int,
+  (∀ r : Range, r.low ≤ r.high → span r = r.high - r.low) →
+  (∀ r : Range, r.low ≤ r.high → span r ≥ 0) →
+  ∀ b : Bridge.Bag Range, Leafel.valid b → (∀ r ∈ Bridge.contents b, span r ≥ 0)
 
 end Demo

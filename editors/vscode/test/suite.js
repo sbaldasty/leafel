@@ -51,7 +51,7 @@ async function tests() {
   // Opening the file checks it.
   await project.queue
   assert.strictEqual(project.failure, undefined)
-  assert.deepStrictEqual(await lenses(), Array(25).fill('✓ verified'))
+  assert.deepStrictEqual(await lenses(), Array(26).fill('✓ verified'))
   assert.deepStrictEqual(problems(), [])
 
   // A record whose invariant calls a routine that has a `requires` has a theorem of its own.

@@ -220,10 +220,16 @@ end of `examples/demo/Proofs/Demo.lean`.
 - `type Nat from Lean` declares a type that the same file defines, as in
   `abbrev Nat : Type := _root_.Nat`, and `type Bag {T} from Lean` one with a type
   parameter. Leafel knows nothing about it except what comes from Lean says, so `0` isn't a
-  `Nat`: convert with a function from Lean. Its values are always valid, and it must have
-  one (`Nonempty`). Contracts, laws, invariants, predicates and what comes from Lean can use
-  it, as in `∀ n : Nat, ...`, but a routine's parameters and result and a record's fields
-  can't, since code never has a value of it. The law of `size` is about every `n : Nat`.
+  `Nat`: convert with a function from Lean. It must have a value (`Nonempty`). Contracts,
+  laws, invariants, predicates and what comes from Lean can use it, as in `∀ n : Nat, ...`,
+  but a routine's parameters and result and a record's fields can't, since code never has a
+  value of it. The law of `size` is about every `n : Nat`.
+- Every value of a type from Lean without type parameters is valid. One with them says
+  which of its values are valid, with an instance of `Leafel.Valid`, and that all are when
+  all values of its type parameters are, with one of `Leafel.AllValid`. In the demo, a
+  `Bag Range` is valid when its ranges are, so the law of `span`, about every
+  `b : Bag Range`, is about bags of valid ranges, as one about every `rs : List Range` would
+  be. A `@[grind =]` lemma that says what validity means lets `leafel_auto` use it.
 - Dividing requires a nonzero divisor. In contracts, `x / 0` is `0` and `x % 0` is `x`,
   as in Lean.
 - Contracts may also use `∀ x ∈ xs, p` and `∀ x : Int, p` (and `∃`).

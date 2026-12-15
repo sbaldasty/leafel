@@ -124,3 +124,13 @@ routine allSmall (x : Int) : Int
   satisfies
     wrong: ∀ n : Nat, small n
   := x
+
+-- A bag of spans is valid when its spans are, as a list of them is, so these are about
+-- valid spans.
+function items {T} (b : Bag T) : List T from Lean
+
+routine spanned (x : Int) : Int
+  satisfies
+    ordered: ∀ b : Bag Span, ∀ s ∈ items b, s.low ≤ s.high
+    kept: ∀ b : Bag Span, keep b = b
+  := x

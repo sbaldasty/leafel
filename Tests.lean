@@ -371,10 +371,17 @@ def main : IO UInt32 := do
   let json ← run demo ["status", "--json"]
   f.expectPart "missing from Lean, json" "\"state\": \"invalid\"" json
   f.expectPart "missing from Lean, json" "\"line\": 212" json
+  -- A type with type parameters has to say which of its values are valid.
+  reset
+  let bagValidity := (((← IO.FS.readFile bridge).splitOn "/-- A bag is valid").getD 1 "").splitOn "abbrev contents"
+  edit bridge s!"/-- A bag is valid{bagValidity.head!}" ""
+  let unvalidated := "Bridge/Demo.lean doesn't say which values of the type `Bag` are valid. Give it instances of `Leafel.Valid` and `Leafel.AllValid`, such as:\n\nnamespace Demo.Bridge\n\n/-- Which values are valid: usually those whose parts of type `T` are. -/\ninstance {T : Type} [Leafel.Valid T] : Leafel.Valid (Bag T) :=\n  sorry\n\n/-- All are when all values of type `T` are. -/\ninstance {T : Type} [Leafel.Valid T] [Leafel.AllValid T] : Leafel.AllValid (Bag T) :=\n  sorry\n\nend Demo.Bridge"
+  f.expectPart "validity from Lean" unvalidated (← run demo ["status"])
+  f.expectPart "validity from Lean, json" "\"line\": 256" (← run demo ["status", "--json"])
   reset
   edit bridge ":= Int.gcd a b" ":= sorry"
   let status ← run demo ["status"]
-  f.expectPart "sorry from Lean" "src/Demo.leafel: 23 of 24 routines and 1 of 1 records verified\n  src/Demo.leafel:212:1: `gcdOf` uses `sorry` in Bridge/Demo.lean, so nothing that mentions it is proved" status
+  f.expectPart "sorry from Lean" "src/Demo.leafel: 24 of 25 routines and 1 of 1 records verified\n  src/Demo.leafel:212:1: `gcdOf` uses `sorry` in Bridge/Demo.lean, so nothing that mentions it is proved" status
   f.expectPart "sorry from Lean" "✗ euclid (3/4 theorems)" status
   f.expectPart "sorry from Lean, json" "\"leanSorry\":\n  [{\"name\": \"gcdOf\"" (← run demo ["status", "--json"])
   -- The hand-written proof of `euclid` no longer compiles.
@@ -383,7 +390,7 @@ def main : IO UInt32 := do
   edit s!"{demo}/src/Demo.leafel" "  := if b = 0 then a else gcd b" "  := if a = b then a else if b = 0 then a else gcd b"
   edit s!"{demo}/src/Demo.leafel" "    divides_a: a" "    at_least_one: result ≥ 1\n    divides_a: a"
   discard <| run demo ["prove"]
-  f.expectPart "new branch" "all 24 routines are correct, and the calls in 1 invariant are allowed" (← run demo ["verify"])
+  f.expectPart "new branch" "all 25 routines are correct, and the calls in 1 invariant are allowed" (← run demo ["verify"])
   for dir in [odd, demo] do discard <| IO.Process.run { cmd := "rm", args := #["-rf", dir] }
 
   let n ← f.count.get

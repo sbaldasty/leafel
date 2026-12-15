@@ -358,12 +358,13 @@ structure CheckedRecord where
 partial def Pure.freshFor (e : Pure) (x : String) : String :=
   if e.mentions x then e.freshFor (x ++ "'") else x
 
-/-- Does a value of this type contain records? A value of a type from Lean doesn't, as far as
-validity goes: it is always valid. -/
+/-- Does a value of this type contain records? A value of a type from Lean may, through its
+type arguments. -/
 def Ty.hasRecord : Ty → Bool
   | .record _ _ => true
   | .list t => t.hasRecord
   | .fn a b => a.hasRecord || b.hasRecord
+  | .bridged _ args => args.attach.any fun ⟨a, _⟩ => a.hasRecord
   | _ => false
 
 mutual

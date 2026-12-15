@@ -36,8 +36,9 @@ routines at the end of a module.
    (`predicate ... from Lean`, `function ... from Lean`); each function among its arguments is
    followed by its domain, a `Pure.lam`, which `checkApp` (in `Check`) builds from the
    function's validity and `requires`. `Ty.bridged` is a type from Lean (`type ... from
-   Lean`), which code never has a value of (`checkRuns` in `Check`), and whose values are
-   always valid.
+   Lean`), which code never has a value of (`checkRuns` in `Check`). Its values are all
+   valid if it has no type parameters; otherwise `Bridge/<Module>.lean` says which are, with
+   instances of `Leafel.Valid` and `Leafel.AllValid`.
 3. `Translator/Validity.lean`: what it takes for a value to be valid (every record in it
    satisfies its invariant), and writing that out once types are known.
 4. `Translator/Guard.lean`: which `requires` of the calls in a contract or law it may assume,
@@ -103,6 +104,7 @@ Leafel identifiers can't contain `'`, so names with `'` never clash with source 
 | `x'n`, `w'n` | inside a `fun` over a function's arguments: argument `n`, and that it is valid; `x'n` is also argument `n` of a domain in `Theorems.lean` |
 | `q'i` | part `i` of what `f` ensures |
 | `measure'`, `main'`, `k'`, `ih'`, `k'lt` | the induction for a recursive routine |
+| `R.valid'def` (in `Theorems.lean`) | what it takes for a value of the record `R` to be valid, for `grind` |
 | `dom'f` (in `Theorems.lean`) | the domain of `f`, in the check that a definition from Lean has its declared type |
 
 Theorems refer to a predicate `p` as `Predicate.p`, and to a definition from Lean as

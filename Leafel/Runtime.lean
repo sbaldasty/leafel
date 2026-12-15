@@ -43,7 +43,8 @@ instance {α : Type} [Valid α] : Valid (List α) := ⟨fun xs => ∀ x ∈ xs, 
 /-- A function is valid if it takes valid arguments to valid results. -/
 instance {α β : Type} [Valid α] [Valid β] : Valid (α → β) := ⟨fun f => ∀ x, valid x → valid (f x)⟩
 
-/-- Every value of the type is valid: it has no records in it, or it comes from Lean. -/
+/-- Every value of the type is valid: it has no records in it, or it comes from Lean and has
+no type parameters. -/
 class AllValid (α : Type) [Valid α] : Prop where
   all : ∀ x : α, valid x
 

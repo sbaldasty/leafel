@@ -104,13 +104,18 @@ def statuses (m : Module) (text : String) (statements : Array String) :
     fail s!"can't read the proof status of {m.name}:\n{out.stdout}{out.stderr}"
   return (found, out)
 
-/-- What the definitions from Lean are like: those that are missing, or are types that Lean
-can't show have a value, which stop the theorems from building; and those that use `sorry`,
-which stop the theorems that mention them from being proved. -/
+/-- What the definitions from Lean are like: those that are missing, are types that Lean
+can't show have a value, or are types with type parameters that don't say which values are
+valid, which stop the theorems from building; and those that use `sorry`, which stop the
+theorems that mention them from being proved. -/
 structure BridgeStatus where
   missing : List LeanDecl := []
   empty : List LeanDecl := []
+  unvalidated : List LeanDecl := []
   sorried : List LeanDecl := []
+
+/-- The first definition that stops the theorems from building. -/
+def BridgeStatus.problem? (b : BridgeStatus) : Option LeanDecl := (b.missing ++ b.empty ++ b.unvalidated).head?
 
 /-- Ask Lean about the definitions in `Bridge/<Module>.lean`. -/
 def Module.bridgeStatus (m : Module) : IO BridgeStatus := do
@@ -126,7 +131,8 @@ def Module.bridgeStatus (m : Module) : IO BridgeStatus := do
   unless found.length == decls.length do
     fail s!"can't read what {m.bridge} defines:\n{out.stdout}{out.stderr}"
   let having (status : String) := decls.filter fun d => found.lookup d.name == some status
-  return { missing := having "missing", empty := having "empty", sorried := having "sorry" }
+  return { missing := having "missing", empty := having "empty", unvalidated := having "unvalidated",
+           sorried := having "sorry" }
 
 /-- Why the theorems can't be built, if that is the definitions from Lean. -/
 def Module.bridgeProblem (m : Module) (b : BridgeStatus) : Option String :=
@@ -135,6 +141,8 @@ def Module.bridgeProblem (m : Module) (b : BridgeStatus) : Option String :=
     some s!"{m.bridge} doesn't define {names}, which {m.source} declares `from Lean`. Add a definition with the declared type, such as:\n\n{bridgeSection m.name (b.missing.map (·.stub))}"
   else if let some d := b.empty.head? then
     some s!"{m.bridge}: Lean can't find a value of the type `{d.name}`, which it must have. Give it an instance of `Nonempty`."
+  else if let some d := b.unvalidated.head? then
+    some s!"{m.bridge} doesn't say which values of the type `{d.name}` are valid. Give it instances of `Leafel.Valid` and `Leafel.AllValid`, such as:\n\n{bridgeSection m.name [d.validity]}"
   else none
 
 /-- The note that `status` gives about a definition from Lean that uses `sorry`. -/
@@ -294,7 +302,7 @@ def printStatusJson : IO Unit := do
         return entry "stale" []
       let bridge ← m.bridgeStatus
       if let some problem := m.bridgeProblem bridge then
-        let d := (bridge.missing ++ bridge.empty).head!
+        let d := bridge.problem?.get!
         return entry "invalid" (("message", .str problem) :: position d.pos)
       build #[s!"Generated.{name}.Soundness"]
       let report ← m.report

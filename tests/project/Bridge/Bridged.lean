@@ -36,4 +36,6 @@ abbrev bagOf {T : Type} (xs : List T) : Bag T := xs
 
 abbrev sameBag {T : Type} (a b : Bag T) : Prop := a.Perm b
 
+abbrev items {T : Type} (b : Bag T) : List T := b
+
 end Bridged.Bridge

@@ -251,3 +251,9 @@ theorem Demo.first.lower_bound.proof : Demo.first.lower_bound := by
   subst ‹xs = _›
   simp at *
   grind
+
+theorem Demo.span.nonnegative.proof : Demo.span.nonnegative := by
+  leafel_auto
+
+theorem Demo.span.in_bags.proof : Demo.span.in_bags := by
+  leafel_auto

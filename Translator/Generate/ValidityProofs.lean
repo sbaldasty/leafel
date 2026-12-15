@@ -68,6 +68,8 @@ partial def trivialProof (gen : Gen) : Ty → String
     | [] => "trivial"
     | [p] => p
     | ps => s!"⟨{", ".intercalate ps}⟩"
+  -- What Bridge/<Module>.lean says about a type from Lean with type parameters.
+  | .bridged _ (_ :: _) => "(Leafel.AllValid.all _)"
   | _ => "trivial"
 
 /-- Part `i` of a proof `p` of `n` things joined by `∧`. -/

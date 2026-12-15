@@ -51,14 +51,17 @@ def CheckedRecord.obligations (gen : Gen) (rd : CheckedRecord) : Array Obligatio
 parameters of its own, it depends on what it takes for values of those to be valid. -/
 def CheckedRecord.instance (gen : Gen) (rd : CheckedRecord) : String :=
   let ty := Ty.record rd.name (rd.types.map .var)
-  let body := match ty.validity gen.records (.var "x" ty) with
-    | some p => s!"fun x => {((p.real gen).prop)}"
-    | none => "fun _ => True"
+  let prop := match ty.validity gen.records (.var "x" ty) with
+    | some p => (p.real gen).prop
+    | none => "True"
   -- What a generic routine returns, as a function, needs a value of each type.
   let nonempty := if (ty.invariantRoutines gen).isEmpty then [] else rd.types.map fun x => s!"[Nonempty {x}]"
   let types := if rd.types.isEmpty then "" else
     s!"{" ".intercalate (typeBinders rd.types ++ nonempty ++ rd.types.map fun x => s!"[Leafel.Valid {x}]")} "
   lines #[s!"/-- What it takes for a `{rd.name}` to be valid. -/",
-    s!"noncomputable instance {types}: Leafel.Valid {ty.showArg (qualify := true)} := ⟨{body}⟩"]
+    s!"noncomputable instance {types}: Leafel.Valid {ty.showArg (qualify := true)} := ⟨fun x => {prop}⟩",
+    -- Validity is written out wherever Leafel knows the type. A type from Lean may still say
+    -- that a record in it is valid.
+    s!"@[grind =] theorem {rd.name}.valid'def {types}(x : {ty.show (qualify := true)}) : Leafel.valid x = ({prop}) := rfl"]
 
 end Leafel
