@@ -670,7 +670,7 @@ private def checkBridged (b : Bridged) : M CheckedBridged := do
   checkNewName b.pos b.name
   let types ← checkTypes b.name b.types b.params
   let params ← checkParams b.pos b.name b.params
-  return { name := b.name, types, params, result := b.result }
+  return { pos := b.pos, name := b.name, types, params, result := b.result }
 
 /-- Check that code doesn't need a value of a type from Lean. -/
 private def checkRuns (pos : Pos) (t : Ty) : M Unit := do
@@ -689,7 +689,7 @@ private def checkLeanType (t : LeanType) : M CheckedLeanType := do
     err t.pos s!"`{t.name}` is already defined"
   for (pos, x) in t.types do
     if x == t.name then err pos s!"`{x}` is the name of the type: choose another name"
-  return { name := t.name, types := ← checkTypeNames t.types }
+  return { pos := t.pos, name := t.name, types := ← checkTypeNames t.types }
 
 /-- Names that Lean gives to things about a structure, which fields can't have. -/
 private def structureNames : List String :=

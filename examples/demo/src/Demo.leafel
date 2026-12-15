@@ -204,3 +204,48 @@ routine beats (x : Int) (s : Scores) : Bool
   ensures
     meaning: result → ∀ y ∈ s.values, y < x
   := s.best < x
+
+-- Definitions from Lean, which Bridge/Demo.lean gives. Contracts, laws and invariants can use
+-- them, but code can't.
+predicate sorted (xs : List Int) from Lean
+predicate monotone (f : Int → Int) from Lean
+function gcdOf (a b : Int) : Int from Lean
+
+-- A definition from Lean can be the specification.
+routine euclid (a b : Int) : Int
+  requires
+    nonnegative: a ≥ 0 ∧ b ≥ 0
+  ensures
+    reference: result = gcdOf a b
+  := if b = 0 then a else euclid b (a % b)
+
+-- It can be in a `requires`, which callers then have to show.
+routine first (xs : List Int) : Int
+  requires
+    sorted: sorted xs
+    nonempty: xs ≠ []
+  ensures
+    lower_bound: ∀ x ∈ xs, result ≤ x
+  := match xs with
+     | x :: _ => x
+
+-- In Lean, `monotone` is also given where `half` is defined: the values that meet its
+-- `requires`. So the law needs to hold only for those.
+routine half (x : Int) : Int
+  requires
+    nonnegative: x ≥ 0
+  satisfies
+    monotone: monotone half
+  := x / 2
+
+-- A type from Lean, which only contracts, laws and invariants can use.
+type Nat from Lean
+function natAbs (x : Int) : Nat from Lean
+function fromNat (n : Nat) : Int from Lean
+
+routine size (x : Int) : Int
+  ensures
+    natAbs: result = fromNat (natAbs x)
+  satisfies
+    natural: ∀ n : Nat, size (fromNat n) = fromNat n
+  := abs x

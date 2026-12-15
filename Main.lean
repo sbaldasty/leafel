@@ -104,6 +104,50 @@ def statuses (m : Module) (text : String) (statements : Array String) :
     fail s!"can't read the proof status of {m.name}:\n{out.stdout}{out.stderr}"
   return (found, out)
 
+/-- What the definitions from Lean are like: those that are missing, or are types that Lean
+can't show have a value, which stop the theorems from building; and those that use `sorry`,
+which stop the theorems that mention them from being proved. -/
+structure BridgeStatus where
+  missing : List LeanDecl := []
+  empty : List LeanDecl := []
+  sorried : List LeanDecl := []
+
+/-- Ask Lean about the definitions in `Bridge/<Module>.lean`. -/
+def Module.bridgeStatus (m : Module) : IO BridgeStatus := do
+  let decls := m.output.fromLean
+  if decls.isEmpty then return {}
+  unless ← m.bridge.pathExists do fail s!"{m.bridge} is missing: `leafel gen` starts it"
+  build #[s!"Bridge.{m.name}"]
+  let names := " ".intercalate (decls.map (s!"{m.name}.Bridge.{·.name}"))
+  let out ← runLean s!"Bridge{m.name}" s!"import Bridge.{m.name}\nimport Leafel.Report\n#leafel_bridge {names}\n"
+  let found := (out.stdout.splitOn "\n").filterMap fun line => match line.splitOn ":" with
+    | ["leafel", name, status] => some ((name.drop (m.name.length + "..Bridge".length)).toString, status)
+    | _ => none
+  unless found.length == decls.length do
+    fail s!"can't read what {m.bridge} defines:\n{out.stdout}{out.stderr}"
+  let having (status : String) := decls.filter fun d => found.lookup d.name == some status
+  return { missing := having "missing", empty := having "empty", sorried := having "sorry" }
+
+/-- Why the theorems can't be built, if that is the definitions from Lean. -/
+def Module.bridgeProblem (m : Module) (b : BridgeStatus) : Option String :=
+  if !b.missing.isEmpty then
+    let names := ", ".intercalate (b.missing.map (s!"`{·.name}`"))
+    some s!"{m.bridge} doesn't define {names}, which {m.source} declares `from Lean`. Add a definition with the declared type, such as:\n\n{bridgeSection m.name (b.missing.map (·.stub))}"
+  else if let some d := b.empty.head? then
+    some s!"{m.bridge}: Lean can't find a value of the type `{d.name}`, which it must have. Give it an instance of `Nonempty`."
+  else none
+
+/-- The note that `status` gives about a definition from Lean that uses `sorry`. -/
+def Module.sorryNote (m : Module) (d : LeanDecl) : String :=
+  s!"`{d.name}` uses `sorry` in {m.bridge}, so nothing that mentions it is proved"
+
+/-- Check the definitions from Lean, before building the theorems that use them. -/
+def checkBridges (ms : List Module) : IO (List (Module × BridgeStatus)) :=
+  ms.mapM fun m => do
+    let b ← m.bridgeStatus
+    if let some problem := m.bridgeProblem b then fail problem
+    return (m, b)
+
 /-- An error that Lean found in a proofs file. -/
 structure ProofError where
   line : Nat
@@ -209,14 +253,15 @@ def prove (ms : List Module) : IO Unit := do
       IO.FS.writeFile m.proofs (existing ++ String.join (proved.map attempt).toList)
     IO.println s!"{m.proofs}: added {proved.size} proof(s); {todo.size - proved.size} left for you"
 
-def printStatus (ms : List Module) : IO Unit := do
-  for m in ms do
+def printStatus (ms : List (Module × BridgeStatus)) : IO Unit := do
+  for (m, bridge) in ms do
     let report ← m.report
     let verified := report.verified
     let (records, routines) := m.owners.partition (·.isRecord)
     let count (os : List Owner) := (os.filter (verified.contains ·.name)).length
     let records := if records.isEmpty then "" else s!" and {count records} of {records.length} records"
     IO.println s!"{m.source}: {count routines} of {routines.length} routines{records} verified"
+    for d in bridge.sorried do IO.println s!"  {m.source}:{d.pos.line}:{d.pos.col}: {m.sorryNote d}"
     for r in m.owners do
       let own := report.theorems.filter (·.theorem_.owner == r.name)
       let mark := if verified.contains r.name then "✓" else "✗"
@@ -245,7 +290,12 @@ def printStatusJson : IO Unit := do
     | .error e => return entry "invalid" (("message", .str e.message) :: position e.pos)
     | .ok m =>
       let current ← m.generated.allM fun (f, text) => upToDate f text
-      unless current && (← m.proofs.pathExists) do return entry "stale" []
+      unless current && (← m.proofs.pathExists) && (m.output.bridge.isNone || (← m.bridge.pathExists)) do
+        return entry "stale" []
+      let bridge ← m.bridgeStatus
+      if let some problem := m.bridgeProblem bridge then
+        let d := (bridge.missing ++ bridge.empty).head!
+        return entry "invalid" (("message", .str problem) :: position d.pos)
       build #[s!"Generated.{name}.Soundness"]
       let report ← m.report
       let verified := report.verified
@@ -256,6 +306,9 @@ def printStatusJson : IO Unit := do
         position o.pos
       return entry "checked" [
         ("proofErrors", jsonList report.errors fun e => ("message", .str e.message) :: position ⟨e.line, e.col⟩),
+        -- What comes from Lean and uses `sorry`.
+        ("leanSorry", jsonList bridge.sorried fun d =>
+          [("name", .str d.name), ("message", .str (m.sorryNote d))] ++ position d.pos),
         ("routines", jsonList routines owner),
         -- Only the records that have theorems.
         ("records", jsonList records owner),
@@ -321,8 +374,11 @@ def main (args : List String) : IO UInt32 := do
     match args with
     | ["gen"] => gen (← loadModules); return 0
     | ["eval", m, e] => let ms ← loadModules; gen ms; eval ms m e
-    | ["prove"] => let ms ← loadModules; gen ms; build #["Generated"]; prove ms; return 0
-    | ["status"] => let ms ← loadModules; gen ms; build #["Generated"]; printStatus ms; return 0
+    | ["prove"] => let ms ← loadModules; gen ms; discard <| checkBridges ms; build #["Generated"]; prove ms; return 0
+    | ["status"] =>
+      let ms ← loadModules; gen ms
+      let bridges ← checkBridges ms
+      build #["Generated"]; printStatus bridges; return 0
     | ["status", "--json"] => printStatusJson; return 0
     | ["verify"] => verify (← loadModules); return 0
     | _ => IO.eprintln usage; return 2

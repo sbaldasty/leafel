@@ -117,6 +117,7 @@ class Project {
         return d
       }
       if (f.state === 'invalid') add(range(f, report.wordAt), f.message, vscode.DiagnosticSeverity.Error)
+      for (const d of f.leanSorry ?? []) add(range(d, report.restOfLine), d.message, vscode.DiagnosticSeverity.Warning)
       for (const t of f.theorems ?? []) {
         if (t.status === 'proved') continue
         const severity = t.status === 'broken' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning

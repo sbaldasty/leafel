@@ -310,6 +310,7 @@ def Signature.typeNames (sig : Signature) : List String := sig.types.flatMap (·
 
 /-- A predicate or function that a Lean file defines. -/
 structure CheckedBridged where
+  pos : Pos
   name : String
   types : List String
   params : List (String × Ty)
@@ -319,6 +320,7 @@ structure CheckedBridged where
 
 /-- A type that a Lean file defines. -/
 structure CheckedLeanType where
+  pos : Pos
   name : String
   types : List String
   deriving Inhabited

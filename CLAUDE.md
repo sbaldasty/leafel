@@ -8,6 +8,7 @@ translator's insides.
 - `lake build` builds the tool (`.lake/build/bin/leafel`) and the `Leafel` library.
 - `lake test` runs `Tests.lean`: rejected programs, `eval` results, and `status`/`verify`
   on copies of `tests/project` and `examples/demo`. It takes several minutes.
+  It runs `.lake/build/bin/leafel` but doesn't rebuild it: run `lake build` first.
 - `cd editors/vscode && npm test` tests the plugin.
 
 `examples/demo/Generated/` is committed, and `lake test` fails if it isn't what the
@@ -61,7 +62,8 @@ routines at the end of a module.
    since the checker has made sure there is. Helpers for writing text (`indent`, `applied`,
    `lines`, `conj`, `tuple`, ...) are in `Leafel.Text`, which only the generator opens.
 7. `Main.lean`: the commands. It writes temporary Lean files under `.lake/leafel/` to
-   find out what is proved.
+   find out what is proved (`#leafel_report`, in `Leafel/Report.lean`), and what
+   `Bridge/<Module>.lean` is missing or leaves as `sorry` (`#leafel_bridge`).
 
 The generated output depends only on the source text, never on positions. A refactor
 of the translator should leave the output for `examples/demo` and `tests/project`

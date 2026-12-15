@@ -202,12 +202,14 @@ end of `examples/demo/Proofs/Demo.lean`.
   `∀ r : Range, widest [r] = r` does for `widest`, whose body is `best wider rs`. The code
   computes what that body says only where the call to `best` is allowed, so `Lawful` relies
   on the theorems that say it is, such as `Demo.widest.calls_best.order`.
-- `predicate sorted (xs : List Int) from Lean` and `function twice (x : Int) : Int from Lean`
+- `predicate sorted (xs : List Int) from Lean` and `function gcdOf (a b : Int) : Int from Lean`
   declare a predicate and a function that `Bridge/Demo.lean` defines, in the namespace
-  `Demo.Bridge`. Contracts, laws, invariants and predicates can use them, but code can't.
-  `leafel gen` starts the file if it is missing, with `sorry` for each definition, and
-  nothing that uses one is proved until it is defined. The project's `lakefile.toml` needs
-  a `Bridge` library, as in `tests/project`.
+  `Demo.Bridge`. Contracts, laws, invariants and predicates can use them, but code can't:
+  `euclid` ensures `result = gcdOf a b`, where `gcdOf` is `Int.gcd`, and `first` requires
+  `sorted xs`. `leafel gen` starts the file if it is missing, with `sorry` for each
+  definition. `leafel status` says what the file is missing, and what in it uses `sorry`:
+  nothing that mentions that is proved. The project's `lakefile.toml` needs a `Bridge`
+  library, as in `examples/demo`.
 - Leafel trusts the declared type, and Lean checks that the definition has it when it builds
   `Theorems.lean`. In Lean, each parameter that is a function is followed by its domain:
   the arguments that are valid and meet its `requires`. For `monotone half`, where `half`
@@ -221,7 +223,7 @@ end of `examples/demo/Proofs/Demo.lean`.
   `Nat`: convert with a function from Lean. Its values are always valid, and it must have
   one (`Nonempty`). Contracts, laws, invariants, predicates and what comes from Lean can use
   it, as in `∀ n : Nat, ...`, but a routine's parameters and result and a record's fields
-  can't, since code never has a value of it.
+  can't, since code never has a value of it. The law of `size` is about every `n : Nat`.
 - Dividing requires a nonzero divisor. In contracts, `x / 0` is `0` and `x % 0` is `x`,
   as in Lean.
 - Contracts may also use `∀ x ∈ xs, p` and `∀ x : Int, p` (and `∃`).

@@ -148,4 +148,25 @@ def scores (xs : List Int) : Leafel.Run Scores := do
 def beats (x : Int) (s : Scores) : Leafel.Run Bool := do
   pure (decide (s.best < x))
 
+def euclid (a : Int) (b : Int) : Leafel.Run Int := do
+  if b = 0 then do
+    pure a
+  else do
+    let r ← Leafel.mod a b
+    euclid b r
+partial_fixpoint
+
+def first (xs : List Int) : Leafel.Run Int := do
+  match xs with
+  | [] => do
+    Leafel.omitted "first has no case for []"
+  | x :: _unused => do
+    pure x
+
+def half (x : Int) : Leafel.Run Int := do
+  pure (x / 2)
+
+def size (x : Int) : Leafel.Run Int := do
+  abs x
+
 end Demo

@@ -362,11 +362,28 @@ def main : IO UInt32 := do
   f.expectPart "json, invalid" "expected type Bool, but this has type Int" (← run demo ["status", "--json"])
   f.expect "json, unchanged" theorems (← IO.FS.readFile s!"{demo}/Generated/Demo/Theorems.lean")
   -- A new branch and a new clause leave the handwritten proof of `gcd` alone.
+  -- What comes from Lean has to be defined, and isn't proved while it uses `sorry`.
+  let bridge := s!"{demo}/Bridge/Demo.lean"
+  reset
+  edit bridge "abbrev gcdOf (a b : Int) : Int := Int.gcd a b\n" ""
+  let missing := "Bridge/Demo.lean doesn't define `gcdOf`, which src/Demo.leafel declares `from Lean`. Add a definition with the declared type, such as:\n\nnamespace Demo.Bridge\n\nabbrev gcdOf (a : Int) (b : Int) : Int :=\n  sorry\n\nend Demo.Bridge"
+  f.expectPart "missing from Lean" missing (← run demo ["status"])
+  let json ← run demo ["status", "--json"]
+  f.expectPart "missing from Lean, json" "\"state\": \"invalid\"" json
+  f.expectPart "missing from Lean, json" "\"line\": 212" json
+  reset
+  edit bridge ":= Int.gcd a b" ":= sorry"
+  let status ← run demo ["status"]
+  f.expectPart "sorry from Lean" "src/Demo.leafel: 23 of 24 routines and 1 of 1 records verified\n  src/Demo.leafel:212:1: `gcdOf` uses `sorry` in Bridge/Demo.lean, so nothing that mentions it is proved" status
+  f.expectPart "sorry from Lean" "✗ euclid (3/4 theorems)" status
+  f.expectPart "sorry from Lean, json" "\"leanSorry\":\n  [{\"name\": \"gcdOf\"" (← run demo ["status", "--json"])
+  -- The hand-written proof of `euclid` no longer compiles.
+  f.expectPart "sorry from Lean" "`lake build Generated Proofs` failed" (← run demo ["verify"])
   reset
   edit s!"{demo}/src/Demo.leafel" "  := if b = 0 then a else gcd b" "  := if a = b then a else if b = 0 then a else gcd b"
   edit s!"{demo}/src/Demo.leafel" "    divides_a: a" "    at_least_one: result ≥ 1\n    divides_a: a"
   discard <| run demo ["prove"]
-  f.expectPart "new branch" "all 20 routines are correct, and the calls in 1 invariant are allowed" (← run demo ["verify"])
+  f.expectPart "new branch" "all 24 routines are correct, and the calls in 1 invariant are allowed" (← run demo ["verify"])
   for dir in [odd, demo] do discard <| IO.Process.run { cmd := "rm", args := #["-rf", dir] }
 
   let n ← f.count.get

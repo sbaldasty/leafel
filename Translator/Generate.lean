@@ -16,6 +16,14 @@ namespace Leafel
 
 open Text
 
+/-- Something that a module declares `from Lean`. -/
+structure LeanDecl where
+  name : String
+  pos : Pos
+  /-- A start for its definition, in the namespace `<Module>.Bridge`. -/
+  stub : String
+  deriving Inhabited
+
 structure Output where
   code : String
   theorems : String
@@ -25,6 +33,8 @@ structure Output where
   combined : String
   /-- What has to be proved in the end, without the module. -/
   goals : List String
+  /-- What the module declares `from Lean`, types first. -/
+  fromLean : List LeanDecl
   /-- A start for the Lean file that defines what the module declares `from Lean`, if it
   declares anything. -/
   bridge : Option String
@@ -75,32 +85,42 @@ private def CheckedLeanType.lean (module : String) (t : CheckedLeanType) : Strin
 /-- Does the module use anything from Lean? -/
 def CheckedFile.usesLean (f : CheckedFile) : Bool := !f.leanTypes.isEmpty || !f.bridged.isEmpty
 
+/-- A start for the definition of something from Lean, in the namespace `Bridge`. -/
+private def CheckedBridged.stub (b : CheckedBridged) : String :=
+  let taken := b.params.map (·.1)
+  let rec name (fuel : Nat) (x : String) : String :=
+    match fuel with
+    | 0 => x
+    | fuel + 1 => if taken.contains x then name fuel (x ++ "'") else x
+  let ps := b.leanParams (qualify := false) fun x => name (taken.length + 1) s!"{x}_dom"
+  lines #[s!"abbrev {applied b.name (typeBinders b.types ++ ps.map fun (x, t) => s!"({x} : {t})")} : {b.resultLean false} :=",
+    "  sorry"]
+
+private def CheckedLeanType.stub (t : CheckedLeanType) : String :=
+  let ty := Ty.bridged t.name (t.types.map .var)
+  lines #[s!"abbrev {applied t.name (t.types.map fun x => s!"({x} : Type)")} : Type :=", "  sorry",
+    "", s!"instance{String.join ((typeBinders t.types).map (s!" {·}"))} : Nonempty {ty.showArg} :=", "  sorry"]
+
+/-- Definitions in the namespace where Theorems.lean looks for what comes from Lean. -/
+def bridgeSection (module : String) (defs : List String) : String :=
+  "\n\n".intercalate ([s!"namespace {module}.Bridge"] ++ defs ++ [s!"end {module}.Bridge"])
+
 /-- A start for the file that defines what `source` declares `from Lean`. -/
-private def bridgeFile (module : String) (source : CheckedFile) : String :=
-  let defs := source.bridged.map fun b =>
-    let taken := b.params.map (·.1)
-    let rec name (fuel : Nat) (x : String) : String :=
-      match fuel with
-      | 0 => x
-      | fuel + 1 => if taken.contains x then name fuel (x ++ "'") else x
-    let ps := b.leanParams (qualify := false) fun x => name (taken.length + 1) s!"{x}_dom"
-    lines #[s!"def {applied b.name (typeBinders b.types ++ ps.map fun (x, t) => s!"({x} : {t})")} : {b.resultLean false} :=",
-      "  sorry"]
-  let types := source.leanTypes.map fun t =>
-    let ty := Ty.bridged t.name (t.types.map .var)
-    lines #[s!"def {applied t.name (t.types.map fun x => s!"({x} : Type)")} : Type :=", "  sorry",
-      "", s!"instance{String.join ((typeBinders t.types).map (s!" {·}"))} : Nonempty {ty.showArg} :=", "  sorry"]
-  "\n\n".intercalate <| [
+private def bridgeFile (module : String) (decls : List LeanDecl) : String :=
+  "\n\n".intercalate [
     s!"import Generated.{module}.Code",
     lines #[s!"/-! The types, predicates and functions that src/{module}.leafel declares `from Lean`. Each",
       s!"needs a definition here, in the namespace `{module}.Bridge`, with the type that the source",
       "declares. A parameter that is a function comes with its domain, which holds for the",
-      "arguments that are valid and meet the function's `requires`.",
+      "arguments that are valid and meet the function's `requires`. With `abbrev`, `leafel_auto`",
+      "sees through a definition; with `def`, that is left to you.",
       "",
       "This file is yours: `leafel gen` only writes it if it is missing. -/"],
-    s!"namespace {module}.Bridge"] ++ types ++ defs ++ [s!"end {module}.Bridge\n"]
+    bridgeSection module (decls.map (·.stub))] ++ "\n"
 
 def generate (module : String) (source : CheckedFile) : Output := Id.run do
+  let fromLean := source.leanTypes.map (fun t => { name := t.name, pos := t.pos, stub := t.stub }) ++
+    source.bridged.map fun b => { name := b.name, pos := b.pos, stub := b.stub : LeanDecl }
   let gen : Gen := { module, records := source.records, routines := source.routines }
   let file (what : String) (imports : List String) (body : List String) (options : List String := []) : String :=
     "\n\n".intercalate <|
@@ -170,5 +190,6 @@ def generate (module : String) (source : CheckedFile) : Output := Id.run do
     goals := (gen.routines.flatMap fun r =>
       s!"{r.sig.name}.Correct" :: if r.laws.isEmpty then [] else [s!"{r.sig.name}.Lawful"]) ++
       recordObligations.flatMap fun (_, os) => os.toList.map (·.name)
-    bridge := if source.usesLean then some (bridgeFile module source) else none }
+    fromLean
+    bridge := if source.usesLean then some (bridgeFile module fromLean) else none }
 end Leafel

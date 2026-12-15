@@ -51,7 +51,7 @@ async function tests() {
   // Opening the file checks it.
   await project.queue
   assert.strictEqual(project.failure, undefined)
-  assert.deepStrictEqual(await lenses(), Array(21).fill('✓ verified'))
+  assert.deepStrictEqual(await lenses(), Array(25).fill('✓ verified'))
   assert.deepStrictEqual(problems(), [])
 
   // A record whose invariant calls a routine that has a `requires` has a theorem of its own.
@@ -91,6 +91,18 @@ async function tests() {
   await change('if x < 5 then -x', 'if x then -x')
   assert.deepStrictEqual(problems(), ['6: x: expected type Bool, but this has type Int'])
   await change('if x then -x', 'if x < 0 then -x')
+  assert.deepStrictEqual(problems(), [])
+
+  // A definition from Lean that uses `sorry` is shown where the source declares it.
+  const bridge = path.join(root, 'Bridge', 'Demo.lean')
+  const lean = fs.readFileSync(bridge, 'utf8')
+  fs.writeFileSync(bridge, lean.replace(':= Int.gcd a b', ':= sorry'))
+  await project.refresh()
+  const sorried = '212: function gcdOf (a b : Int) : Int from Lean: ' +
+    '`gcdOf` uses `sorry` in Bridge/Demo.lean, so nothing that mentions it is proved'
+  assert(problems().includes(sorried), problems().join('\n'))
+  fs.writeFileSync(bridge, lean)
+  await project.refresh()
   assert.deepStrictEqual(problems(), [])
 
   // A new clause has no proof until someone asks for one.

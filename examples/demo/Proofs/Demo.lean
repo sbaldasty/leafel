@@ -214,3 +214,40 @@ theorem Demo.Scores.calls_largest.nonempty.proof : Demo.Scores.calls_largest.non
 
 theorem Demo.widest.single.proof : Demo.widest.single := by
   leafel_auto
+
+theorem Demo.euclid.calls_mod.nonzero.proof : Demo.euclid.calls_mod.nonzero := by
+  leafel_auto
+
+theorem Demo.euclid.calls_euclid.nonnegative.proof : Demo.euclid.calls_euclid.nonnegative := by
+  leafel_auto
+
+theorem Demo.euclid.terminates.proof : Demo.euclid.terminates := by
+  leafel_auto
+
+theorem Demo.first.omits.nil.proof : Demo.first.omits.nil := by
+  leafel_auto
+
+theorem Demo.half.monotone.proof : Demo.half.monotone := by
+  leafel_auto
+
+theorem Demo.size.natAbs.proof : Demo.size.natAbs := by
+  leafel_auto
+
+theorem Demo.size.natural.proof : Demo.size.natural := by
+  leafel_auto
+
+-- By hand: `Int.gcd` is unchanged by replacing `a` with `a % b`.
+theorem Demo.euclid.reference.proof : Demo.euclid.reference := by
+  leafel_paths
+  · subst ‹b = 0›
+    simp only [Bridge.gcdOf, Int.gcd_zero_right]
+    omega
+  · subst ‹r_2 = _› ‹r = _›
+    simp only [Bridge.gcdOf, Int.emod_def, Int.gcd_sub_mul_left_right, Int.gcd_comm]
+
+-- By hand: in a sorted list, the first element is no larger than any other.
+theorem Demo.first.lower_bound.proof : Demo.first.lower_bound := by
+  leafel_paths
+  subst ‹xs = _›
+  simp at *
+  grind

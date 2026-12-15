@@ -622,4 +622,104 @@ theorem beats.sound
   refine Leafel.Returns.ret ?_
   exact (o'meaning'1)
 
+theorem euclid.sound
+    (o'reference : Demo.euclid.reference)
+    (o'calls_mod'nonzero : Demo.euclid.calls_mod.nonzero)
+    (o'calls_euclid'nonnegative : Demo.euclid.calls_euclid.nonnegative)
+    (o'terminates : Demo.euclid.terminates)
+    : Demo.euclid.Correct := by
+  obtain ⟨measure', o'terminates⟩ := o'terminates
+  suffices main' : ∀ k' : Nat, ∀ a : Int, ∀ b : Int, measure' a b < k' →
+      a ≥ 0 ∧ b ≥ 0 → Leafel.Returns (Demo.euclid a b) fun result => result = Bridge.gcdOf a b from
+    fun a b => main' _ a b (Nat.lt_succ_self _)
+  intro k'
+  induction k' with
+  | zero => intro a b k'lt; exact (Nat.not_lt_zero _ k'lt).elim
+  | succ k' ih' =>
+    intro a b k'lt h'1
+    have ⟨o'reference'1, o'reference'2⟩ := o'reference a b h'1
+    have o'calls_mod'nonzero'1 := o'calls_mod'nonzero a b h'1
+    have o'calls_euclid'nonnegative'1 := o'calls_euclid'nonnegative a b h'1
+    have o'terminates'1 := o'terminates a b h'1
+    unfold Demo.euclid
+    refine Leafel.Returns.ite ?_ ?_
+    · intro h'2
+      refine Leafel.Returns.ret ?_
+      exact (o'reference'1 h'2)
+    · intro h'3
+      refine Leafel.Returns.bind (Leafel.mod_returns (o'calls_mod'nonzero'1 h'3)) ?_
+      intro r h'4
+      refine Leafel.Returns.last (ih' b r (Leafel.measure_step (o'terminates'1 h'3 r h'4) k'lt) (o'calls_euclid'nonnegative'1 h'3 r h'4)) ?_
+      intro r_2 h'5
+      refine Leafel.Returns.ret ?_
+      exact (o'reference'2 h'3 r h'4 r_2 h'5)
+
+theorem first.sound
+    (o'omits'nil : Demo.first.omits.nil)
+    (o'lower_bound : Demo.first.lower_bound)
+    : Demo.first.Correct := by
+  intro xs h'1 h'2
+  show Leafel.Returns (Demo.first xs) fun result => (∀ x ∈ xs, result ≤ x)
+  have o'omits'nil'1 := o'omits'nil xs h'1 h'2
+  have o'lower_bound'1 := o'lower_bound xs h'1 h'2
+  unfold Demo.first
+  returns_match
+  · intro h'3
+    exact (o'omits'nil'1 h'3).elim
+  · intro x _unused h'4
+    refine Leafel.Returns.ret ?_
+    exact (o'lower_bound'1 x _unused h'4)
+
+theorem half.sound
+    : Demo.half.Correct := by
+  intro x h'1
+  show Leafel.Returns (Demo.half x) fun result => True
+  unfold Demo.half
+  refine Leafel.Returns.ret ?_
+  exact ⟨⟩
+
+theorem half.lawful
+    (o'monotone : Demo.half.monotone)
+    (c'half : Demo.half.Correct)
+    : Demo.half.Lawful := by
+  have e'half : ∀ x : Int, x ≥ 0 → Demo.half x = pure (Demo.half.Value x) ∧ True :=
+    fun x h'1 => have h' := Leafel.Yields.value.returns (c'half x h'1); h'
+  have y'half : ∀ x : Int, Leafel.Yields (Demo.half x) (x / 2) := by
+    intro x
+    unfold Demo.half
+    exact Leafel.Yields.ret
+  have b'half : ∀ x : Int, x ≥ 0 → Demo.half.Value x = x / 2 :=
+    fun x h'1 => y'half x _ (e'half x h'1).1
+  exact o'monotone Demo.half.Value b'half
+
+theorem size.sound
+    (o'natAbs : Demo.size.natAbs)
+    (c'abs : Demo.abs.Correct)
+    : Demo.size.Correct := by
+  intro x
+  show Leafel.Returns (Demo.size x) fun result => result = Bridge.fromNat (Bridge.natAbs x)
+  have o'natAbs'1 := o'natAbs x
+  unfold Demo.size
+  refine Leafel.Returns.last (c'abs x) ?_
+  intro r ⟨h'1, h'2⟩
+  refine Leafel.Returns.ret ?_
+  exact (o'natAbs'1 r h'1 h'2)
+
+theorem size.lawful
+    (o'natural : Demo.size.natural)
+    (c'abs : Demo.abs.Correct)
+    (c'size : Demo.size.Correct)
+    : Demo.size.Lawful := by
+  have e'abs : ∀ x : Int, Demo.abs x = pure (Demo.abs.Value x) ∧ Demo.abs.Value x ≥ 0 ∧ (Demo.abs.Value x = x ∨ Demo.abs.Value x = -x) :=
+    fun x => have h' := Leafel.Yields.value.returns (c'abs x); h'
+  have e'size : ∀ x : Int, Demo.size x = pure (Demo.size.Value x) ∧ Demo.size.Value x = Bridge.fromNat (Bridge.natAbs x) :=
+    fun x => have h' := Leafel.Yields.value.returns (c'size x); h'
+  have y'size : ∀ x : Int, Leafel.Yields (Demo.size x) (Demo.abs.Value x) := by
+    intro x
+    unfold Demo.size
+    exact Leafel.Yields.value
+  have b'size : ∀ x : Int, Demo.size.Value x = Demo.abs.Value x :=
+    fun x => y'size x _ (e'size x).1
+  exact o'natural Demo.abs.Value (fun x => have ⟨q'1, q'2⟩ := (e'abs x).2; q'1) (fun x => have ⟨q'1, q'2⟩ := (e'abs x).2; q'2) Demo.size.Value b'size (fun x => have q'1 := (e'size x).2; q'1)
+
 end Demo
