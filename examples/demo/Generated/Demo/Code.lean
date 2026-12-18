@@ -61,7 +61,7 @@ def largest (xs : List Int) : Leafel.Run Int := do
         pure x
 partial_fixpoint
 
-def nth {T : Type} (xs : List T) (i : Int) : Leafel.Run T := do
+def nth {T : Type} [Nonempty T] (xs : List T) (i : Int) : Leafel.Run T := do
   match xs with
   | [] => do
     Leafel.omitted "nth has no case for []"
@@ -94,7 +94,7 @@ def greatest (xs : List Int) : Leafel.Run Int := do
         pure x
 partial_fixpoint
 
-def best {T : Type} (f : T → T → Leafel.Run Bool) (xs : List T) : Leafel.Run T := do
+def best {T : Type} [Nonempty T] (f : Leafel.Fn2 T T Bool) (xs : List T) : Leafel.Run T := do
   match xs with
   | [] => do
     Leafel.omitted "best has no case for []"
@@ -103,7 +103,7 @@ def best {T : Type} (f : T → T → Leafel.Run Bool) (xs : List T) : Leafel.Run
       pure x
     else do
       let m ← best f rest
-      let c ← f x m
+      let c ← f.run x m
       if c = true then do
         pure m
       else do
@@ -114,7 +114,7 @@ def ge (a : Int) (b : Int) : Leafel.Run Bool := do
   pure (decide (a ≥ b))
 
 def smallest (xs : List Int) : Leafel.Run Int := do
-  best ge xs
+  best (Leafel.Fn2.mk ge) xs
 
 structure Range where
   low : Int
@@ -133,7 +133,7 @@ def wider (a : Range) (b : Range) : Leafel.Run Bool := do
   pure (decide (a.high - a.low ≤ b.high - b.low))
 
 def widest (rs : List Range) : Leafel.Run Range := do
-  best wider rs
+  best (Leafel.Fn2.mk wider) rs
 
 structure Scores where
   values : List Int

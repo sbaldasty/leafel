@@ -53,7 +53,10 @@ routines at the end of a module.
      routine, which becomes a theorem's premises.
    - `ValidityProofs`: proofs that values are valid.
    - `Functions`: `Subject`, a routine that a theorem treats as a function, and what the
-     theorem knows about it; and routines that take functions.
+     theorem knows about it; and routines that take functions. A function that is a value is
+     `Leafel.Fn1`, `Leafel.Fn2`, ... (in `Leafel/Runtime.lean`): its code, the same object in
+     code and theorems, where `f x` is what the code returns. A routine that is a value
+     somewhere in the module (`Gen.valued`) is one in every theorem that knows it.
    - `Soundness`: `walk`, which goes down each path of a body collecting obligations and
      writing the soundness proof; the statements of correctness; laws.
    - `Records`: the theorems that belong to a record, and its `Leafel.Valid` instance.
@@ -92,20 +95,19 @@ Leafel identifiers can't contain `'`, so names with `'` never clash with source 
 | `o'<clause>'i` | path `i` of it, split off with `have ⟨...⟩ := o'...` |
 | `c'f` | hypothesis that `f` is correct (`f.Correct`) |
 | `l'f` | hypothesis that `f` satisfies its laws (`f.Lawful`); `l'f'i'j` is path `j` of law `i` |
-| `k'f` | hypothesis that `f` computes what its body says (`f.Computes`) |
 | `e'f` | that the code of `f` returns `f.Value` and meets its contract |
 | `b'f` | that `f.Value` equals what the body of `f` says |
 | `y'f` | that the code of `f` yields the body's value (`Leafel.Yields`) |
-| `p'f` | that the code of `f`, passed as an argument, equals a pure function |
-| `f'` | the function given to the code for parameter `f`, which may fail |
-| `a'f` | that `f'` agrees with the pure `f` on valid arguments |
+| `v'f` | that `f`, as a value, is valid: it has no `requires`, so its code returns a valid result for valid arguments |
 | `h'n` | a fact on the current path: a condition, an equation, a validity |
 | `v'n` | that the `n`th parameter that can be invalid is valid; `v'` is also the bound variable of validity lambdas |
-| `x'n`, `w'n` | inside a `fun` over a function's arguments: argument `n`, and that it is valid; `x'n` is also argument `n` of a domain in `Theorems.lean` |
+| `x'n`, `w'n` | inside a `fun` over a function's arguments: argument `n`, and that it is valid, as in a proof that a routine is valid as a value; `x'n` is also argument `n` of a domain in `Theorems.lean` |
+| `e'` | in `v'f` for a generic `f`: that the value is `f` at its type parameters |
 | `q'i` | part `i` of what `f` ensures |
 | `measure'`, `main'`, `k'`, `ih'`, `k'lt` | the induction for a recursive routine |
 | `R.valid'def` (in `Theorems.lean`) | what it takes for a value of the record `R` to be valid, for `grind` |
 | `dom'f` (in `Theorems.lean`) | the domain of `f`, in the check that a definition from Lean has its declared type |
+| `g'v` (in `Theorems.lean`) | a generic routine as a value, in the premise that says it is valid |
 
 Theorems refer to a predicate `p` as `Predicate.p`, and to a definition from Lean as
 `Bridge.p`, because a law's theorem may have the same name.

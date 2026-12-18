@@ -159,14 +159,6 @@ def generate (module : String) (source : CheckedFile) : Output := Id.run do
        "\n".intercalate (imports.map ("import " ++ ·)), s!"namespace {gen.module}",
        "\n".intercalate ("set_option linter.unusedVariables false" :: options)] ++ body ++ [s!"end {gen.module}\n"]
   let proved := gen.routines.map fun r => (r, r.prove gen)
-  -- Routines whose bodies laws see, but only through what they compute.
-  let computing := gen.routines.filter fun f => gen.routines.any fun r =>
-    (r.lawSubjects gen r.laws).any fun s => s.computes && s.routine.sig.name == f.sig.name
-  let computes (r : CheckedRoutine) : List String :=
-    if !computing.any (·.sig.name == r.sig.name) then [] else
-    [statement s!"`{r.sig.name}` computes what its body says, and satisfies its contract."
-      s!"{r.sig.name}.Computes" (r.correct gen (some (r.computed gen))),
-     lines (r.prove gen (computes := true)).2]
   let recordObligations := gen.records.map fun rd => (rd, rd.obligations gen)
   let functions := gen.routines.flatMap (fun r => (r.subjects gen ++ r.lawSubjects gen r.laws).map (·.routine.sig.name)) ++
     gen.records.flatMap fun rd => (Ty.record rd.name (rd.types.map .var)).invariantRoutines gen
@@ -204,17 +196,13 @@ def generate (module : String) (source : CheckedFile) : Output := Id.run do
           [statement s!"The code of `{r.sig.name}` satisfies its laws." s!"{r.sig.name}.Lawful" (r.lawful gen)]) ++
         (laws r).map fun o => statement o.description o.name o.statement) ++
         declaredBefore gen.routines.length
-    -- What a routine computes is shown with every branch the path took, needed or not.
     soundness := file "Proofs that the theorems about each routine make its code correct."
-      (options := if computing.isEmpty then [] else ["set_option linter.unusedSimpArgs false"])
       [s!"Generated.{gen.module}.Theorems", "Leafel.Soundness"] <| proved.flatMap fun (r, _, p) =>
-        lines p :: computes r ++ if r.laws.isEmpty then [] else [lines (r.proveLawful gen)]
+        lines p :: if r.laws.isEmpty then [] else [lines (r.proveLawful gen)]
     obligations := (proved.map fun (r, os, _) => os ++ (laws r).toArray).toArray.flatten ++
       (recordObligations.map (·.2)).toArray.flatten
     combined := String.join <| proved.flatMap fun (r, os, _) =>
       combine r "Correct" "sound" os.toList (hypotheses r.callees (r.subjects gen)) ::
-      (if (computes r).isEmpty then [] else
-        [combine r "Computes" "computes" os.toList (hypotheses r.callees (r.subjects gen))]) ++
       if r.laws.isEmpty then [] else
         [combine r "Lawful" "lawful" (laws r) (hypotheses [] (r.lawSubjects gen r.laws))]
     -- A record's theorems are goals themselves: there is nothing to combine them into.

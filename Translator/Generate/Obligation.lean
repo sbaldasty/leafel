@@ -40,19 +40,14 @@ structure Obligation where
 inductive Known where
   /-- A type parameter, with a meaning for valid values. -/
   | type (x : String)
-  /-- A routine as a function, which may be generic. -/
-  | fn (x : String) (types : List String) (t : Ty)
+  /-- A routine as a function, which may be generic. With `value`, it is a value, as it is
+  wherever it is an argument; otherwise it is a function of Lean's. -/
+  | fn (x : String) (types : List String) (t : Ty) (value : Bool)
   | var (x : String) (t : Ty)
   | fact (name : String) (prop : String)
   /-- That `x` is valid. Theorems that people prove leave this out unless `shown`: they
   don't need it where they know what `x` is. -/
   | validity (x name : String) (prop : Pure) (shown : Bool := true)
-  /-- `h` defines a variable, as in `x = e`. Only a proof of what a routine computes needs to
-  know: it replaces the variable with its definition. -/
-  | defines (h : String)
-  /-- A rule that tells which way the code went, for `simp` in a proof of what a routine
-  computes, such as `ite_eq_left h`. -/
-  | rule (r : String)
 
 /-- Generating theorems, given what they all begin with: the functions, and what is known
 about them. -/
@@ -81,29 +76,34 @@ def freshValidity (x : String) (p : Pure) (shown : Bool := true) : G Known :=
   modifyGet fun (os, n) => (.validity x s!"h'{n + 1}" p shown, os, n + 1)
 
 def Known.name : Known → String
-  | .type x | .fn x .. | .var x _ | .fact x _ | .validity _ x .. | .defines x | .rule x => x
+  | .type x | .fn x .. | .var x _ | .fact x _ | .validity _ x .. => x
 
 /-- Is this in the theorems that people prove? -/
 def Known.shown : Known → Bool
   | .validity _ _ _ shown => shown
-  | .defines _ | .rule _ => false
   | _ => true
 
 /-- What is known, as the premises of a theorem. -/
 def premises (known : List Known) : List String :=
-  let rec go (names : List String) : List Known → List String
-    | .var x t :: .var y t' :: rest =>
-      if t == t' then go (names ++ [x]) (.var y t' :: rest) else binder (names ++ [x]) t :: go [] (.var y t' :: rest)
-    | .var x t :: rest => binder (names ++ [x]) t :: go [] rest
-    | .type x :: rest => s!"∀ {typeBinder [x]}," :: go [] rest
-    | .fn x [] t :: rest => go names (.var x t :: rest)
-    | .fn x types t :: rest => s!"∀ {x} : {" → ".intercalate (implicitTypes types ++ [t.lean])}," :: go [] rest
-    | .fact _ p :: rest => s!"{p} →" :: go [] rest
-    | .validity _ _ p _ :: rest => s!"{p.prop 26} →" :: go [] rest
-    | _ :: rest => go [] rest
+  -- Each is a variable and its type, or a premise. Variables of the same type in a row are
+  -- bound together.
+  let parts : List (Option (String × String) × String) := (known.filter (·.shown)).map fun
+    | .var x t => (some (x, t.lean), "")
+    | .fn x [] t value => (some (x, if value then t.lean else t.signatureLean), "")
+    | .fn x types t value =>
+      let ty := if value then t.lean else t.signatureLean
+      (none, s!"∀ {x} : {" → ".intercalate (implicitTypes types ++ [ty])},")
+    | .type x => (none, s!"∀ {typeBinder [x]},")
+    | .fact _ p => (none, s!"{p} →")
+    | .validity _ _ p _ => (none, s!"{p.prop 26} →")
+  let rec go (names : List String) : List (Option (String × String) × String) → List String
+    | (some (x, t), _) :: (some (y, t'), l) :: rest =>
+      if t == t' then go (names ++ [x]) ((some (y, t'), l) :: rest)
+      else s!"∀ {" ".intercalate (names ++ [x])} : {t}," :: go [] ((some (y, t'), l) :: rest)
+    | (some (x, t), _) :: rest => s!"∀ {" ".intercalate (names ++ [x])} : {t}," :: go [] rest
+    | (none, l) :: rest => l :: go [] rest
     | [] => []
-  go [] (known.filter (·.shown))
-where binder (xs : List String) (t : Ty) : String := s!"∀ {" ".intercalate xs} : {t.lean},"
+  go [] parts
 
 /-- What the soundness proof calls a theorem, and one path of it. -/
 def Obligation.hyp (o : Obligation) : String :=

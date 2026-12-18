@@ -12,12 +12,12 @@ invariant. `none` if there is nothing to it. Where the type has type parameters 
 records, this is `Pure.valid`, which leaves the meaning open. Otherwise it is written out,
 in the shape that `Leafel.Valid` gives it. -/
 partial def Ty.validity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option Pure :=
-  -- A function is valid if its results are, and those of some types always are.
-  let result := t.uncurry.2
-  if result.vars.isEmpty && !result.hasRecord then none else
-  if !t.hasRecord then (if t.vars.isEmpty then none else some (.valid e)) else
+  if !t.hasRecord && !t.hasFn then (if t.vars.isEmpty then none else some (.valid e)) else
   match t with
   | .int | .bool | .string => none
+  -- A function is valid if its code returns a valid result for valid arguments. That is up to
+  -- the code, so it is never written out.
+  | .fn .. => some (.valid e)
   | .var _ => some (.valid e)
   -- What makes a value of a type from Lean valid is up to Bridge/<Module>.lean, which says so
   -- for any choice of its type parameters. It matters only if they can be invalid.
@@ -42,17 +42,10 @@ partial def Ty.validity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option
     if invariant.isEmpty && fieldParts.all (·.2) then none else
     let parts := fieldParts.map (·.1) ++ invariant
     parts.getLast?.map fun last => parts.dropLast.foldr (.bin .and) last
-  | .fn .. =>
-    let (params, result) := t.uncurry
-    let xs := params.zipIdx.map fun (p, i) => (e.freshFor (["x", "y", "z"].getD i s!"x{i + 1}"), p)
-    let args := xs.map fun (x, p) => Pure.var x p
-    (result.validity recs (.app e result args)).map fun goal =>
-      xs.foldr (init := goal) fun (x, p) b =>
-        .quant true x (.inl p) (match p.validity recs (.var x p) with | some v => .bin .imp v b | none => b)
 
 /-- Is every value of this type valid, by definition? Then `Leafel.valid` means `True` for it.
-For a list or a function, it means that each element or result is valid, and for a type
-from Lean with type parameters, what Bridge/<Module>.lean says. -/
+For a list, it means that each element is valid, for a function what `Leafel.Valid` says,
+and for a type from Lean with type parameters, what Bridge/<Module>.lean says. -/
 partial def Ty.trivialValid (recs : List CheckedRecord) : Ty → Bool
   | .int | .bool | .string | .bridged _ [] => true
   | .record r _ => match recs.find? (·.name == r) with
@@ -101,10 +94,5 @@ def Signature.instExpand (recs : List CheckedRecord) (preds : List CheckedPredic
 /-- Can a value of this type be invalid? Then theorems assume that values of it are valid,
 and the proofs show it. -/
 def Ty.canBeInvalid (recs : List CheckedRecord) (t : Ty) : Bool := (t.validity recs (.var "x" t)).isSome
-
-/-- Is the routine, passed as an argument, the same as a pure function? Only if every
-argument it can be given is valid. Otherwise it is correct only for some. -/
-def Signature.passedPure (recs : List CheckedRecord) (sig : Signature) : Bool :=
-  sig.params.all fun (_, t) => !t.hasRecord || !t.canBeInvalid recs
 
 end Leafel

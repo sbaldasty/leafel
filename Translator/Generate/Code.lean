@@ -8,7 +8,7 @@ open Text
 
 private def Callee.code : Callee → String
   | .routine sig => sig.name
-  | .param f .. => f
+  | .param f .. => s!"{f}.run"
   | .div => "Leafel.div"
   | .mod => "Leafel.mod"
 
@@ -18,7 +18,7 @@ def Core.returns (x : String) : Core → Bool
   | .assert _ k => k.returns x
   | _ => false
 
-private def runTy (t : Ty) : String := s!"Leafel.Run {t.showArg (qualify := true)}"
+private def runTy (t : Ty) : String := s!"Leafel.Run {t.leanArg}"
 
 /-- A step that tests a contract, if that is possible. -/
 private def testLines (who kind : String) (s : Spec) (σ : List (String × Pure) := []) : Array String :=
@@ -27,15 +27,21 @@ private def testLines (who kind : String) (s : Spec) (σ : List (String × Pure)
 
 def omittedCase (isNil : Bool) : String := if isNil then "[]" else "x :: rest"
 
+/-- A value in the code, where a routine that is a value is wrapped as one. With `typed`, it
+says what its type is if Lean can't tell. -/
+private def Pure.code (prec : Nat) (p : Pure) (typed := false) : String :=
+  let p := p.renameRoutines id fnValue
+  if typed then p.typed prec else p.term prec
+
 /-- The code of `who`. With `test`, it tests its assertions, the contracts of what it
 calls, and the invariants of the records it makes. Only `leafel eval` does that, and only
 for the expression itself. -/
 partial def Core.code (gen : Gen) (who : String) (test : Bool := false) : Core → Array String
-  | .ret _ p => #[s!"pure {p.term 1024}"]
+  | .ret _ p => #[s!"pure {p.code 1024}"]
   | .call _ x f args k =>
     -- In a call to a generic routine, the arguments have to say what their types are.
     let generic := match f with | .routine sig => !sig.types.isEmpty | _ => false
-    let call := applied f.code (args.map fun a => if generic then a.typed 1024 else a.term 1024)
+    let call := applied f.code (args.map (·.code 1024 generic))
     let (before, after) : Array String × Array String := match test, f with
       | true, .routine sig =>
         let σ := (sig.params.map fun (p, _) => p).zip args
@@ -43,7 +49,7 @@ partial def Core.code (gen : Gen) (who : String) (test : Bool := false) : Core �
          sig.ensures.toArray.flatMap (testLines sig.name "ensures" · (("result", .var x sig.result) :: σ)))
       | _, _ => (#[], #[])
     before ++ if !test && k.returns x then #[call] else #[s!"let {x} ← {call}"] ++ after ++ k.code gen who test
-  | .letIn x p k => #[s!"let {x} : {p.ty.lean} := {p.term}"] ++ k.code gen who test
+  | .letIn x p k => #[s!"let {x} : {p.ty.lean} := {p.code 0}"] ++ k.code gen who test
   | .assert p k => (if test then testLines who "asserts" p else #[]) ++ k.code gen who test
   | .ite c a b =>
     #[s!"if {c.prop} then do"] ++ indent (a.code gen who test) ++ #["else do"] ++ indent (b.code gen who test)
@@ -62,14 +68,9 @@ partial def Core.code (gen : Gen) (who : String) (test : Bool := false) : Core �
     if !test && k.returns x then m.code gen who else
     #[s!"let {x} ← (do"] ++ indent (indent (m.code gen who test)) ++ #[s!"  : {runTy t})"] ++ k.code gen who test
 
-/-- The type of a parameter in the code, where calling a function may fail. -/
-def codeTy (t : Ty) : String :=
-  let (params, result) := t.uncurry
-  if params.isEmpty then t.lean else " → ".intercalate (params.map (·.lean) ++ [runTy result])
-
 def CheckedRoutine.code (gen : Gen) (r : CheckedRoutine) : Array String :=
   let sig := r.sig
-  #[s!"def {applied sig.name (typeBinders sig.typeNames ++ sig.params.map fun (x, t) => s!"({x} : {codeTy t})")} : {runTy sig.result} := do"] ++
+  #[s!"def {applied sig.name (implicitTypes sig.typeNames ++ sig.params.map fun (x, t) => s!"({x} : {t.lean})")} : {runTy sig.result} := do"] ++
   indent (r.body.code gen sig.name) ++ (if r.recursive then #["partial_fixpoint"] else #[])
 
 def CheckedRecord.code (rd : CheckedRecord) : Array String :=

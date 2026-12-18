@@ -444,16 +444,16 @@ def nth.terminates : Prop :=
   ¬(i = 0) →
   measure rest (i - 1) < measure xs i
 
-abbrev Predicate.reflexive {T : Type} [Leafel.Valid T] (f : T → T → Bool) : Prop :=
+abbrev Predicate.reflexive {T : Type} [Leafel.Valid T] (f : Leafel.Fn2 T T Bool) : Prop :=
   ∀ x : T, Leafel.valid x → f x x = true
 
-abbrev Predicate.antisymmetric {T : Type} [Leafel.Valid T] (f : T → T → Bool) : Prop :=
+abbrev Predicate.antisymmetric {T : Type} [Leafel.Valid T] (f : Leafel.Fn2 T T Bool) : Prop :=
   ∀ x : T, Leafel.valid x → (∀ y : T, Leafel.valid y → f x y = true ∧ f y x = true → x = y)
 
-abbrev Predicate.transitive {T : Type} [Leafel.Valid T] (f : T → T → Bool) : Prop :=
+abbrev Predicate.transitive {T : Type} [Leafel.Valid T] (f : Leafel.Fn2 T T Bool) : Prop :=
   ∀ x : T, Leafel.valid x → (∀ y : T, Leafel.valid y → (∀ z : T, Leafel.valid z → f x y = true ∧ f y z = true → f x z = true))
 
-abbrev Predicate.total {T : Type} [Leafel.Valid T] (f : T → T → Bool) : Prop :=
+abbrev Predicate.total {T : Type} [Leafel.Valid T] (f : Leafel.Fn2 T T Bool) : Prop :=
   ∀ x : T, Leafel.valid x → (∀ y : T, Leafel.valid y → f x y = true ∨ f y x = true)
 
 /-- What `le` returns, as a function. -/
@@ -467,29 +467,33 @@ def le.Correct : Prop :=
 
 /-- The code of `le` satisfies its laws. -/
 def le.Lawful : Prop :=
-  Predicate.reflexive Demo.le.Value ∧ Predicate.antisymmetric Demo.le.Value ∧ Predicate.transitive Demo.le.Value ∧ Predicate.total Demo.le.Value
+  Predicate.reflexive (Leafel.Fn2.mk Demo.le) ∧ Predicate.antisymmetric (Leafel.Fn2.mk Demo.le) ∧ Predicate.transitive (Leafel.Fn2.mk Demo.le) ∧ Predicate.total (Leafel.Fn2.mk Demo.le)
 
 /-- `le` satisfies `reflexive: reflexive le` -/
 def le.reflexive : Prop :=
-  ∀ le : Int → Int → Bool,
+  ∀ le : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid le) →
   (∀ a b : Int, le a b = decide (a ≤ b)) →
   Predicate.reflexive le
 
 /-- `le` satisfies `antisymmetric: antisymmetric le` -/
 def le.antisymmetric : Prop :=
-  ∀ le : Int → Int → Bool,
+  ∀ le : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid le) →
   (∀ a b : Int, le a b = decide (a ≤ b)) →
   Predicate.antisymmetric le
 
 /-- `le` satisfies `transitive: transitive le` -/
 def le.transitive : Prop :=
-  ∀ le : Int → Int → Bool,
+  ∀ le : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid le) →
   (∀ a b : Int, le a b = decide (a ≤ b)) →
   Predicate.transitive le
 
 /-- `le` satisfies `total: total le` -/
 def le.total : Prop :=
-  ∀ le : Int → Int → Bool,
+  ∀ le : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid le) →
   (∀ a b : Int, le a b = decide (a ≤ b)) →
   Predicate.total le
 
@@ -504,23 +508,26 @@ def lt.Correct : Prop :=
 
 /-- The code of `lt` satisfies its laws. -/
 def lt.Lawful : Prop :=
-  Predicate.transitive Demo.lt.Value ∧ (∀ x : Int, ∀ y : Int, (Demo.lt.Value x y = true ↔ ¬(Demo.le.Value y x = true)))
+  Predicate.transitive (Leafel.Fn2.mk Demo.lt) ∧ (∀ x : Int, ∀ y : Int, (Demo.lt.Value x y = true ↔ ¬(Demo.le.Value y x = true)))
 
 /-- `lt` satisfies `transitive: transitive lt` -/
 def lt.transitive : Prop :=
-  ∀ lt : Int → Int → Bool,
+  ∀ lt : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid lt) →
   (∀ a b : Int, lt a b = decide (a < b)) →
   Predicate.transitive lt
 
 /-- `lt` satisfies `opposite_of_le: ∀ x : Int, ∀ y : Int, lt x y = ¬le y x` -/
 def lt.opposite_of_le : Prop :=
-  ∀ le : Int → Int → Bool,
+  ∀ le : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid le) →
   (∀ a b : Int, le a b = decide (a ≤ b)) →
   Predicate.reflexive le →
   Predicate.antisymmetric le →
   Predicate.transitive le →
   Predicate.total le →
-  ∀ lt : Int → Int → Bool,
+  ∀ lt : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid lt) →
   (∀ a b : Int, lt a b = decide (a < b)) →
   ∀ x : Int, ∀ y : Int, (lt x y = true ↔ ¬(le y x = true))
 
@@ -532,7 +539,8 @@ def greatest.Correct : Prop :=
 
 /-- `greatest` omits the case `[]`, so it must be impossible -/
 def greatest.omits.nil : Prop :=
-  ∀ le : Int → Int → Bool,
+  ∀ le : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid le) →
   Predicate.reflexive le →
   Predicate.antisymmetric le →
   Predicate.transitive le →
@@ -544,7 +552,8 @@ def greatest.omits.nil : Prop :=
 
 /-- `greatest` ensures `member: result ∈ xs` -/
 def greatest.member : Prop :=
-  ∀ le : Int → Int → Bool,
+  ∀ le : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid le) →
   Predicate.reflexive le →
   Predicate.antisymmetric le →
   Predicate.transitive le →
@@ -581,7 +590,8 @@ def greatest.member : Prop :=
 
 /-- `greatest` ensures `upper_bound: ∀ x ∈ xs, le x result` -/
 def greatest.upper_bound : Prop :=
-  ∀ le : Int → Int → Bool,
+  ∀ le : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid le) →
   Predicate.reflexive le →
   Predicate.antisymmetric le →
   Predicate.transitive le →
@@ -618,7 +628,8 @@ def greatest.upper_bound : Prop :=
 
 /-- `greatest` calls `greatest`, which requires `nonempty: xs ≠ []` -/
 def greatest.calls_greatest.nonempty : Prop :=
-  ∀ le : Int → Int → Bool,
+  ∀ le : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid le) →
   Predicate.reflexive le →
   Predicate.antisymmetric le →
   Predicate.transitive le →
@@ -633,7 +644,8 @@ def greatest.calls_greatest.nonempty : Prop :=
 
 /-- `greatest` terminates: some measure of its arguments gets smaller whenever it calls itself -/
 def greatest.terminates : Prop :=
-  ∀ le : Int → Int → Bool,
+  ∀ le : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid le) →
   Predicate.reflexive le →
   Predicate.antisymmetric le →
   Predicate.transitive le →
@@ -648,25 +660,26 @@ def greatest.terminates : Prop :=
   measure rest < measure xs
 
 /-- What `best` returns, as a function. -/
-noncomputable abbrev best.Value {T : Type} [Nonempty T] (f : T → T → Bool) (xs : List T) : T :=
-  Leafel.value (Demo.best (fun x'1 x'2 => pure (f x'1 x'2)) xs)
+noncomputable abbrev best.Value {T : Type} [Nonempty T] (f : Leafel.Fn2 T T Bool) (xs : List T) : T :=
+  Leafel.value (Demo.best f xs)
 
 /-- `best` returns a result, and the result satisfies its contract. -/
 def best.Correct : Prop :=
   ∀ (T : Type) [Nonempty T] [Leafel.Valid T],
-  ∀ f : T → T → Bool,
+  ∀ f : Leafel.Fn2 T T Bool,
   ∀ xs : List T,
+  Leafel.valid f →
   Leafel.valid xs →
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
-  ∀ f' : T → T → Leafel.Run Bool, (∀ x'1 : T, Leafel.valid x'1 → ∀ x'2 : T, Leafel.valid x'2 → f' x'1 x'2 = pure (f x'1 x'2)) →
-  Leafel.ReturnsBoth (Demo.best f' xs) (Demo.best (fun x'1 x'2 => pure (f x'1 x'2)) xs) fun result => Leafel.valid result ∧ result ∈ xs ∧ (∀ x ∈ xs, f x result = true)
+  ∃ result, Demo.best f xs = pure result ∧ Leafel.valid result ∧ result ∈ xs ∧ (∀ x ∈ xs, f x result = true)
 
 /-- `best` omits the case `[]`, so it must be impossible -/
 def best.omits.nil : Prop :=
   ∀ (T : Type) [Nonempty T] [Leafel.Valid T],
-  ∀ f : T → T → Bool,
+  ∀ f : Leafel.Fn2 T T Bool,
   ∀ xs : List T,
+  Leafel.valid f →
   Leafel.valid xs →
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
@@ -676,8 +689,9 @@ def best.omits.nil : Prop :=
 /-- `best` ensures `member: result ∈ xs` -/
 def best.member : Prop :=
   ∀ (T : Type) [Nonempty T] [Leafel.Valid T],
-  ∀ f : T → T → Bool,
+  ∀ f : Leafel.Fn2 T T Bool,
   ∀ xs : List T,
+  Leafel.valid f →
   Leafel.valid xs →
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
@@ -720,8 +734,9 @@ def best.member : Prop :=
 /-- `best` ensures `upper_bound: ∀ x ∈ xs, f x result` -/
 def best.upper_bound : Prop :=
   ∀ (T : Type) [Nonempty T] [Leafel.Valid T],
-  ∀ f : T → T → Bool,
+  ∀ f : Leafel.Fn2 T T Bool,
   ∀ xs : List T,
+  Leafel.valid f →
   Leafel.valid xs →
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
@@ -764,8 +779,9 @@ def best.upper_bound : Prop :=
 /-- `best` calls `best`, which requires `order: transitive f ∧ total f` -/
 def best.calls_best.order : Prop :=
   ∀ (T : Type) [Nonempty T] [Leafel.Valid T],
-  ∀ f : T → T → Bool,
+  ∀ f : Leafel.Fn2 T T Bool,
   ∀ xs : List T,
+  Leafel.valid f →
   Leafel.valid xs →
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
@@ -780,8 +796,9 @@ def best.calls_best.order : Prop :=
 /-- `best` calls `best`, which requires `nonempty: xs ≠ []` -/
 def best.calls_best.nonempty : Prop :=
   ∀ (T : Type) [Nonempty T] [Leafel.Valid T],
-  ∀ f : T → T → Bool,
+  ∀ f : Leafel.Fn2 T T Bool,
   ∀ xs : List T,
+  Leafel.valid f →
   Leafel.valid xs →
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
@@ -796,9 +813,10 @@ def best.calls_best.nonempty : Prop :=
 /-- `best` terminates: some measure of its arguments gets smaller whenever it calls itself -/
 def best.terminates : Prop :=
   ∀ (T : Type) [Nonempty T] [Leafel.Valid T],
-  ∃ measure : (T → T → Bool) → List T → Nat,
-  ∀ f : T → T → Bool,
+  ∃ measure : Leafel.Fn2 T T Bool → List T → Nat,
+  ∀ f : Leafel.Fn2 T T Bool,
   ∀ xs : List T,
+  Leafel.valid f →
   Leafel.valid xs →
   Predicate.transitive f ∧ Predicate.total f →
   xs ≠ [] →
@@ -826,18 +844,20 @@ def ge.meaning : Prop :=
 
 /-- The code of `ge` satisfies its laws. -/
 def ge.Lawful : Prop :=
-  Predicate.transitive Demo.ge.Value ∧ Predicate.total Demo.ge.Value
+  Predicate.transitive (Leafel.Fn2.mk Demo.ge) ∧ Predicate.total (Leafel.Fn2.mk Demo.ge)
 
 /-- `ge` satisfies `transitive: transitive ge` -/
 def ge.transitive : Prop :=
-  ∀ ge : Int → Int → Bool,
+  ∀ ge : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid ge) →
   (∀ a b : Int, ge a b = decide (a ≥ b)) →
   (∀ a b : Int, (ge a b = true ↔ a ≥ b)) →
   Predicate.transitive ge
 
 /-- `ge` satisfies `total: total ge` -/
 def ge.total : Prop :=
-  ∀ ge : Int → Int → Bool,
+  ∀ ge : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid ge) →
   (∀ a b : Int, ge a b = decide (a ≥ b)) →
   (∀ a b : Int, (ge a b = true ↔ a ≥ b)) →
   Predicate.total ge
@@ -854,7 +874,8 @@ def smallest.Correct : Prop :=
 
 /-- `smallest` calls `best`, which requires `order: transitive f ∧ total f` -/
 def smallest.calls_best.order : Prop :=
-  ∀ ge : Int → Int → Bool,
+  ∀ ge : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid ge) →
   (∀ a b : Int, (ge a b = true ↔ a ≥ b)) →
   Predicate.transitive ge →
   Predicate.total ge →
@@ -864,7 +885,8 @@ def smallest.calls_best.order : Prop :=
 
 /-- `smallest` calls `best`, which requires `nonempty: xs ≠ []` -/
 def smallest.calls_best.nonempty : Prop :=
-  ∀ ge : Int → Int → Bool,
+  ∀ ge : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid ge) →
   (∀ a b : Int, (ge a b = true ↔ a ≥ b)) →
   Predicate.transitive ge →
   Predicate.total ge →
@@ -874,7 +896,8 @@ def smallest.calls_best.nonempty : Prop :=
 
 /-- `smallest` ensures `lower_bound: ∀ x ∈ xs, result ≤ x` -/
 def smallest.lower_bound : Prop :=
-  ∀ ge : Int → Int → Bool,
+  ∀ ge : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid ge) →
   (∀ a b : Int, (ge a b = true ↔ a ≥ b)) →
   Predicate.transitive ge →
   Predicate.total ge →
@@ -891,11 +914,12 @@ def smallest.Lawful : Prop :=
 
 /-- `smallest` satisfies `single: ∀ x : Int, smallest [x] = x` -/
 def smallest.single : Prop :=
-  ∀ best : {T : Type} → [Nonempty T] → (T → T → Bool) → List T → T,
-  (∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : T → T → Bool, ∀ xs : List T, Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Leafel.valid (best f xs)) →
-  (∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : T → T → Bool, ∀ xs : List T, Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → best f xs ∈ xs) →
-  (∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : T → T → Bool, ∀ xs : List T, Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → ∀ x ∈ xs, f x (best f xs) = true) →
-  ∀ ge : Int → Int → Bool,
+  ∀ best : {T : Type} → [Nonempty T] → Leafel.Fn2 T T Bool → List T → T,
+  (∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : Leafel.Fn2 T T Bool, ∀ xs : List T, Leafel.valid f → Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Leafel.valid (best f xs)) →
+  (∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : Leafel.Fn2 T T Bool, ∀ xs : List T, Leafel.valid f → Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → best f xs ∈ xs) →
+  (∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : Leafel.Fn2 T T Bool, ∀ xs : List T, Leafel.valid f → Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → ∀ x ∈ xs, f x (best f xs) = true) →
+  ∀ ge : Leafel.Fn2 Int Int Bool,
+  (Leafel.valid ge) →
   (∀ a b : Int, (ge a b = true ↔ a ≥ b)) →
   Predicate.transitive ge →
   Predicate.total ge →
@@ -986,14 +1010,16 @@ def wider.Lawful : Prop :=
 
 /-- `wider` satisfies `transitive: transitive wider` -/
 def wider.transitive : Prop :=
-  ∀ wider : Range → Range → Bool,
+  ∀ wider : Leafel.Fn2 Range Range Bool,
+  (Leafel.valid wider) →
   (∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → wider a b = decide (a.high - a.low ≤ b.high - b.low)) →
   (∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → (wider a b = true ↔ a.high - a.low ≤ b.high - b.low)) →
   ∀ x : Range, x.low ≤ x.high → (∀ y : Range, y.low ≤ y.high → (∀ z : Range, z.low ≤ z.high → wider x y = true ∧ wider y z = true → wider x z = true))
 
 /-- `wider` satisfies `total: total wider` -/
 def wider.total : Prop :=
-  ∀ wider : Range → Range → Bool,
+  ∀ wider : Leafel.Fn2 Range Range Bool,
+  (Leafel.valid wider) →
   (∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → wider a b = decide (a.high - a.low ≤ b.high - b.low)) →
   (∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → (wider a b = true ↔ a.high - a.low ≤ b.high - b.low)) →
   ∀ x : Range, x.low ≤ x.high → (∀ y : Range, y.low ≤ y.high → wider x y = true ∨ wider y x = true)
@@ -1011,7 +1037,8 @@ def widest.Correct : Prop :=
 
 /-- `widest` calls `best`, which requires `order: transitive f ∧ total f` -/
 def widest.calls_best.order : Prop :=
-  ∀ wider : Range → Range → Bool,
+  ∀ wider : Leafel.Fn2 Range Range Bool,
+  (Leafel.valid wider) →
   (∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → (wider a b = true ↔ a.high - a.low ≤ b.high - b.low)) →
   (∀ x : Range, x.low ≤ x.high → (∀ y : Range, y.low ≤ y.high → (∀ z : Range, z.low ≤ z.high → wider x y = true ∧ wider y z = true → wider x z = true))) →
   (∀ x : Range, x.low ≤ x.high → (∀ y : Range, y.low ≤ y.high → wider x y = true ∨ wider y x = true)) →
@@ -1022,7 +1049,8 @@ def widest.calls_best.order : Prop :=
 
 /-- `widest` calls `best`, which requires `nonempty: xs ≠ []` -/
 def widest.calls_best.nonempty : Prop :=
-  ∀ wider : Range → Range → Bool,
+  ∀ wider : Leafel.Fn2 Range Range Bool,
+  (Leafel.valid wider) →
   (∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → (wider a b = true ↔ a.high - a.low ≤ b.high - b.low)) →
   (∀ x : Range, x.low ≤ x.high → (∀ y : Range, y.low ≤ y.high → (∀ z : Range, z.low ≤ z.high → wider x y = true ∧ wider y z = true → wider x z = true))) →
   (∀ x : Range, x.low ≤ x.high → (∀ y : Range, y.low ≤ y.high → wider x y = true ∨ wider y x = true)) →
@@ -1033,7 +1061,8 @@ def widest.calls_best.nonempty : Prop :=
 
 /-- `widest` ensures `member: result ∈ rs` -/
 def widest.member : Prop :=
-  ∀ wider : Range → Range → Bool,
+  ∀ wider : Leafel.Fn2 Range Range Bool,
+  (Leafel.valid wider) →
   (∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → (wider a b = true ↔ a.high - a.low ≤ b.high - b.low)) →
   (∀ x : Range, x.low ≤ x.high → (∀ y : Range, y.low ≤ y.high → (∀ z : Range, z.low ≤ z.high → wider x y = true ∧ wider y z = true → wider x z = true))) →
   (∀ x : Range, x.low ≤ x.high → (∀ y : Range, y.low ≤ y.high → wider x y = true ∨ wider y x = true)) →
@@ -1048,7 +1077,8 @@ def widest.member : Prop :=
 
 /-- `widest` ensures `widest: ∀ r ∈ rs, r.high - r.low ≤ result.high - result.low` -/
 def widest.widest : Prop :=
-  ∀ wider : Range → Range → Bool,
+  ∀ wider : Leafel.Fn2 Range Range Bool,
+  (Leafel.valid wider) →
   (∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → (wider a b = true ↔ a.high - a.low ≤ b.high - b.low)) →
   (∀ x : Range, x.low ≤ x.high → (∀ y : Range, y.low ≤ y.high → (∀ z : Range, z.low ≤ z.high → wider x y = true ∧ wider y z = true → wider x z = true))) →
   (∀ x : Range, x.low ≤ x.high → (∀ y : Range, y.low ≤ y.high → wider x y = true ∨ wider y x = true)) →
@@ -1067,11 +1097,12 @@ def widest.Lawful : Prop :=
 
 /-- `widest` satisfies `single: ∀ r : Range, widest [r] = r` -/
 def widest.single : Prop :=
-  ∀ best : {T : Type} → [Nonempty T] → (T → T → Bool) → List T → T,
-  (∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : T → T → Bool, ∀ xs : List T, Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Leafel.valid (best f xs)) →
-  (∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : T → T → Bool, ∀ xs : List T, Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → best f xs ∈ xs) →
-  (∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : T → T → Bool, ∀ xs : List T, Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → ∀ x ∈ xs, f x (best f xs) = true) →
-  ∀ wider : Range → Range → Bool,
+  ∀ best : {T : Type} → [Nonempty T] → Leafel.Fn2 T T Bool → List T → T,
+  (∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : Leafel.Fn2 T T Bool, ∀ xs : List T, Leafel.valid f → Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Leafel.valid (best f xs)) →
+  (∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : Leafel.Fn2 T T Bool, ∀ xs : List T, Leafel.valid f → Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → best f xs ∈ xs) →
+  (∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : Leafel.Fn2 T T Bool, ∀ xs : List T, Leafel.valid f → Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → ∀ x ∈ xs, f x (best f xs) = true) →
+  ∀ wider : Leafel.Fn2 Range Range Bool,
+  (Leafel.valid wider) →
   (∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → (wider a b = true ↔ a.high - a.low ≤ b.high - b.low)) →
   (∀ x : Range, x.low ≤ x.high → (∀ y : Range, y.low ≤ y.high → (∀ z : Range, z.low ≤ z.high → wider x y = true ∧ wider y z = true → wider x z = true))) →
   (∀ x : Range, x.low ≤ x.high → (∀ y : Range, y.low ≤ y.high → wider x y = true ∨ wider y x = true)) →
@@ -1237,13 +1268,13 @@ def half.Correct : Prop :=
 
 /-- The code of `half` satisfies its laws. -/
 def half.Lawful : Prop :=
-  Bridge.monotone Demo.half.Value (fun (x'1 : Int) => x'1 ≥ 0)
+  Bridge.monotone (⇑(Leafel.Fn1.mk Demo.half)) (fun (x'1 : Int) => x'1 ≥ 0)
 
 /-- `half` satisfies `monotone: monotone half` -/
 def half.monotone : Prop :=
-  ∀ half : Int → Int,
+  ∀ half : Leafel.Fn1 Int Int,
   (∀ x : Int, x ≥ 0 → half x = x / 2) →
-  Bridge.monotone half (fun (x'1 : Int) => x'1 ≥ 0)
+  Bridge.monotone (⇑half) (fun (x'1 : Int) => x'1 ≥ 0)
 
 /-- What `size` returns, as a function. -/
 noncomputable abbrev size.Value (x : Int) : Int :=

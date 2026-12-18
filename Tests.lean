@@ -273,8 +273,6 @@ def main : IO UInt32 := do
       f.expect s!"status of {m}: {name}" (if wrong.contains name then "✗" else "✓") (if ok then "✓" else "✗")
     for name in wrong do
       unless here.any (·.2.1 == name) do f.expect s!"status of {m}: {name}" "reported" "missing"
-  -- A law that sees a body that passes a routine that takes records relies on what it computes.
-  f.expectPart "computes" "theorem bundled.computes" (← IO.FS.readFile s!"{odd}/Generated/Records/Soundness.lean")
 
   f.expectPart "callee's body" "✗ lawless (0/1 theorems)" status
   f.expectPart "calls in contracts" "✗ careful (2/3 theorems)" status

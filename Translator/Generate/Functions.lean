@@ -43,20 +43,14 @@ def Signature.app (sig : Signature) : Pure :=
 /-- Names for the arguments of a function of type `t`: `x'1`, `x'2`, ... -/
 def argNames (t : Ty) : List String := (List.range t.uncurry.1.length).map fun i => s!"x'{i + 1}"
 
-/-- The pure version of the function `f` of type `t`, as code sees it. -/
-def pureVersion (f : String) (t : Ty) : String :=
-  let ys := argNames t
-  s!"(fun {" ".intercalate ys} => pure ({applied f ys}))"
-
-/-- The code of a routine, applied to its parameters. In theorems a function is an ordinary
-one, so the code is given a version of it that always returns. -/
+/-- The code of a routine, applied to its parameters. -/
 def Signature.run (gen : Gen) (sig : Signature) : String :=
-  applied s!"{gen.module}.{sig.name}" <| sig.params.map fun (x, t) =>
-    if t matches .fn .. then pureVersion x t else x
+  applied s!"{gen.module}.{sig.name}" (sig.params.map (·.1))
 
 /-- In the theorems, a routine is a variable named after its routine. Here it is the
-function that the code computes. -/
-def Pure.real (gen : Gen) (p : Pure) : Pure := p.renameRoutines fun f => s!"{gen.module}.{f}.Value"
+function that the code computes, or, where it is a value, its code. -/
+def Pure.real (gen : Gen) (p : Pure) : Pure :=
+  p.renameRoutines (fun f => s!"{gen.module}.{f}.Value") fun f t => fnValue s!"{gen.module}.{f}" t
 
 /-- `∀ params, valid → requires → p`, on one line. -/
 def Signature.always (gen : Gen) (sig : Signature) (p : Pure → String) (which : Pure → Pure := id) : String :=
@@ -83,10 +77,6 @@ def Core.callees (c : Core) : List String :=
 def CheckedRoutine.callees (r : CheckedRoutine) : List String :=
   r.body.callees.eraseDups.filter (· != r.sig.name)
 
-/-- Does the body pass a routine that isn't the same as a pure function? -/
-def CheckedRoutine.passesImpure (gen : Gen) (r : CheckedRoutine) : Bool :=
-  r.body.passed.any fun g => !(gen.routine g).sig.passedPure gen.records
-
 /-- A routine that a theorem treats as a function. -/
 structure Subject where
   routine : CheckedRoutine
@@ -94,10 +84,6 @@ structure Subject where
   open_ : Bool
   /-- Are its laws known? -/
   lawful : Bool
-  /-- Is it an argument of another routine, in a body that is known? -/
-  passed : Bool
-  /-- Is its body known, and does that follow only from a proof of what it computes? -/
-  computes : Bool := false
 
 def Spec.functions (s : Spec) : List String := s.prop.routines ++ s.duties.flatMap (·.prop.routines)
 
@@ -117,8 +103,8 @@ def subjects (gen : Gen) (self : String) (known opened : List String) : List Sub
     let lawful := r.sig.name != self && !r.laws.isEmpty
     (wanted ++ r.sig.functions gen ++ (if lawful then r.laws.flatMap (·.functions) else []) ++
       (if open_ then r.body.callees else []), 
-      { routine := r, open_, lawful, passed := false, computes := open_ && r.passesImpure gen } :: out)
-  ss.map fun s => { s with passed := ss.any fun o => o.open_ && o.routine.body.passed.contains s.routine.sig.name }
+      { routine := r, open_, lawful } :: out)
+  ss
 
 /-- The functions in the theorems for a routine's contract. Other routines that it calls
 don't have to be functions: their contracts say all there is to know. -/
@@ -139,21 +125,29 @@ def Spec.paths (law : Spec) : List (Path × Pure) :=
     else out ++ [({ pos := d.pos, note := s!"the call to `{d.routine}`", premises := [], goal := d.prop.prop : Path }, d.prop)]
   duties ++ [({ pos := law.pos, note := "the law", premises := [], goal := law.prop.prop }, law.prop)]
 
+/-- Is the routine a value somewhere, so that theorems know it as one? -/
+def Gen.valuedRoutine (gen : Gen) (sig : Signature) : Bool := gen.valued.contains sig.name
+
+/-- Is the routine, as a value, valid: does it return a valid result for any valid arguments?
+Only if it has no `requires`. -/
+def Gen.validValue (gen : Gen) (sig : Signature) : Bool := gen.valuedRoutine sig && sig.requires.isEmpty
+
+/-- That the routine, as a value, is valid. A generic one is valid at every type, said so
+that `grind` uses it only where the routine is: from `∀ T, Leafel.valid (f (T := T))`, it
+would make `f` at every type it knows, and `f` brings types of its own. -/
+private def Signature.validValue (sig : Signature) : String :=
+  let at_ := applied sig.name (sig.typeNames.map fun x => s!"({x} := {x})")
+  if sig.typeNames.isEmpty then s!"Leafel.valid {at_}"
+  else s!"∀ {typeBinder sig.typeNames}, ∀ g'v, g'v = {at_} → Leafel.valid g'v"
+
 /-- A function, and what is known about it, as premises of a theorem. -/
 def Subject.known (gen : Gen) (s : Subject) : List Known :=
   let sig := s.routine.sig
   let always (p : String) := s!"({sig.always gen fun _ => p})"
-  let facts := (if s.open_ then [always s.routine.equation] else []) ++ (sig.ensured gen).map (always ·.prop) ++
+  let facts := (if gen.validValue sig then [s!"({sig.validValue})"] else []) ++
+    (if s.open_ then [always s.routine.equation] else []) ++ (sig.ensured gen).map (always ·.prop) ++
     if s.lawful then s.routine.laws.flatMap fun law => law.paths.map fun (_, p) => p.prop 26 else []
-  .fn sig.name sig.typeNames sig.ty :: facts.map (.fact "")
-
-/-- A fact about a call to a routine, where `fact` is about the same call with the real
-functions as arguments instead of routines. `p'f` says that those are the same. -/
-private def callFact (namespace_ fact : String) (args : List Pure) : String :=
-  if !args.any (· matches .routine ..) then fact else
-  let same := args.foldl (init := "rfl") fun h a =>
-    s!"(congr {h} {if let .routine f _ := a then s!"p'{f}" else "rfl"})"
-  s!"(Leafel.{namespace_}.of_eq {same} {fact})"
+  .fn sig.name sig.typeNames sig.ty (gen.valuedRoutine sig) :: facts.map (.fact "")
 
 /-- Steps that prove `Yields c (c.value σ)`, following the shape of the code. -/
 private partial def Core.yields (gen : Gen) (σ : List (String × Pure)) : Core → Array String
@@ -161,8 +155,8 @@ private partial def Core.yields (gen : Gen) (σ : List (String × Pure)) : Core 
   | .omitted .. => #["exact Leafel.Yields.omitted"]
   | .call _ x f args k =>
     let call := match f with
-      | .routine _ => callFact "Yields" "Leafel.Yields.value" args
-      | .param .. => "Leafel.Yields.ret"
+      | .routine _ => "Leafel.Yields.value"
+      | .param .. => "Leafel.Yields.value"
       | .div => "Leafel.Yields.div"
       | .mod => "Leafel.Yields.mod"
     if k.returns x then #[s!"exact {call}"]
@@ -180,74 +174,31 @@ private partial def Core.yields (gen : Gen) (σ : List (String × Pure)) : Core 
 
 /-! ## Functions as arguments
 
-The code of a routine that takes functions is given functions that may fail, while its
-theorems are about pure ones. Its statement of correctness is about any functions that agree
-with the pure ones on valid arguments: whichever it is given, it computes what its pure
-version computes. So a routine that is only correct for valid arguments, such as one that
-takes a record, can be an argument too. -/
-
-/-- Does the routine take functions? -/
-def Signature.higherOrder (sig : Signature) : Bool := sig.params.any (·.2 matches .fn ..)
-
-/-- The parameters that are functions. -/
-def Signature.functionParams (sig : Signature) : List (String × Ty) :=
-  sig.params.filter (·.2 matches .fn ..)
-
-/-- The parameters of a function of type `t`, named, and whether the function that is given
-for it has to agree with the pure one there: where the argument is valid, if it can be invalid. -/
-def agreeOn (gen : Gen) (t : Ty) : List (String × Ty × Option Pure) :=
-  (argNames t).zip t.uncurry.1 |>.map fun (x, p) => (x, p, p.validity gen.records (.var x p))
-
-/-- `f'`, which the code of a routine is given for its parameter `f` of type `t`, agrees
-with `f` on valid arguments. -/
-def agreement (gen : Gen) (f : String) (t : Ty) : String :=
-  let xs := agreeOn gen t
-  let pre := xs.map fun (x, p, v) =>
-    s!"∀ {x} : {p.lean}," ++ (match v with | some v => s!" {(v.real gen).prop 26} →" | none => "")
-  " ".intercalate (pre ++ [s!"{applied s!"{f}'" (xs.map (·.1))} = pure ({applied f (xs.map (·.1))})"])
-
-/-- The code of a routine, given functions for its parameters that may fail. -/
-private def Signature.runWith (gen : Gen) (sig : Signature) : String :=
-  applied s!"{gen.module}.{sig.name}" (sig.params.map fun (x, t) => if t matches .fn .. then s!"{x}'" else x)
+A function that is an argument is a value, `Leafel.Fn1`, `Leafel.Fn2`, ...: its code. Code
+and theorems see the same value, and a routine that takes functions is correct for any valid
+ones, which return valid results for valid arguments. A routine is valid as a value if it has
+no `requires`; a routine that takes records, which is correct only for valid ones, is too. -/
 
 /-- What a statement of correctness says of a routine's code. -/
 def Signature.returns (gen : Gen) (sig : Signature) (post : String) : String :=
-  if sig.higherOrder then s!"Leafel.ReturnsBoth ({sig.runWith gen}) ({sig.run gen}) fun result => {post}"
-  else s!"Leafel.Returns ({sig.run gen}) fun result => {post}"
+  s!"Leafel.Returns ({sig.run gen}) fun result => {post}"
 
-/-- For the routine `g`, passed where a function of type `gty` is wanted: its signature, the
-types its type parameters stand for, and proofs that its arguments are valid, where they can
-be invalid. `proofs` has those that are known, by argument; the rest are trivial. -/
-def Gen.passed (gen : Gen) (g : String) (gty : Ty) (proofs : List (Nat × String)) :
-    Signature × List String × List String :=
+/-- A proof that the routine `g`, as a value of type `gty`, is valid: given valid arguments,
+its code returns a valid result. That is what `c'g` says, which `correct` names, at the
+types that its type parameters stand for in `gty`. -/
+def Gen.valueValidity (gen : Gen) (g : String) (gty : Ty) (correct : String := s!"c'{g}") : String :=
   let gsig := (gen.routine g).sig
   let τ := (gsig.ty.unify [] gty).getD []
   let types := gsig.typeNames.map fun x => paren true ((τ.lookup x).getD (.var x)).lean
-  let ips := gty.uncurry.1
+  let xs := argNames gty
   let valid := gsig.params.zipIdx.filterMap fun ((_, t), i) =>
-    if gen.canBeInvalid t then some ((proofs.lookup i).getD (trivialProof gen (ips.getD i .int))) else none
-  (gsig, types, valid)
-
-/-- The function to give for a parameter of type `declared` of the routine called, in place of
-`a`, and the proof that it agrees with the pure one. With `pure_`, a parameter of the caller
-is given as its pure version. -/
-def functionArg (gen : Gen) (declared : Ty) (a : Pure) (pure_ : Bool) : String × String :=
-  let theirs := agreeOn gen declared
-  let ws := theirs.zipIdx.filterMap fun ((_, _, v), i) => v.map fun _ => (i, s!"w'{i + 1}")
-  let binders := theirs.zipIdx.flatMap fun ((x, _, _), i) => x :: (ws.lookup i).toList
-  let proof (body : String) := s!"(fun {" ".intercalate binders} => {body})"
-  -- A proof that argument `i`, of type `t`, is valid.
-  let validArg (i : Nat) (t : Ty) := (ws.lookup i).getD (trivialProof gen t)
-  match a with
-  | .var f ft =>
-    if pure_ then (pureVersion f ft, proof "rfl") else
-    let ours := agreeOn gen ft
-    (s!"{f}'", proof (applied s!"a'{f}" (ours.zipIdx.flatMap fun ((x, t, v), i) =>
-      x :: if v.isSome then [validArg i t] else [])))
-  | .routine g gty =>
-    let (_, types, valid) := gen.passed g gty ws
-    (s!"{gen.module}.{g}", proof s!"({applied s!"e'{g}" (types ++ theirs.map (·.1) ++ valid)}).1")
-  | _ => ("_", "(by assumption)")
+    if gen.canBeInvalid t then some s!"w'{i + 1}" else none
+  let result := gty.uncurry.2
+  let resultValid :=
+    if !gen.canBeInvalid gsig.result then trivialProof gen result
+    else if gsig.ensures.isEmpty then "q" else "q.1"
+  let binders := xs.zipIdx.flatMap fun (x, i) => [x, s!"w'{i + 1}"]
+  s!"(Leafel.Fn{xs.length}.valid_of fun {" ".intercalate binders} => Leafel.Returns.mono ({applied correct (types ++ xs ++ valid)}) fun _ q => {resultValid})"
 
 /-- What a fact about all calls to the function is about, after its types: its parameters, that
 they are valid, and its `requires`. -/
@@ -265,23 +216,18 @@ def Subject.binders (gen : Gen) (s : Subject) : List String :=
 def Subject.given (gen : Gen) (s : Subject) : List String :=
   s.routine.sig.typeNames ++ s.callParts gen
 
-/-- What `c'f` says of the function, or `k'f`. A routine that takes functions is given
-the pure ones. -/
+/-- What `c'f` says of the function. -/
 def Subject.result (gen : Gen) (s : Subject) (h : String) : String :=
-  let sig := s.routine.sig
-  let pure_ := sig.functionParams.flatMap fun (f, t) =>
-    let binders := (agreeOn gen t).flatMap fun (x, _, v) => x :: if v.isSome then ["_"] else []
-    [pureVersion f t, s!"(fun {" ".intercalate binders} => rfl)"]
-  let c := s!"({applied s!"{h}'{sig.name}" (s.given gen ++ pure_)})"
-  if sig.higherOrder then s!"(Leafel.ReturnsBoth.snd {c})" else c
+  s!"({applied s!"{h}'{s.routine.sig.name}" (s.given gen)})"
 
 /-- `c'f` applied, given what a fact about all calls to it is about. -/
 def Subject.returns (gen : Gen) (s : Subject) : String :=
   s!"have h' := Leafel.Yields.value.returns {s.result gen "c"}; h'"
 
 /-- Steps that establish `Subject.known` for the real function: `e'f` says that the code of
-`f` computes it and meets its contract, `b'f` that it does what the body says, and `l'f'1'1`
-and so on are the laws. This uses `c'f`, which says that `f` is correct, and `l'f`. -/
+`f` computes it and meets its contract, `v'f` that it is valid as a value, `b'f` that it
+does what the body says, and `l'f'1'1` and so on are the laws. This uses `c'f`, which says
+that `f` is correct, and `l'f`. -/
 def Subject.establish (gen : Gen) (s : Subject) : Array String :=
   let sig := s.routine.sig
   let f := sig.name
@@ -293,24 +239,18 @@ def Subject.establish (gen : Gen) (s : Subject) : Array String :=
   let laws := s.routine.laws.zipIdx 1 |>.map fun (law, i) =>
     tuple ((law.paths.zipIdx 1).map fun (_, j) => s!"l'{f}'{i}'{j}")
   let types := sig.typeNames
-  -- The routine at the types in scope.
-  let at_ (g : String) := applied g (types.map fun x => s!"({x} := {x})")
+  let valid := if !gen.validValue sig then #[] else
+    let proof := gen.valueValidity f (sig.ty.inst []) s!"c'{f}"
+    if types.isEmpty then
+      #[s!"have v'{f} : Leafel.valid {fnValue s!"{gen.module}.{f}" sig.ty} :=", s!"  {proof}"]
+    else
+      let at_ := s!"(Leafel.Fn{sig.params.length}.mk {paren true (applied s!"{gen.module}.{f}" (types.map fun x => s!"({x} := {x})"))})"
+      #[s!"have v'{f} : ∀ {typeBinder types}, ∀ g'v, g'v = {at_} → Leafel.valid g'v :=",
+        s!"  fun {" ".intercalate (typeIntros types)} _ e' => e' ▸ {proof}"]
   #[s!"have e'{f} : {returns} :=",
     -- Without the `have`, Lean might run the code to make the types match.
-    s!"  fun {" ".intercalate (s.binders gen)} => {s.returns gen}"] ++
-  -- Only a routine whose arguments are all valid is the same as a pure function.
-  (if !s.passed || !sig.passedPure gen.records then #[] else
-    let xs := " ".intercalate (paramNames sig)
-    let generic := if types.isEmpty then "" else s!"∀ {" ".intercalate (implicitTypes types)}, "
-    #[s!"have p'{f} : {generic}{at_ s!"{gen.module}.{f}"} = fun {xs} => pure ({at_ s!"{gen.module}.{f}.Value"} {xs}) := by",
-      -- Any meaning of validity will do, and with this one every value is valid.
-      let trivial := String.join (types.map fun x => s!"letI : Leafel.Valid {x} := Leafel.Valid.trivial {x}; ")
-      let valid := (sig.params.filter (gen.canBeInvalid ·.2)).map fun (_, t) => trivialProof gen t
-      s!"  {if types.isEmpty then "" else s!"{applied "intro" (types.flatMap ([·, "_"]))}; "}{trivial}funext {xs}; exact ({applied s!"e'{f}" (types ++ paramNames sig ++ valid)}).1"]) ++
-  (if !s.open_ then #[] else if s.computes then
-    #[s!"have b'{f} : {sig.always gen (which := real) fun app => s!"{(real app).term 51} = {value.term 51}"} :=",
-      s!"  fun {" ".intercalate (s.binders gen)} => Leafel.Returns.computes {s.result gen "k"} ({applied s!"e'{f}" (s.given gen)}).1"]
-  else
+    s!"  fun {" ".intercalate (s.binders gen)} => {s.returns gen}"] ++ valid ++
+  (if !s.open_ then #[] else
     let params := premises (types.map .type ++ sig.params.map fun (x, t) => .var x t)
     #[s!"have y'{f} : {" ".intercalate params} Leafel.Yields ({self}) {value.term 1024} := by",
       s!"  {applied "intro" (typeIntros types ++ paramNames sig)}",
@@ -324,7 +264,9 @@ def Subject.args (gen : Gen) (s : Subject) : List String :=
   let sig := s.routine.sig
   let f := sig.name
   let qs := ((sig.ensured gen).zipIdx 1).map fun (_, i) => s!"q'{i}"
-  s!"{gen.module}.{f}.Value" :: (if s.open_ then [s!"b'{f}"] else []) ++
+  let value := if gen.valuedRoutine sig then fnValue s!"{gen.module}.{f}" sig.ty else s!"{gen.module}.{f}.Value"
+  let valid := if gen.validValue sig then [s!"v'{f}"] else []
+  value :: valid ++ (if s.open_ then [s!"b'{f}"] else []) ++
   qs.map (fun q => s!"(fun {" ".intercalate (s.binders gen)} => have {tuple qs} := ({applied s!"e'{f}" (s.given gen)}).2; {q})") ++
   if s.lawful then (s.routine.laws.zipIdx 1).flatMap fun (law, i) =>
     (law.paths.zipIdx 1).map fun (_, j) => s!"l'{f}'{i}'{j}" else []
@@ -332,8 +274,7 @@ def Subject.args (gen : Gen) (s : Subject) : List String :=
 /-- What a soundness proof relies on: the name of each hypothesis, and what it says. -/
 def hypotheses (callees : List String) (ss : List Subject) : List (String × String) :=
   ((callees ++ ss.map (·.routine.sig.name)).eraseDups.map fun f => (s!"c'{f}", s!"{f}.Correct")) ++
-  (ss.filter (·.lawful)).map (fun s => (s!"l'{s.routine.sig.name}", s!"{s.routine.sig.name}.Lawful")) ++
-  (ss.filter (·.computes)).map fun s => (s!"k'{s.routine.sig.name}", s!"{s.routine.sig.name}.Computes")
+  (ss.filter (·.lawful)).map fun s => (s!"l'{s.routine.sig.name}", s!"{s.routine.sig.name}.Lawful")
 
 /-- The other routines that must be correct for `r` to be correct and obey its laws. -/
 def CheckedRoutine.reliesOn (gen : Gen) (r : CheckedRoutine) : List String :=

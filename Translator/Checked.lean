@@ -225,10 +225,19 @@ def Pure.calls (p : Pure) : Bool := !p.routines.isEmpty || !p.calledVars.isEmpty
 /-- Can `leafel eval` test this contract? A function it calls might fail, or never return. -/
 def Pure.testable (p : Pure) : Bool := p.decidable && !p.calls
 
-/-- Rename the routines. -/
-partial def Pure.renameRoutines (ρ : String → String) : Pure → Pure
-  | routine f t => routine (ρ f) t
-  | e => e.mapChildren (renameRoutines ρ)
+/-- Rename the routines: those that are called with `call`, and those that are values, such as
+arguments, with `value`, which is also told the type. -/
+partial def Pure.renameRoutines (call : String → String) (value : String → Ty → String := fun f _ => call f) :
+    Pure → Pure
+  | app (routine f t) r args pos => app (routine (call f) t) r (args.map (renameRoutines call value)) pos
+  | routine f t => routine (if t matches .fn .. then value f t else call f) t
+  | e => e.mapChildren (renameRoutines call value)
+
+/-- The routines that are values rather than called, such as arguments of other routines. -/
+partial def Pure.valueRoutines : Pure → List String
+  | app (routine _ _) _ args _ => args.flatMap valueRoutines
+  | routine f (.fn ..) => [f]
+  | e => e.children.flatMap valueRoutines
 
 /-- Replace variables, renaming bound variables that would capture. -/
 partial def Pure.subst (σ : List (String × Pure)) : Pure → Pure
@@ -367,6 +376,13 @@ def Ty.hasRecord : Ty → Bool
   | .bridged _ args => args.attach.any fun ⟨a, _⟩ => a.hasRecord
   | _ => false
 
+/-- Does a value of this type contain functions? -/
+def Ty.hasFn : Ty → Bool
+  | .fn .. => true
+  | .list t => t.hasFn
+  | .record _ args | .bridged _ args => args.attach.any fun ⟨a, _⟩ => a.hasFn
+  | _ => false
+
 mutual
 
 /-- The type, as the source writes it, or with `qualify` as Lean does: a type from Lean is
@@ -443,6 +459,21 @@ def Core.next : Core → List Core
 /-- Every step of the body, each before those that come after it. A traversal that collects
 something from each step can look at these one at a time. -/
 partial def Core.steps (c : Core) : List Core := c :: c.next.flatMap steps
+
+/-- The expressions in this step, not counting those in the steps after it. -/
+def Core.pures : Core → List Pure
+  | .ret _ p | .letIn _ p _ => [p]
+  | .call _ _ _ args _ | .make _ _ _ _ args _ => args
+  | .assert p _ => p.prop :: p.duties.map (·.prop)
+  | .ite c .. | .cases c .. => [c]
+  | .omitted .. | .join .. => []
+
+def Spec.pures (s : Spec) : List Pure := s.prop :: s.duties.map (·.prop)
+
+/-- The routines that are values somewhere in a routine: in its contract, its laws or its body. -/
+def CheckedRoutine.valueRoutines (r : CheckedRoutine) : List String :=
+  ((r.sig.requires ++ r.sig.ensures ++ r.laws).flatMap (·.pures) ++ r.body.steps.flatMap (·.pures)).flatMap
+    (·.valueRoutines)
 
 /-- The routines that are arguments of others. -/
 def Core.passed (c : Core) : List String :=

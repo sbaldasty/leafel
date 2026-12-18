@@ -4,11 +4,18 @@ import Translator.Validity
 
 namespace Leafel
 
+/-- The routines that are values somewhere in a module, rather than called. -/
+def valueRoutines (records : List CheckedRecord) (routines : List CheckedRoutine) : List String :=
+  (routines.flatMap (·.valueRoutines) ++
+    records.flatMap fun rd => rd.invariant.flatMap fun c => c.pures.flatMap (·.valueRoutines)).eraseDups
+
 /-- What the generator works from: the module, and everything declared in it. -/
 structure Gen where
   module : String
   records : List CheckedRecord
   routines : List CheckedRoutine
+  /-- The routines that are values somewhere, as arguments. Theorems know them as values. -/
+  valued : List String := valueRoutines records routines
 
 /-- The record named `r`. The checker has made sure that there is one. -/
 def Gen.record (gen : Gen) (r : String) : CheckedRecord :=
@@ -38,7 +45,35 @@ private def Op.prec : Op → Nat × Nat × Nat
   | .append => (65, 65, 66) | .cons => (67, 68, 67)
   | .add | .sub => (65, 65, 66) | .mul | .div | .mod => (70, 70, 71)
 
-def Ty.lean (t : Ty) : String := t.show (qualify := true)
+mutual
+
+/-- The type, as Lean writes it. A function is a value, `Leafel.Fn1`, `Leafel.Fn2`, ... -/
+partial def Ty.lean (t : Ty) : String :=
+  match t with
+  | .fn .. =>
+    let (params, result) := t.uncurry
+    " ".intercalate (s!"Leafel.Fn{params.length}" :: (params ++ [result]).map (·.leanArg))
+  | .list t => s!"List {t.leanArg}"
+  | .record x args => " ".intercalate (x :: args.map (·.leanArg))
+  | .bridged x args => " ".intercalate (s!"Bridge.{x}" :: args.map (·.leanArg))
+  | t => t.show
+
+/-- As the argument of a type. -/
+partial def Ty.leanArg (t : Ty) : String :=
+  match t with
+  | .list _ | .record _ (_ :: _) | .bridged _ (_ :: _) | .fn .. => s!"({t.lean})"
+  | t => t.lean
+
+end
+
+/-- The routine `g`, of type `t`, as a value. -/
+def fnValue (g : String) (t : Ty) : String := s!"(Leafel.Fn{t.uncurry.1.length}.mk {g})"
+
+/-- The type of a routine as a function: the arrows between its parameters are Lean's, and
+functions among them are values. -/
+def Ty.signatureLean (t : Ty) : String :=
+  let (params, result) := t.uncurry
+  " → ".intercalate ((params ++ [result]).map (·.lean))
 
 /-! ## Text
 
@@ -113,13 +148,18 @@ partial def Pure.term (prec : Nat := 0) (e : Pure) : String :=
   | .not _ | .quant .. | .holds .. | .forallTypes .. | .valid _ | .bridged _ _ none =>
     paren (prec > 1023) s!"decide ({e.prop})"
   -- Something from Lean has a namespace of its own, as predicates do.
-  | .bridged f args (some _) => paren (prec > 1023) (" ".intercalate (s!"Bridge.{f}" :: args.map (·.typed 1024)))
+  | .bridged f args (some _) => paren (prec > 1023) (" ".intercalate (s!"Bridge.{f}" :: args.map (·.bridgedArg)))
   | .lam xs body => s!"(fun {binders xs} => {body.prop})"
   | .make r ts es =>
     let made := " ".intercalate (s!"{r}.mk" :: es.map (·.term 1024))
     -- Lean can't always tell the type parameters from the fields, as with `1` or `[]`.
     if ts.isEmpty then paren (prec > 1023) made else s!"({made} : {(Ty.record r ts).lean})"
   | .field a _ f _ => s!"{a.term 1024}.{f}"
+
+/-- Print an argument of something from Lean. Lean takes a function as a function, not as a
+value; its domain, a `lam`, already is one. -/
+partial def Pure.bridgedArg (e : Pure) : String :=
+  if e.ty matches .fn .. && !(e matches .lam ..) then s!"(⇑{e.term 1024})" else e.typed 1024
 
 /-- Print a value where Lean can't tell its type from the context. -/
 partial def Pure.typed (prec : Nat) (e : Pure) : String :=
@@ -132,7 +172,7 @@ partial def Pure.prop (prec : Nat := 0) (e : Pure) : String :=
   | .not a => paren (prec > 1023) s!"¬{a.prop 1024}"
   -- Predicates have a namespace of their own, because a law may share a predicate's name.
   | .holds p args => paren (prec > 1023) (" ".intercalate (s!"Predicate.{p}" :: args.map (·.typed 1024)))
-  | .bridged f args none => paren (prec > 1023) (" ".intercalate (s!"Bridge.{f}" :: args.map (·.typed 1024)))
+  | .bridged f args none => paren (prec > 1023) (" ".intercalate (s!"Bridge.{f}" :: args.map (·.bridgedArg)))
   | .forallTypes xs body => paren (prec > 0) s!"∀ {typeBinder xs}, {body.prop}"
   | .valid a => paren (prec > 1023) s!"Leafel.valid {a.term 1024}"
   | .quant all x over body =>

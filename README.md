@@ -152,7 +152,10 @@ end of `examples/demo/Proofs/Demo.lean`.
 - Parameters of routines may be functions too, written `f : Int → Int → Bool`. The argument
   is the name of a routine without a `requires`, or of another such parameter. All that is
   known about `f` is what `requires` says, and that it returns whenever its arguments are
-  valid. `f` can't take functions itself, and a routine can't pass itself along.
+  valid. `f` can't take functions itself, and a routine can't pass itself along. In Lean a
+  function is a value, `Leafel.Fn2 Int Int Bool`: its code. Theorems apply it as a function,
+  `f x y`, which is what its code returns, and `Leafel.valid f` says that it returns a valid
+  result for valid arguments.
 - Routines and predicates may have type parameters, declared as in `{T U}`. Calls don't
   mention them: the arguments settle what they stand for, which can be any type except a
   function's. The theorems are proved once, for every type that has a value (`Nonempty`
@@ -198,10 +201,6 @@ end of `examples/demo/Proofs/Demo.lean`.
 - A routine that takes a record can be the argument of another, as in `best wider rs`
   for `wider (a b : Range) : Bool`: whatever calls it is given valid ranges. A law about
   it, such as `transitive wider`, is about valid ranges only.
-- A law can name a routine whose body passes such a routine along, as
-  `∀ r : Range, widest [r] = r` does for `widest`, whose body is `best wider rs`. The code
-  computes what that body says only where the call to `best` is allowed, so `Lawful` relies
-  on the theorems that say it is, such as `Demo.widest.calls_best.order`.
 - `predicate sorted (xs : List Int) from Lean` and `function gcdOf (a b : Int) : Int from Lean`
   declare a predicate and a function that `Bridge/Demo.lean` defines, in the namespace
   `Demo.Bridge`. Contracts, laws, invariants and predicates can use them, but code can't:
@@ -213,7 +212,8 @@ end of `examples/demo/Proofs/Demo.lean`.
 - Leafel trusts the declared type, and Lean checks that the definition has it when it builds
   `Theorems.lean`. In Lean, each parameter that is a function is followed by its domain:
   the arguments that are valid and meet its `requires`. For `monotone half`, where `half`
-  requires `x ≥ 0`, the theorem says `Bridge.monotone half (fun (x'1 : Int) => x'1 ≥ 0)`, so
+  requires `x ≥ 0`, the theorem says `Bridge.monotone (⇑half) (fun (x'1 : Int) => x'1 ≥ 0)`,
+  where `⇑half` is `half` as a function of Lean's, so
   the definition can say what holds where `half` is defined:
   `abbrev monotone (f : Int → Int) (dom : Int → Prop) : Prop := ∀ a b, dom a → dom b → a ≤ b → f a ≤ f b`.
   An `abbrev` lets `leafel_auto` see through the definition, and a `def` leaves that to you.
@@ -279,9 +279,8 @@ for `∧`. `npm test` in `editors/vscode` tests the plugin in a VSCode without a
    if `requires` holds and the arguments are valid, the code in `Code.lean` returns a
    valid result satisfying `ensures`. For a generic routine that holds whatever valid
    means for each type parameter, as `Leafel.Valid`. For a routine that takes functions,
-   it holds whatever functions the code is given, as long as they agree with the ones in
-   the theorems on valid arguments, and the code computes the same with any of them.
-   For every routine with laws they also prove `Lawful`: what the code computes satisfies
+   it holds for every valid function it is given: the code of one that returns a valid
+   result for valid arguments. For every routine with laws they also prove `Lawful`: what the code computes satisfies
    them. In these statements `Demo.le.Value` is what `Demo.le` returns, as a function.
    Every call in an invariant is allowed, whatever the fields are, as long as they are valid
    and satisfy the invariant.

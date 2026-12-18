@@ -59,9 +59,9 @@ def CheckedRecord.instance (gen : Gen) (rd : CheckedRecord) : String :=
   let types := if rd.types.isEmpty then "" else
     s!"{" ".intercalate (typeBinders rd.types ++ nonempty ++ rd.types.map fun x => s!"[Leafel.Valid {x}]")} "
   lines #[s!"/-- What it takes for a `{rd.name}` to be valid. -/",
-    s!"noncomputable instance {types}: Leafel.Valid {ty.showArg (qualify := true)} := ⟨fun x => {prop}⟩",
+    s!"noncomputable instance {types}: Leafel.Valid {ty.leanArg} := ⟨fun x => {prop}⟩",
     -- Validity is written out wherever Leafel knows the type. A type from Lean may still say
     -- that a record in it is valid.
-    s!"@[grind =] theorem {rd.name}.valid'def {types}(x : {ty.show (qualify := true)}) : Leafel.valid x = ({prop}) := rfl"]
+    s!"@[grind =] theorem {rd.name}.valid'def {types}(x : {ty.lean}) : Leafel.valid x = ({prop}) := rfl"]
 
 end Leafel

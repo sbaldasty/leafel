@@ -44,20 +44,10 @@ def validLambda (gen : Gen) (t : Ty) : String :=
   | some p => s!"(fun (v' : {t.lean}) => {(p.renameRoutines fun f => s!"{gen.module}.{f}.Value").prop})"
   | none => s!"(fun (v' : {t.lean}) => True)"
 
-/-- Which arguments a valid function of type `t` must be given valid, for it to return a
-valid result: all of them, as `Leafel.Valid` has it, unless the type has records in it and
-validity is written out. Then only those that can be invalid. -/
-def premised (gen : Gen) (t : Ty) : List Bool :=
-  t.uncurry.1.map fun p => !t.hasRecord || gen.canBeInvalid p
-
 /-- A proof that a value of type `t` is valid where there is nothing to it, or where every
 type parameter means `Leafel.Valid.trivial`. -/
 partial def trivialProof (gen : Gen) : Ty → String
   | .list u => s!"(fun _ _ => {trivialProof gen u})"
-  | t@(.fn ..) =>
-    let (params, result) := t.uncurry
-    let n := params.length + ((premised gen t).filter id).length
-    s!"(fun {" ".intercalate (List.replicate n "_")} => {trivialProof gen result})"
   -- A record with type parameters, at types that are always valid: the parts are those of
   -- its fields.
   | .record r args =>
