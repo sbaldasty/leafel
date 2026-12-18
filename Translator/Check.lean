@@ -765,6 +765,16 @@ private def checkRoutine (module : String) (sigs : List Signature) (leanTypes : 
     let env : Env := renamed.map fun (x, y, t) => (x, .var y t)
     for (c, i) in r.requires.zipIdx do checkClauseName c ((r.requires.take i).map (·.name))
     let requires ← r.requires.mapM (checkSpec env)
+    -- A function parameter must be defined at every valid argument, unless `requires` says
+    -- where it must be, with `allows`.
+    let mut implicit := []
+    for (pos, x, t) in r.params do
+      let some (.var y _) := env.lookup x | continue
+      unless t matches .fn .. do continue
+      if requires.any (·.prop.subterms.any fun | .allows (.var z _) _ => z == y | _ => false) then continue
+      implicit := implicit ++ [← checkSpec env { pos, name := s!"allows'{x}", text := s!"allows {x}",
+                                                 expr := .call pos "allows" [.ident pos x] }]
+    let requires := implicit ++ requires
     let ensures ← r.ensures.mapM (checkGoal (("result", .var "result" r.result) :: env) · (known := requires))
     let sig : Signature := { name := r.name, types := types.map .var, params := renamed.map (·.2), result := r.result,
                              requires, ensures }

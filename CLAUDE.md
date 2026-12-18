@@ -91,6 +91,7 @@ Leafel identifiers can't contain `'`, so names with `'` never clash with source 
 
 | Name | Is |
 | --- | --- |
+| `allows'f` | the `requires` clause, not written in the source, that the function parameter `f` is defined at every valid argument, as in `calls_best.allows'f`; there is none if a clause says `allows` of `f` |
 | `o'<clause>` | the hypothesis for the theorem of one obligation, e.g. `o'calls_half'x_nonneg` |
 | `o'<clause>'i` | path `i` of it, split off with `have ⟨...⟩ := o'...` |
 | `c'f` | hypothesis that `f` is correct (`f.Correct`) |

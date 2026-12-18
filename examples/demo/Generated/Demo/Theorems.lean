@@ -776,8 +776,8 @@ def best.upper_bound : Prop :=
     ¬(c = true) →
     ∀ x' ∈ xs, f x' x = true)
 
-/-- `best` calls `best`, which requires `defined: allows f` -/
-def best.calls_best.defined : Prop :=
+/-- `best` calls `best`, which requires `allows f` -/
+def best.calls_best.allows'f : Prop :=
   ∀ (T : Type) [Nonempty T] [Leafel.Valid T],
   ∀ f : Leafel.Fn2 T T Bool,
   ∀ xs : List T,
@@ -915,8 +915,8 @@ def smallest.Correct : Prop :=
   xs ≠ [] →
   ∃ result, Demo.smallest xs = pure result ∧ (∀ x ∈ xs, result ≤ x)
 
-/-- `smallest` calls `best`, which requires `defined: allows f` -/
-def smallest.calls_best.defined : Prop :=
+/-- `smallest` calls `best`, which requires `allows f` -/
+def smallest.calls_best.allows'f : Prop :=
   ∀ ge : Leafel.Fn2 Int Int Bool,
   (∀ a b : Int, ge.allows a b) →
   (∀ a b : Int, (ge a b = true ↔ a ≥ b)) →
@@ -1089,8 +1089,8 @@ def widest.Correct : Prop :=
   rs ≠ [] →
   ∃ result, Demo.widest rs = pure result ∧ result.low ≤ result.high ∧ result ∈ rs ∧ (∀ r ∈ rs, r.high - r.low ≤ result.high - result.low)
 
-/-- `widest` calls `best`, which requires `defined: allows f` -/
-def widest.calls_best.defined : Prop :=
+/-- `widest` calls `best`, which requires `allows f` -/
+def widest.calls_best.allows'f : Prop :=
   ∀ wider : Leafel.Fn2 Range Range Bool,
   (∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → wider.allows a b) →
   (∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → (wider a b = true ↔ a.high - a.low ≤ b.high - b.low)) →

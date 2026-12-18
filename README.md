@@ -33,7 +33,6 @@ routine le (a b : Int) : Bool
 
 routine best {T} (f : T → T → Bool) (xs : List T) : T
   requires
-    defined: allows f
     order: transitive f ∧ total f
     nonempty: xs ≠ []
   ensures
@@ -41,8 +40,7 @@ routine best {T} (f : T → T → Bool) (xs : List T) : T
   ...
 ```
 
-Calling `best le xs` requires a proof that `le` is defined for every argument, and is an
-order. Its contract and its laws say so.
+Calling `best le xs` requires a proof that `le` is an order, and its laws say so.
 
 A record can have an invariant, which every value of it satisfies:
 
@@ -155,14 +153,15 @@ end of `examples/demo/Proofs/Demo.lean`.
   is the name of a routine, or of another such parameter. All that is known about `f` is
   what `requires` says. `f` can't take functions itself, and a routine can't pass itself
   along.
-- `allows f x` says that `f` is defined at `x`: it returns a valid result. A call to `f`
-  must show it, in code and in contracts and laws, as a call to a routine must show its
-  `requires`. `allows f` says that `f` is defined at every valid argument, so `best` above
-  requires it. `∀ x ∈ xs, allows f x` asks less: a routine that requires only that, and
-  applies `f` to each element of `xs`, can be given `half`, which requires `x ≥ 0`, with a list
-  of numbers that are. A routine is defined wherever its
-  arguments are valid and meet its `requires`. `allows` can be used in contracts, laws,
-  invariants and predicates, but not in code.
+- `allows f x` says that `f` is defined at `x`: it returns a valid result. A routine is
+  defined wherever its arguments are valid and meet its `requires`. A routine that takes `f`
+  requires, without saying so, that `f` is defined at every valid argument, which is
+  `allows f`. So `best le xs` requires it of `le`, which has no `requires`, so it is. To
+  accept functions that aren't, a routine says where they must be defined: a routine that
+  requires `∀ x ∈ xs, allows f x`, and applies `f` to each element of `xs`, can be given
+  `half`, which requires `x ≥ 0`, with a list of numbers that are. Then each call to `f`
+  must show `allows`, as a call to a routine shows its `requires`. `allows` can be used in
+  contracts, laws, invariants and predicates, but not in code.
 - In Lean a function is a value, `Leafel.Fn2 Int Int Bool`: its code. Theorems apply it as a
   function, `f x y`, which is what its code returns where it is defined, and write
   `allows f x y` as `f.allows x y`.

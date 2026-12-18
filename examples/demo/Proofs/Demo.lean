@@ -258,14 +258,14 @@ theorem Demo.span.nonnegative.proof : Demo.span.nonnegative := by
 theorem Demo.span.in_bags.proof : Demo.span.in_bags := by
   leafel_auto
 
-theorem Demo.best.calls_best.defined.proof : Demo.best.calls_best.defined := by
+theorem Demo.best.calls_best.allows'f.proof : Demo.best.calls_best.allows'f := by
   leafel_auto
 
 theorem Demo.best.calls_f.allows.proof : Demo.best.calls_f.allows := by
   leafel_auto
 
-theorem Demo.smallest.calls_best.defined.proof : Demo.smallest.calls_best.defined := by
+theorem Demo.smallest.calls_best.allows'f.proof : Demo.smallest.calls_best.allows'f := by
   leafel_auto
 
-theorem Demo.widest.calls_best.defined.proof : Demo.widest.calls_best.defined := by
+theorem Demo.widest.calls_best.allows'f.proof : Demo.widest.calls_best.allows'f := by
   leafel_auto

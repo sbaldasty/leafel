@@ -99,8 +99,6 @@ routine keep (s : Span) : Span
   := same s
 
 routine applied (f : Int → Span) (x : Int) : Span
-  requires
-    defined: allows f
   ensures
     ordered: result.start ≤ result.stop
   := f x
@@ -158,7 +156,6 @@ predicate ordering {T} (f : T → T → Bool) :=
 
 routine top {T} (f : T → T → Bool) (xs : List T) : T
   requires
-    defined: allows f
     order: ordering f
     nonempty: xs ≠ []
   ensures
@@ -211,8 +208,6 @@ routine largestPos (ps : List Pos) : Pos
 routine spanOne (s : Span) : Int := 1
 
 routine applySpan (h : Span → Int) (s : Span) : Int
-  requires
-    defined: allows h
   ensures
     same: result = h s
   := h s
@@ -224,8 +219,6 @@ routine viaApply (s : Span) : Int
 
 -- One that takes a function itself, and one with a type parameter.
 routine twiceDensity (h : Span → Int) (s : Span) : Int
-  requires
-    defined: allows h
   satisfies
     sum: ∀ s : Span, twiceDensity density s = 2 * density s
   := h s + applySpan density s
@@ -264,8 +257,6 @@ routine bundled (b : Bundle) (x : Int) : Int
 
 -- A function from a type parameter to a record.
 routine spanOf {T} (f : T → Span) (x : T) : Int
-  requires
-    defined: allows f
   ensures
     nonnegative: result ≥ 0
   := let s := f x

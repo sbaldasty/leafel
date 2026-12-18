@@ -98,7 +98,7 @@ async function tests() {
   const lean = fs.readFileSync(bridge, 'utf8')
   fs.writeFileSync(bridge, lean.replace(':= Int.gcd a b', ':= sorry'))
   await project.refresh()
-  const sorried = '213: function gcdOf (a b : Int) : Int from Lean: ' +
+  const sorried = '212: function gcdOf (a b : Int) : Int from Lean: ' +
     '`gcdOf` uses `sorry` in Bridge/Demo.lean, so nothing that mentions it is proved'
   assert(problems().includes(sorried), problems().join('\n'))
   fs.writeFileSync(bridge, lean)

@@ -15,8 +15,6 @@ routine double (x : Int) : Int := x + x
 
 -- Functions as parameters. `triple` is a parameter here, and a routine further down.
 routine map (triple : Int → Int) (xs : List Int) : List Int
-  requires
-    defined: allows triple
   ensures
     same_length: length result = length xs
     images: ∀ y ∈ result, ∃ x ∈ xs, y = triple x
@@ -46,7 +44,6 @@ routine triples (xs : List Int) (b : Bool) : List Int
 
 routine compose (f g : Int → Int) (pick : Int → Bool → List Int → Int) (x : Int) : Int
   requires
-    defined: allows f ∧ allows g ∧ allows pick
     inverse: ∀ y : Int, f (g y) = y
   ensures
     same: pick x true [] = x → result = x
@@ -72,8 +69,6 @@ routine roundTrip (x : Int) : Int
 
 -- ✗ Wrong: nobody promised that `f` returns something that `half` allows.
 routine halfOf (f : Int → Int) (xs : List Int) : Int
-  requires
-    defined: allows f
   ensures
     allowed: ∀ x : Int, half (f x) = half (f x)
   := length xs

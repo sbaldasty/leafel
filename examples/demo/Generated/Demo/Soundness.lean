@@ -350,7 +350,7 @@ theorem best.sound
     (o'omits'nil : Demo.best.omits.nil)
     (o'member : Demo.best.member)
     (o'upper_bound : Demo.best.upper_bound)
-    (o'calls_best'defined : Demo.best.calls_best.defined)
+    (o'calls_best'allows'f : Demo.best.calls_best.allows'f)
     (o'calls_best'order : Demo.best.calls_best.order)
     (o'calls_best'nonempty : Demo.best.calls_best.nonempty)
     (o'terminates : Demo.best.terminates)
@@ -369,7 +369,7 @@ theorem best.sound
     have o'omits'nil'1 := o'omits'nil T f xs h'1 h'2 h'3 h'4
     have ⟨o'member'1, o'member'2, o'member'3⟩ := o'member T f xs h'1 h'2 h'3 h'4
     have ⟨o'upper_bound'1, o'upper_bound'2, o'upper_bound'3⟩ := o'upper_bound T f xs h'1 h'2 h'3 h'4
-    have o'calls_best'defined'1 := o'calls_best'defined T f xs h'1 h'2 h'3 h'4
+    have o'calls_best'allows'f'1 := o'calls_best'allows'f T f xs h'1 h'2 h'3 h'4
     have o'calls_best'order'1 := o'calls_best'order T f xs h'1 h'2 h'3 h'4
     have o'calls_best'nonempty'1 := o'calls_best'nonempty T f xs h'1 h'2 h'3 h'4
     have o'terminates'1 := o'terminates f xs h'1 h'2 h'3 h'4
@@ -386,7 +386,7 @@ theorem best.sound
         refine Leafel.Returns.ret ?_
         exact ⟨h'7, (o'member'1 x rest h'6 h'7 h'8 h'9), (o'upper_bound'1 x rest h'6 h'7 h'8 h'9)⟩
       · intro h'10
-        refine Leafel.Returns.bind (ih' f rest (Leafel.measure_step (o'terminates'1 x rest h'6 h'7 h'8 h'10) k'lt) h'8 (o'calls_best'defined'1 x rest h'6 h'7 h'8 h'10) (o'calls_best'order'1 x rest h'6 h'7 h'8 h'10) (o'calls_best'nonempty'1 x rest h'6 h'7 h'8 h'10)) ?_
+        refine Leafel.Returns.bind (ih' f rest (Leafel.measure_step (o'terminates'1 x rest h'6 h'7 h'8 h'10) k'lt) h'8 (o'calls_best'allows'f'1 x rest h'6 h'7 h'8 h'10) (o'calls_best'order'1 x rest h'6 h'7 h'8 h'10) (o'calls_best'nonempty'1 x rest h'6 h'7 h'8 h'10)) ?_
         intro m ⟨h'13, h'11, h'12⟩
         refine Leafel.Returns.bind (Leafel.Fn2.returns (x1 := x) (x2 := m) (o'calls_f'allows'1 x rest h'6 h'7 h'8 h'10 m h'13 h'11 h'12)) ?_
         intro c ⟨h'14, _⟩
@@ -426,7 +426,7 @@ theorem ge.lawful
   exact ⟨o'transitive (Leafel.Fn2.mk Demo.ge) v'ge b'ge (fun a b => have q'1 := (e'ge a b).2; q'1), o'total (Leafel.Fn2.mk Demo.ge) v'ge b'ge (fun a b => have q'1 := (e'ge a b).2; q'1)⟩
 
 theorem smallest.sound
-    (o'calls_best'defined : Demo.smallest.calls_best.defined)
+    (o'calls_best'allows'f : Demo.smallest.calls_best.allows'f)
     (o'calls_best'order : Demo.smallest.calls_best.order)
     (o'calls_best'nonempty : Demo.smallest.calls_best.nonempty)
     (o'lower_bound : Demo.smallest.lower_bound)
@@ -441,12 +441,12 @@ theorem smallest.sound
   have ⟨l'ge'1'1, l'ge'2'1⟩ := l'ge
   intro xs h'1
   show Leafel.Returns (Demo.smallest xs) fun result => (∀ x ∈ xs, result ≤ x)
-  have o'calls_best'defined'1 := o'calls_best'defined (Leafel.Fn2.mk Demo.ge) v'ge (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 xs h'1
+  have o'calls_best'allows'f'1 := o'calls_best'allows'f (Leafel.Fn2.mk Demo.ge) v'ge (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 xs h'1
   have o'calls_best'order'1 := o'calls_best'order (Leafel.Fn2.mk Demo.ge) v'ge (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 xs h'1
   have o'calls_best'nonempty'1 := o'calls_best'nonempty (Leafel.Fn2.mk Demo.ge) v'ge (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 xs h'1
   have o'lower_bound'1 := o'lower_bound (Leafel.Fn2.mk Demo.ge) v'ge (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 xs h'1
   unfold Demo.smallest
-  refine Leafel.Returns.last (c'best Int (Leafel.Fn2.mk Demo.ge) xs (fun _ _ => trivial) (o'calls_best'defined'1) (o'calls_best'order'1) (o'calls_best'nonempty'1)) ?_
+  refine Leafel.Returns.last (c'best Int (Leafel.Fn2.mk Demo.ge) xs (fun _ _ => trivial) (o'calls_best'allows'f'1) (o'calls_best'order'1) (o'calls_best'nonempty'1)) ?_
   intro r ⟨_, h'2, h'3⟩
   refine Leafel.Returns.ret ?_
   exact (o'lower_bound'1 r h'2 h'3)
@@ -533,7 +533,7 @@ theorem wider.lawful
   exact ⟨o'transitive (Leafel.Fn2.mk Demo.wider) v'wider b'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1), o'total (Leafel.Fn2.mk Demo.wider) v'wider b'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1)⟩
 
 theorem widest.sound
-    (o'calls_best'defined : Demo.widest.calls_best.defined)
+    (o'calls_best'allows'f : Demo.widest.calls_best.allows'f)
     (o'calls_best'order : Demo.widest.calls_best.order)
     (o'calls_best'nonempty : Demo.widest.calls_best.nonempty)
     (o'member : Demo.widest.member)
@@ -549,13 +549,13 @@ theorem widest.sound
   have ⟨l'wider'1'1, l'wider'2'1⟩ := l'wider
   intro rs h'1 h'2
   show Leafel.Returns (Demo.widest rs) fun result => result.low ≤ result.high ∧ result ∈ rs ∧ (∀ r ∈ rs, r.high - r.low ≤ result.high - result.low)
-  have o'calls_best'defined'1 := o'calls_best'defined (Leafel.Fn2.mk Demo.wider) v'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 rs h'1 h'2
+  have o'calls_best'allows'f'1 := o'calls_best'allows'f (Leafel.Fn2.mk Demo.wider) v'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 rs h'1 h'2
   have o'calls_best'order'1 := o'calls_best'order (Leafel.Fn2.mk Demo.wider) v'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 rs h'1 h'2
   have o'calls_best'nonempty'1 := o'calls_best'nonempty (Leafel.Fn2.mk Demo.wider) v'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 rs h'1 h'2
   have o'member'1 := o'member (Leafel.Fn2.mk Demo.wider) v'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 rs h'1 h'2
   have o'widest'1 := o'widest (Leafel.Fn2.mk Demo.wider) v'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 rs h'1 h'2
   unfold Demo.widest
-  refine Leafel.Returns.last (c'best Range (Leafel.Fn2.mk Demo.wider) rs h'1 (o'calls_best'defined'1) (o'calls_best'order'1) (o'calls_best'nonempty'1)) ?_
+  refine Leafel.Returns.last (c'best Range (Leafel.Fn2.mk Demo.wider) rs h'1 (o'calls_best'allows'f'1) (o'calls_best'order'1) (o'calls_best'nonempty'1)) ?_
   intro r ⟨h'5, h'3, h'4⟩
   refine Leafel.Returns.ret ?_
   exact ⟨h'5, (o'member'1 r h'5 h'3 h'4), (o'widest'1 r h'5 h'3 h'4)⟩
