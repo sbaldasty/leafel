@@ -37,17 +37,7 @@ private def oblige (r : CheckedRoutine) (name : String) (kind : Kind) (clausePos
 private def obligeCalls (r : CheckedRoutine) (known : Array Known) (p : Spec) : G Unit := do
   for d in p.duties do
     discard <| oblige r s!"calls_{d.routine}.{d.clause}" .requires d.pos
-      s!"`{r.sig.name}` calls `{d.routine}`, which requires `{d.text}`" d.pos s!"the call to `{d.routine}`" known d.prop.prop
-
-/-- The fact that `x` is valid, if it is anything. -/
-private def Known.validityOf (known : Array Known) (x : String) : Option String :=
-  known.findSome? fun | .validity y n .. => if x == y then some n else none | _ => none
-
-/-- A proof that the function `a` is valid: a parameter is, and a routine is if it is correct. -/
-private def functionValidity (gen : Gen) (known : Array Known) (a : Pure) : String :=
-  match a with
-  | .routine g t => gen.valueValidity g t
-  | a => validProof gen known a
+      (d.description s!"`{r.sig.name}`") d.pos s!"the call to `{d.routine}`" known d.prop.prop
 
 /-- Walk every path through a routine's body, collecting obligations and writing
 the matching steps of the soundness proof. `done` proves that the value at the
@@ -132,15 +122,17 @@ private partial def walk (gen : Gen) (r : CheckedRoutine) (known : Array Known) 
     let subject := (← read).any (·.name == sig.name)
     let (pattern, learned) ← callResult x sig declared args subject
     after x (callTerm callee args proofs subject) pattern (known ++ learned) k
-  | .call _ x (.param f t result) args k =>
-    -- A valid function, given valid arguments, returns a valid result.
+  | .call pos x (.param f t result) args k =>
+    -- A function, where it is defined, returns a valid result.
+    let duty : Duty := { pos, routine := f, clause := "allows", text := "", prop := .allows (.var f t) args }
+    let allowed ← oblige r s!"calls_{f}.allows" .requires pos (duty.description s!"`{r.sig.name}`") pos
+      s!"the call to `{f}`" known duty.prop.prop
     let h ← freshFact (equation x (.app (.var f t) result args))
     let (slot, valid) ← match result.validity gen.records (.var x result) with
       | some v => do let hv ← freshValidity x v; pure (hv.name, #[hv])
       | none => pure ("_", #[])
-    let hf := (Known.validityOf known f).getD "(by assumption)"
     let named := args.zipIdx.map fun (a, i) => s!"(x{i + 1} := {(a.real gen).term})"
-    let call := s!"({applied s!"Leafel.Fn{args.length}.returns" (named ++ hf :: args.map (validProof gen known))})"
+    let call := s!"({applied s!"Leafel.Fn{args.length}.returns" (named ++ [allowed])})"
     after x call (tuple [h.name, slot]) (known ++ #[.var x result, h] ++ valid) k
   | .call pos x f args k =>
     let (name, op) := if f matches .div then ("div", Op.div) else ("mod", Op.mod)
@@ -163,9 +155,7 @@ where
       s!"`{r.sig.name}` calls `{sig.name}`, which requires `{p.text}`" pos note known (p.prop.subst σ).prop
     -- The arguments are valid, as far as the routine's declared types say anything.
     let valid := (declared.params.zip args).filterMap fun ((_, t), a) =>
-      if !gen.canBeInvalid t then none
-      else if t matches .fn .. then some (functionValidity gen known a)
-      else some (validProof gen known a)
+      if gen.canBeInvalid t then some (validProof gen known a) else none
     if sig.name != r.sig.name then
       return (applied s!"c'{sig.name}" (sig.types.map (·.leanArg)), valid ++ requires)
     let smaller ← oblige r "terminates" .terminates r.pos

@@ -19,15 +19,15 @@ namespace Leafel
 @[grind =] theorem valid_list {α : Type} [Valid α] (xs : List α) : valid xs = ∀ x ∈ xs, valid x := rfl
 @[grind =] theorem valid_fun {α β : Type} [Valid α] [Valid β] (f : α → β) :
     valid f = ∀ x, valid x → valid (f x) := rfl
--- What a valid function value returns for valid arguments is valid.
-grind_pattern Fn1.valid_apply => valid f, Fn1.apply f x1
-grind_pattern Fn2.valid_apply => valid f, Fn2.apply f x1 x2
-grind_pattern Fn3.valid_apply => valid f, Fn3.apply f x1 x2 x3
-grind_pattern Fn4.valid_apply => valid f, Fn4.apply f x1 x2 x3 x4
-grind_pattern Fn5.valid_apply => valid f, Fn5.apply f x1 x2 x3 x4 x5
-grind_pattern Fn6.valid_apply => valid f, Fn6.apply f x1 x2 x3 x4 x5 x6
-grind_pattern Fn7.valid_apply => valid f, Fn7.apply f x1 x2 x3 x4 x5 x6 x7
-grind_pattern Fn8.valid_apply => valid f, Fn8.apply f x1 x2 x3 x4 x5 x6 x7 x8
+-- What a function value returns where it is defined is valid.
+grind_pattern Fn1.valid_apply => Fn1.allows f x1, Fn1.apply f x1
+grind_pattern Fn2.valid_apply => Fn2.allows f x1 x2, Fn2.apply f x1 x2
+grind_pattern Fn3.valid_apply => Fn3.allows f x1 x2 x3, Fn3.apply f x1 x2 x3
+grind_pattern Fn4.valid_apply => Fn4.allows f x1 x2 x3 x4, Fn4.apply f x1 x2 x3 x4
+grind_pattern Fn5.valid_apply => Fn5.allows f x1 x2 x3 x4 x5, Fn5.apply f x1 x2 x3 x4 x5
+grind_pattern Fn6.valid_apply => Fn6.allows f x1 x2 x3 x4 x5 x6, Fn6.apply f x1 x2 x3 x4 x5 x6
+grind_pattern Fn7.valid_apply => Fn7.allows f x1 x2 x3 x4 x5 x6 x7, Fn7.apply f x1 x2 x3 x4 x5 x6 x7
+grind_pattern Fn8.valid_apply => Fn8.allows f x1 x2 x3 x4 x5 x6 x7 x8, Fn8.apply f x1 x2 x3 x4 x5 x6 x7 x8
 
 open Lean Meta Elab Tactic
 
@@ -63,8 +63,10 @@ elab "leafel_split" : tactic => withMainContext do
 
 end Leafel
 
-/-- Prove one goal, or fail. -/
-macro "leafel_solve" : tactic => `(tactic| first | trivial | omega | grind [Int.emod_self, Int.zero_emod])
+/-- Prove one goal, or fail. Generic facts can be used at many types, each a new instance, so
+`grind` may use more than its usual 1000. -/
+macro "leafel_solve" : tactic =>
+  `(tactic| first | trivial | omega | grind (instances := 2000) [Int.emod_self, Int.zero_emod])
 
 namespace Leafel
 open Lean Meta Elab Tactic

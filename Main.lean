@@ -10,10 +10,12 @@ structure Module where
   name : String
   routines : List CheckedRoutine
   records : List CheckedRecord
+  predicates : List CheckedPredicate
   output : Output
 
 /-- What the generator works from, for this module. -/
-def Module.gen (m : Module) : Gen := { module := m.name, records := m.records, routines := m.routines }
+def Module.gen (m : Module) : Gen :=
+  { module := m.name, records := m.records, routines := m.routines, predicates := m.predicates }
 
 def Module.source (m : Module) : String := s!"src/{m.name}.leafel"
 def Module.proofs (m : Module) : FilePath := s!"Proofs/{m.name}.lean"
@@ -44,7 +46,8 @@ def loadModule (name : String) : IO (Except SourceError Module) := do
   let text ← IO.FS.readFile s!"src/{name}.leafel"
   return do
     let file ← parseFile text >>= checkFile name
-    return { name, routines := file.routines, records := file.records, output := generate name file }
+    return { name, routines := file.routines, records := file.records, predicates := file.predicates,
+             output := generate name file }
 
 def loadModules : IO (List Module) := do
   (← moduleNames).mapM fun name => do orFail s!"src/{name}.leafel" (← loadModule name)

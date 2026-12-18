@@ -43,7 +43,7 @@ def CheckedRecord.obligations (gen : Gen) (rd : CheckedRecord) : Array Obligatio
     match out.findIdx? (·.name == name) with
     | some i => out := out.modify i fun o => if o.paths.any (·.goal == path.goal) then o else { o with paths := o.paths.push path }
     | none =>
-      let description := s!"the invariant of `{rd.name}` calls `{d.routine}`, which requires `{d.text}`"
+      let description := d.description s!"the invariant of `{rd.name}`"
       out := out.push { owner := rd.name, name, kind := .requires, pos := d.pos, description, common, paths := #[path] }
   return out
 

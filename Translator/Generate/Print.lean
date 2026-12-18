@@ -4,8 +4,9 @@ import Translator.Validity
 
 namespace Leafel
 
-/-- The routines that are values somewhere in a module, rather than called. -/
-def valueRoutines (records : List CheckedRecord) (routines : List CheckedRoutine) : List String :=
+/-- The routines that are values somewhere in a module, rather than called, and their types
+there. -/
+def valueRoutines (records : List CheckedRecord) (routines : List CheckedRoutine) : List (String × Ty) :=
   (routines.flatMap (·.valueRoutines) ++
     records.flatMap fun rd => rd.invariant.flatMap fun c => c.pures.flatMap (·.valueRoutines)).eraseDups
 
@@ -14,8 +15,11 @@ structure Gen where
   module : String
   records : List CheckedRecord
   routines : List CheckedRoutine
-  /-- The routines that are values somewhere, as arguments. Theorems know them as values. -/
-  valued : List String := valueRoutines records routines
+  predicates : List CheckedPredicate := []
+  /-- The routines that are values somewhere, as arguments, and their types there. -/
+  valuedAt : List (String × Ty) := valueRoutines records routines
+  /-- The routines that are values somewhere. Theorems know them as values. -/
+  valued : List String := (valuedAt.map (·.1)).eraseDups
 
 /-- The record named `r`. The checker has made sure that there is one. -/
 def Gen.record (gen : Gen) (r : String) : CheckedRecord :=
@@ -145,7 +149,7 @@ partial def Pure.term (prec : Nat := 0) (e : Pure) : String :=
     if e.ty == .bool then s!"decide ({e.prop})" |> paren (prec > 1023) else
     let (p, l, r) := op.prec
     paren (prec > p) s!"{a.term l} {op.lean} {b.term r}"
-  | .not _ | .quant .. | .holds .. | .forallTypes .. | .valid _ | .bridged _ _ none =>
+  | .not _ | .quant .. | .holds .. | .forallTypes .. | .valid _ | .bridged _ _ none | .allows .. =>
     paren (prec > 1023) s!"decide ({e.prop})"
   -- Something from Lean has a namespace of its own, as predicates do.
   | .bridged f args (some _) => paren (prec > 1023) (" ".intercalate (s!"Bridge.{f}" :: args.map (·.bridgedArg)))
@@ -175,6 +179,7 @@ partial def Pure.prop (prec : Nat := 0) (e : Pure) : String :=
   | .bridged f args none => paren (prec > 1023) (" ".intercalate (s!"Bridge.{f}" :: args.map (·.bridgedArg)))
   | .forallTypes xs body => paren (prec > 0) s!"∀ {typeBinder xs}, {body.prop}"
   | .valid a => paren (prec > 1023) s!"Leafel.valid {a.term 1024}"
+  | .allows f args => paren (prec > 1023) (" ".intercalate (s!"{f.term 1024}.allows" :: args.map (·.typed 1024)))
   | .quant all x over body =>
     let range := match over with
       | .inl t => s!" : {t.lean}"

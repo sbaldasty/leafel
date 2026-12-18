@@ -109,6 +109,7 @@ routine greatest (xs : List Int) : Int
 -- and that is all `best` has to know about `T`.
 routine best {T} (f : T → T → Bool) (xs : List T) : T
   requires
+    defined: allows f
     order: transitive f ∧ total f
     nonempty: xs ≠ []
   ensures

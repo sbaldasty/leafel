@@ -248,8 +248,8 @@ theorem le.lawful
     : Demo.le.Lawful := by
   have e'le : ∀ a b : Int, Demo.le a b = pure (Demo.le.Value a b) ∧ True :=
     fun a b => have h' := Leafel.Yields.value.returns (c'le a b); h'
-  have v'le : Leafel.valid (Leafel.Fn2.mk Demo.le) :=
-    (Leafel.Fn2.valid_of fun x'1 w'1 x'2 w'2 => Leafel.Returns.mono (c'le x'1 x'2) fun _ q => trivial)
+  have v'le : ∀ a b : Int, (Leafel.Fn2.mk Demo.le).allows a b :=
+    fun a b => Leafel.Fn2.allows_of (Leafel.Returns.mono (c'le a b) fun _ q => trivial)
   have y'le : ∀ a b : Int, Leafel.Yields (Demo.le a b) (decide (a ≤ b)) := by
     intro a b
     unfold Demo.le
@@ -275,8 +275,8 @@ theorem lt.lawful
     : Demo.lt.Lawful := by
   have e'le : ∀ a b : Int, Demo.le a b = pure (Demo.le.Value a b) ∧ True :=
     fun a b => have h' := Leafel.Yields.value.returns (c'le a b); h'
-  have v'le : Leafel.valid (Leafel.Fn2.mk Demo.le) :=
-    (Leafel.Fn2.valid_of fun x'1 w'1 x'2 w'2 => Leafel.Returns.mono (c'le x'1 x'2) fun _ q => trivial)
+  have v'le : ∀ a b : Int, (Leafel.Fn2.mk Demo.le).allows a b :=
+    fun a b => Leafel.Fn2.allows_of (Leafel.Returns.mono (c'le a b) fun _ q => trivial)
   have y'le : ∀ a b : Int, Leafel.Yields (Demo.le a b) (decide (a ≤ b)) := by
     intro a b
     unfold Demo.le
@@ -286,8 +286,8 @@ theorem lt.lawful
   have ⟨l'le'1'1, l'le'2'1, l'le'3'1, l'le'4'1⟩ := l'le
   have e'lt : ∀ a b : Int, Demo.lt a b = pure (Demo.lt.Value a b) ∧ True :=
     fun a b => have h' := Leafel.Yields.value.returns (c'lt a b); h'
-  have v'lt : Leafel.valid (Leafel.Fn2.mk Demo.lt) :=
-    (Leafel.Fn2.valid_of fun x'1 w'1 x'2 w'2 => Leafel.Returns.mono (c'lt x'1 x'2) fun _ q => trivial)
+  have v'lt : ∀ a b : Int, (Leafel.Fn2.mk Demo.lt).allows a b :=
+    fun a b => Leafel.Fn2.allows_of (Leafel.Returns.mono (c'lt a b) fun _ q => trivial)
   have y'lt : ∀ a b : Int, Leafel.Yields (Demo.lt a b) (decide (a < b)) := by
     intro a b
     unfold Demo.lt
@@ -307,8 +307,8 @@ theorem greatest.sound
     : Demo.greatest.Correct := by
   have e'le : ∀ a b : Int, Demo.le a b = pure (Demo.le.Value a b) ∧ True :=
     fun a b => have h' := Leafel.Yields.value.returns (c'le a b); h'
-  have v'le : Leafel.valid (Leafel.Fn2.mk Demo.le) :=
-    (Leafel.Fn2.valid_of fun x'1 w'1 x'2 w'2 => Leafel.Returns.mono (c'le x'1 x'2) fun _ q => trivial)
+  have v'le : ∀ a b : Int, (Leafel.Fn2.mk Demo.le).allows a b :=
+    fun a b => Leafel.Fn2.allows_of (Leafel.Returns.mono (c'le a b) fun _ q => trivial)
   have ⟨l'le'1'1, l'le'2'1, l'le'3'1, l'le'4'1⟩ := l'le
   obtain ⟨measure', o'terminates⟩ := o'terminates (Leafel.Fn2.mk Demo.le) v'le l'le'1'1 l'le'2'1 l'le'3'1 l'le'4'1
   suffices main' : ∀ k' : Nat, ∀ xs : List Int, measure' xs < k' →
@@ -350,14 +350,16 @@ theorem best.sound
     (o'omits'nil : Demo.best.omits.nil)
     (o'member : Demo.best.member)
     (o'upper_bound : Demo.best.upper_bound)
+    (o'calls_best'defined : Demo.best.calls_best.defined)
     (o'calls_best'order : Demo.best.calls_best.order)
     (o'calls_best'nonempty : Demo.best.calls_best.nonempty)
     (o'terminates : Demo.best.terminates)
+    (o'calls_f'allows : Demo.best.calls_f.allows)
     : Demo.best.Correct := by
   intro T _ _
   obtain ⟨measure', o'terminates⟩ := o'terminates T
   suffices main' : ∀ k' : Nat, ∀ f : Leafel.Fn2 T T Bool, ∀ xs : List T, measure' f xs < k' →
-      Leafel.valid f → Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Leafel.Returns (Demo.best f xs) fun result => Leafel.valid result ∧ result ∈ xs ∧ (∀ x ∈ xs, f x result = true) from
+      Leafel.valid xs → (∀ a'1 : T, Leafel.valid a'1 → (∀ a'2 : T, Leafel.valid a'2 → f.allows a'1 a'2)) → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Leafel.Returns (Demo.best f xs) fun result => Leafel.valid result ∧ result ∈ xs ∧ (∀ x ∈ xs, f x result = true) from
     fun f xs => main' _ f xs (Nat.lt_succ_self _)
   intro k'
   induction k' with
@@ -367,24 +369,26 @@ theorem best.sound
     have o'omits'nil'1 := o'omits'nil T f xs h'1 h'2 h'3 h'4
     have ⟨o'member'1, o'member'2, o'member'3⟩ := o'member T f xs h'1 h'2 h'3 h'4
     have ⟨o'upper_bound'1, o'upper_bound'2, o'upper_bound'3⟩ := o'upper_bound T f xs h'1 h'2 h'3 h'4
+    have o'calls_best'defined'1 := o'calls_best'defined T f xs h'1 h'2 h'3 h'4
     have o'calls_best'order'1 := o'calls_best'order T f xs h'1 h'2 h'3 h'4
     have o'calls_best'nonempty'1 := o'calls_best'nonempty T f xs h'1 h'2 h'3 h'4
     have o'terminates'1 := o'terminates f xs h'1 h'2 h'3 h'4
+    have ⟨o'calls_f'allows'1, o'calls_f'allows'2⟩ := o'calls_f'allows T f xs h'1 h'2 h'3 h'4
     unfold Demo.best
     returns_match
     · intro h'5
       exact (o'omits'nil'1 h'5).elim
     · intro x rest h'6
-      have h'7 : Leafel.valid x := Leafel.valid_head (P := (fun (v' : T) => Leafel.valid v')) h'6 h'2
-      have h'8 : Leafel.valid rest := Leafel.valid_tail (P := (fun (v' : T) => Leafel.valid v')) h'6 h'2
+      have h'7 : Leafel.valid x := Leafel.valid_head (P := (fun (v' : T) => Leafel.valid v')) h'6 h'1
+      have h'8 : Leafel.valid rest := Leafel.valid_tail (P := (fun (v' : T) => Leafel.valid v')) h'6 h'1
       refine Leafel.Returns.ite ?_ ?_
       · intro h'9
         refine Leafel.Returns.ret ?_
         exact ⟨h'7, (o'member'1 x rest h'6 h'7 h'8 h'9), (o'upper_bound'1 x rest h'6 h'7 h'8 h'9)⟩
       · intro h'10
-        refine Leafel.Returns.bind (ih' f rest (Leafel.measure_step (o'terminates'1 x rest h'6 h'7 h'8 h'10) k'lt) h'1 h'8 (o'calls_best'order'1 x rest h'6 h'7 h'8 h'10) (o'calls_best'nonempty'1 x rest h'6 h'7 h'8 h'10)) ?_
+        refine Leafel.Returns.bind (ih' f rest (Leafel.measure_step (o'terminates'1 x rest h'6 h'7 h'8 h'10) k'lt) h'8 (o'calls_best'defined'1 x rest h'6 h'7 h'8 h'10) (o'calls_best'order'1 x rest h'6 h'7 h'8 h'10) (o'calls_best'nonempty'1 x rest h'6 h'7 h'8 h'10)) ?_
         intro m ⟨h'13, h'11, h'12⟩
-        refine Leafel.Returns.bind (Leafel.Fn2.returns (x1 := x) (x2 := m) h'1 h'7 h'13) ?_
+        refine Leafel.Returns.bind (Leafel.Fn2.returns (x1 := x) (x2 := m) (o'calls_f'allows'1 x rest h'6 h'7 h'8 h'10 m h'13 h'11 h'12)) ?_
         intro c ⟨h'14, _⟩
         refine Leafel.Returns.ite ?_ ?_
         · intro h'15
@@ -411,8 +415,8 @@ theorem ge.lawful
     : Demo.ge.Lawful := by
   have e'ge : ∀ a b : Int, Demo.ge a b = pure (Demo.ge.Value a b) ∧ (Demo.ge.Value a b = true ↔ a ≥ b) :=
     fun a b => have h' := Leafel.Yields.value.returns (c'ge a b); h'
-  have v'ge : Leafel.valid (Leafel.Fn2.mk Demo.ge) :=
-    (Leafel.Fn2.valid_of fun x'1 w'1 x'2 w'2 => Leafel.Returns.mono (c'ge x'1 x'2) fun _ q => trivial)
+  have v'ge : ∀ a b : Int, (Leafel.Fn2.mk Demo.ge).allows a b :=
+    fun a b => Leafel.Fn2.allows_of (Leafel.Returns.mono (c'ge a b) fun _ q => trivial)
   have y'ge : ∀ a b : Int, Leafel.Yields (Demo.ge a b) (decide (a ≥ b)) := by
     intro a b
     unfold Demo.ge
@@ -422,6 +426,7 @@ theorem ge.lawful
   exact ⟨o'transitive (Leafel.Fn2.mk Demo.ge) v'ge b'ge (fun a b => have q'1 := (e'ge a b).2; q'1), o'total (Leafel.Fn2.mk Demo.ge) v'ge b'ge (fun a b => have q'1 := (e'ge a b).2; q'1)⟩
 
 theorem smallest.sound
+    (o'calls_best'defined : Demo.smallest.calls_best.defined)
     (o'calls_best'order : Demo.smallest.calls_best.order)
     (o'calls_best'nonempty : Demo.smallest.calls_best.nonempty)
     (o'lower_bound : Demo.smallest.lower_bound)
@@ -431,16 +436,17 @@ theorem smallest.sound
     : Demo.smallest.Correct := by
   have e'ge : ∀ a b : Int, Demo.ge a b = pure (Demo.ge.Value a b) ∧ (Demo.ge.Value a b = true ↔ a ≥ b) :=
     fun a b => have h' := Leafel.Yields.value.returns (c'ge a b); h'
-  have v'ge : Leafel.valid (Leafel.Fn2.mk Demo.ge) :=
-    (Leafel.Fn2.valid_of fun x'1 w'1 x'2 w'2 => Leafel.Returns.mono (c'ge x'1 x'2) fun _ q => trivial)
+  have v'ge : ∀ a b : Int, (Leafel.Fn2.mk Demo.ge).allows a b :=
+    fun a b => Leafel.Fn2.allows_of (Leafel.Returns.mono (c'ge a b) fun _ q => trivial)
   have ⟨l'ge'1'1, l'ge'2'1⟩ := l'ge
   intro xs h'1
   show Leafel.Returns (Demo.smallest xs) fun result => (∀ x ∈ xs, result ≤ x)
+  have o'calls_best'defined'1 := o'calls_best'defined (Leafel.Fn2.mk Demo.ge) v'ge (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 xs h'1
   have o'calls_best'order'1 := o'calls_best'order (Leafel.Fn2.mk Demo.ge) v'ge (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 xs h'1
   have o'calls_best'nonempty'1 := o'calls_best'nonempty (Leafel.Fn2.mk Demo.ge) v'ge (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 xs h'1
   have o'lower_bound'1 := o'lower_bound (Leafel.Fn2.mk Demo.ge) v'ge (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 xs h'1
   unfold Demo.smallest
-  refine Leafel.Returns.last (c'best Int (Leafel.Fn2.mk Demo.ge) xs (Leafel.Fn2.valid_of fun x'1 w'1 x'2 w'2 => Leafel.Returns.mono (c'ge x'1 x'2) fun _ q => trivial) (fun _ _ => trivial) (o'calls_best'order'1) (o'calls_best'nonempty'1)) ?_
+  refine Leafel.Returns.last (c'best Int (Leafel.Fn2.mk Demo.ge) xs (fun _ _ => trivial) (o'calls_best'defined'1) (o'calls_best'order'1) (o'calls_best'nonempty'1)) ?_
   intro r ⟨_, h'2, h'3⟩
   refine Leafel.Returns.ret ?_
   exact (o'lower_bound'1 r h'2 h'3)
@@ -452,12 +458,12 @@ theorem smallest.lawful
     (c'smallest : Demo.smallest.Correct)
     (l'ge : Demo.ge.Lawful)
     : Demo.smallest.Lawful := by
-  have e'best : ∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : Leafel.Fn2 T T Bool, ∀ xs : List T, Leafel.valid f → Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Demo.best f xs = pure (Demo.best.Value f xs) ∧ Leafel.valid (Demo.best.Value f xs) ∧ Demo.best.Value f xs ∈ xs ∧ (∀ x ∈ xs, f x (Demo.best.Value f xs) = true) :=
-    fun T _ _ f xs v'1 v'2 h'1 h'2 => have h' := Leafel.Yields.value.returns (c'best T f xs v'1 v'2 h'1 h'2); h'
+  have e'best : ∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : Leafel.Fn2 T T Bool, ∀ xs : List T, Leafel.valid xs → (∀ a'1 : T, Leafel.valid a'1 → (∀ a'2 : T, Leafel.valid a'2 → f.allows a'1 a'2)) → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Demo.best f xs = pure (Demo.best.Value f xs) ∧ Leafel.valid (Demo.best.Value f xs) ∧ Demo.best.Value f xs ∈ xs ∧ (∀ x ∈ xs, f x (Demo.best.Value f xs) = true) :=
+    fun T _ _ f xs v'1 h'1 h'2 h'3 => have h' := Leafel.Yields.value.returns (c'best T f xs v'1 h'1 h'2 h'3); h'
   have e'ge : ∀ a b : Int, Demo.ge a b = pure (Demo.ge.Value a b) ∧ (Demo.ge.Value a b = true ↔ a ≥ b) :=
     fun a b => have h' := Leafel.Yields.value.returns (c'ge a b); h'
-  have v'ge : Leafel.valid (Leafel.Fn2.mk Demo.ge) :=
-    (Leafel.Fn2.valid_of fun x'1 w'1 x'2 w'2 => Leafel.Returns.mono (c'ge x'1 x'2) fun _ q => trivial)
+  have v'ge : ∀ a b : Int, (Leafel.Fn2.mk Demo.ge).allows a b :=
+    fun a b => Leafel.Fn2.allows_of (Leafel.Returns.mono (c'ge a b) fun _ q => trivial)
   have ⟨l'ge'1'1, l'ge'2'1⟩ := l'ge
   have e'smallest : ∀ xs : List Int, xs ≠ [] → Demo.smallest xs = pure (Demo.smallest.Value xs) ∧ (∀ x ∈ xs, Demo.smallest.Value xs ≤ x) :=
     fun xs h'1 => have h' := Leafel.Yields.value.returns (c'smallest xs h'1); h'
@@ -467,7 +473,7 @@ theorem smallest.lawful
     exact Leafel.Yields.value
   have b'smallest : ∀ xs : List Int, xs ≠ [] → Demo.smallest.Value xs = Demo.best.Value (Leafel.Fn2.mk Demo.ge) xs :=
     fun xs h'1 => y'smallest xs _ (e'smallest xs h'1).1
-  exact o'single Demo.best.Value (fun T _ _ f xs v'1 v'2 h'1 h'2 => have ⟨q'1, q'2, q'3⟩ := (e'best T f xs v'1 v'2 h'1 h'2).2; q'1) (fun T _ _ f xs v'1 v'2 h'1 h'2 => have ⟨q'1, q'2, q'3⟩ := (e'best T f xs v'1 v'2 h'1 h'2).2; q'2) (fun T _ _ f xs v'1 v'2 h'1 h'2 => have ⟨q'1, q'2, q'3⟩ := (e'best T f xs v'1 v'2 h'1 h'2).2; q'3) (Leafel.Fn2.mk Demo.ge) v'ge (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 Demo.smallest.Value b'smallest (fun xs h'1 => have q'1 := (e'smallest xs h'1).2; q'1)
+  exact o'single Demo.best.Value (fun T _ _ f xs v'1 h'1 h'2 h'3 => have ⟨q'1, q'2, q'3⟩ := (e'best T f xs v'1 h'1 h'2 h'3).2; q'1) (fun T _ _ f xs v'1 h'1 h'2 h'3 => have ⟨q'1, q'2, q'3⟩ := (e'best T f xs v'1 h'1 h'2 h'3).2; q'2) (fun T _ _ f xs v'1 h'1 h'2 h'3 => have ⟨q'1, q'2, q'3⟩ := (e'best T f xs v'1 h'1 h'2 h'3).2; q'3) (Leafel.Fn2.mk Demo.ge) v'ge (fun a b => have q'1 := (e'ge a b).2; q'1) l'ge'1'1 l'ge'2'1 Demo.smallest.Value b'smallest (fun xs h'1 => have q'1 := (e'smallest xs h'1).2; q'1)
 
 theorem widen.sound
     (o'makes_Range'ordered : Demo.widen.makes_Range.ordered)
@@ -516,8 +522,8 @@ theorem wider.lawful
     : Demo.wider.Lawful := by
   have e'wider : ∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → Demo.wider a b = pure (Demo.wider.Value a b) ∧ (Demo.wider.Value a b = true ↔ a.high - a.low ≤ b.high - b.low) :=
     fun a b v'1 v'2 => have h' := Leafel.Yields.value.returns (c'wider a b v'1 v'2); h'
-  have v'wider : Leafel.valid (Leafel.Fn2.mk Demo.wider) :=
-    (Leafel.Fn2.valid_of fun x'1 w'1 x'2 w'2 => Leafel.Returns.mono (c'wider x'1 x'2 w'1 w'2) fun _ q => trivial)
+  have v'wider : ∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → (Leafel.Fn2.mk Demo.wider).allows a b :=
+    fun a b v'1 v'2 => Leafel.Fn2.allows_of (Leafel.Returns.mono (c'wider a b v'1 v'2) fun _ q => trivial)
   have y'wider : ∀ a b : Range, Leafel.Yields (Demo.wider a b) (decide (a.high - a.low ≤ b.high - b.low)) := by
     intro a b
     unfold Demo.wider
@@ -527,6 +533,7 @@ theorem wider.lawful
   exact ⟨o'transitive (Leafel.Fn2.mk Demo.wider) v'wider b'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1), o'total (Leafel.Fn2.mk Demo.wider) v'wider b'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1)⟩
 
 theorem widest.sound
+    (o'calls_best'defined : Demo.widest.calls_best.defined)
     (o'calls_best'order : Demo.widest.calls_best.order)
     (o'calls_best'nonempty : Demo.widest.calls_best.nonempty)
     (o'member : Demo.widest.member)
@@ -537,17 +544,18 @@ theorem widest.sound
     : Demo.widest.Correct := by
   have e'wider : ∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → Demo.wider a b = pure (Demo.wider.Value a b) ∧ (Demo.wider.Value a b = true ↔ a.high - a.low ≤ b.high - b.low) :=
     fun a b v'1 v'2 => have h' := Leafel.Yields.value.returns (c'wider a b v'1 v'2); h'
-  have v'wider : Leafel.valid (Leafel.Fn2.mk Demo.wider) :=
-    (Leafel.Fn2.valid_of fun x'1 w'1 x'2 w'2 => Leafel.Returns.mono (c'wider x'1 x'2 w'1 w'2) fun _ q => trivial)
+  have v'wider : ∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → (Leafel.Fn2.mk Demo.wider).allows a b :=
+    fun a b v'1 v'2 => Leafel.Fn2.allows_of (Leafel.Returns.mono (c'wider a b v'1 v'2) fun _ q => trivial)
   have ⟨l'wider'1'1, l'wider'2'1⟩ := l'wider
   intro rs h'1 h'2
   show Leafel.Returns (Demo.widest rs) fun result => result.low ≤ result.high ∧ result ∈ rs ∧ (∀ r ∈ rs, r.high - r.low ≤ result.high - result.low)
+  have o'calls_best'defined'1 := o'calls_best'defined (Leafel.Fn2.mk Demo.wider) v'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 rs h'1 h'2
   have o'calls_best'order'1 := o'calls_best'order (Leafel.Fn2.mk Demo.wider) v'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 rs h'1 h'2
   have o'calls_best'nonempty'1 := o'calls_best'nonempty (Leafel.Fn2.mk Demo.wider) v'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 rs h'1 h'2
   have o'member'1 := o'member (Leafel.Fn2.mk Demo.wider) v'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 rs h'1 h'2
   have o'widest'1 := o'widest (Leafel.Fn2.mk Demo.wider) v'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 rs h'1 h'2
   unfold Demo.widest
-  refine Leafel.Returns.last (c'best Range (Leafel.Fn2.mk Demo.wider) rs (Leafel.Fn2.valid_of fun x'1 w'1 x'2 w'2 => Leafel.Returns.mono (c'wider x'1 x'2 w'1 w'2) fun _ q => trivial) h'1 (o'calls_best'order'1) (o'calls_best'nonempty'1)) ?_
+  refine Leafel.Returns.last (c'best Range (Leafel.Fn2.mk Demo.wider) rs h'1 (o'calls_best'defined'1) (o'calls_best'order'1) (o'calls_best'nonempty'1)) ?_
   intro r ⟨h'5, h'3, h'4⟩
   refine Leafel.Returns.ret ?_
   exact ⟨h'5, (o'member'1 r h'5 h'3 h'4), (o'widest'1 r h'5 h'3 h'4)⟩
@@ -559,12 +567,12 @@ theorem widest.lawful
     (c'widest : Demo.widest.Correct)
     (l'wider : Demo.wider.Lawful)
     : Demo.widest.Lawful := by
-  have e'best : ∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : Leafel.Fn2 T T Bool, ∀ xs : List T, Leafel.valid f → Leafel.valid xs → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Demo.best f xs = pure (Demo.best.Value f xs) ∧ Leafel.valid (Demo.best.Value f xs) ∧ Demo.best.Value f xs ∈ xs ∧ (∀ x ∈ xs, f x (Demo.best.Value f xs) = true) :=
-    fun T _ _ f xs v'1 v'2 h'1 h'2 => have h' := Leafel.Yields.value.returns (c'best T f xs v'1 v'2 h'1 h'2); h'
+  have e'best : ∀ (T : Type) [Nonempty T] [Leafel.Valid T], ∀ f : Leafel.Fn2 T T Bool, ∀ xs : List T, Leafel.valid xs → (∀ a'1 : T, Leafel.valid a'1 → (∀ a'2 : T, Leafel.valid a'2 → f.allows a'1 a'2)) → Predicate.transitive f ∧ Predicate.total f → xs ≠ [] → Demo.best f xs = pure (Demo.best.Value f xs) ∧ Leafel.valid (Demo.best.Value f xs) ∧ Demo.best.Value f xs ∈ xs ∧ (∀ x ∈ xs, f x (Demo.best.Value f xs) = true) :=
+    fun T _ _ f xs v'1 h'1 h'2 h'3 => have h' := Leafel.Yields.value.returns (c'best T f xs v'1 h'1 h'2 h'3); h'
   have e'wider : ∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → Demo.wider a b = pure (Demo.wider.Value a b) ∧ (Demo.wider.Value a b = true ↔ a.high - a.low ≤ b.high - b.low) :=
     fun a b v'1 v'2 => have h' := Leafel.Yields.value.returns (c'wider a b v'1 v'2); h'
-  have v'wider : Leafel.valid (Leafel.Fn2.mk Demo.wider) :=
-    (Leafel.Fn2.valid_of fun x'1 w'1 x'2 w'2 => Leafel.Returns.mono (c'wider x'1 x'2 w'1 w'2) fun _ q => trivial)
+  have v'wider : ∀ a b : Range, a.low ≤ a.high → b.low ≤ b.high → (Leafel.Fn2.mk Demo.wider).allows a b :=
+    fun a b v'1 v'2 => Leafel.Fn2.allows_of (Leafel.Returns.mono (c'wider a b v'1 v'2) fun _ q => trivial)
   have ⟨l'wider'1'1, l'wider'2'1⟩ := l'wider
   have e'widest : ∀ rs : List Range, (∀ x ∈ rs, x.low ≤ x.high) → rs ≠ [] → Demo.widest rs = pure (Demo.widest.Value rs) ∧ (Demo.widest.Value rs).low ≤ (Demo.widest.Value rs).high ∧ Demo.widest.Value rs ∈ rs ∧ (∀ r ∈ rs, r.high - r.low ≤ (Demo.widest.Value rs).high - (Demo.widest.Value rs).low) :=
     fun rs v'1 h'1 => have h' := Leafel.Yields.value.returns (c'widest rs v'1 h'1); h'
@@ -574,7 +582,7 @@ theorem widest.lawful
     exact Leafel.Yields.value
   have b'widest : ∀ rs : List Range, (∀ x ∈ rs, x.low ≤ x.high) → rs ≠ [] → Demo.widest.Value rs = Demo.best.Value (Leafel.Fn2.mk Demo.wider) rs :=
     fun rs v'1 h'1 => y'widest rs _ (e'widest rs v'1 h'1).1
-  exact o'single Demo.best.Value (fun T _ _ f xs v'1 v'2 h'1 h'2 => have ⟨q'1, q'2, q'3⟩ := (e'best T f xs v'1 v'2 h'1 h'2).2; q'1) (fun T _ _ f xs v'1 v'2 h'1 h'2 => have ⟨q'1, q'2, q'3⟩ := (e'best T f xs v'1 v'2 h'1 h'2).2; q'2) (fun T _ _ f xs v'1 v'2 h'1 h'2 => have ⟨q'1, q'2, q'3⟩ := (e'best T f xs v'1 v'2 h'1 h'2).2; q'3) (Leafel.Fn2.mk Demo.wider) v'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 Demo.widest.Value b'widest (fun rs v'1 h'1 => have ⟨q'1, q'2, q'3⟩ := (e'widest rs v'1 h'1).2; q'1) (fun rs v'1 h'1 => have ⟨q'1, q'2, q'3⟩ := (e'widest rs v'1 h'1).2; q'2) (fun rs v'1 h'1 => have ⟨q'1, q'2, q'3⟩ := (e'widest rs v'1 h'1).2; q'3)
+  exact o'single Demo.best.Value (fun T _ _ f xs v'1 h'1 h'2 h'3 => have ⟨q'1, q'2, q'3⟩ := (e'best T f xs v'1 h'1 h'2 h'3).2; q'1) (fun T _ _ f xs v'1 h'1 h'2 h'3 => have ⟨q'1, q'2, q'3⟩ := (e'best T f xs v'1 h'1 h'2 h'3).2; q'2) (fun T _ _ f xs v'1 h'1 h'2 h'3 => have ⟨q'1, q'2, q'3⟩ := (e'best T f xs v'1 h'1 h'2 h'3).2; q'3) (Leafel.Fn2.mk Demo.wider) v'wider (fun a b v'1 v'2 => have q'1 := (e'wider a b v'1 v'2).2; q'1) l'wider'1'1 l'wider'2'1 Demo.widest.Value b'widest (fun rs v'1 h'1 => have ⟨q'1, q'2, q'3⟩ := (e'widest rs v'1 h'1).2; q'1) (fun rs v'1 h'1 => have ⟨q'1, q'2, q'3⟩ := (e'widest rs v'1 h'1).2; q'2) (fun rs v'1 h'1 => have ⟨q'1, q'2, q'3⟩ := (e'widest rs v'1 h'1).2; q'3)
 
 theorem scores.sound
     (o'calls_largest'nonempty : Demo.scores.calls_largest.nonempty)
@@ -673,13 +681,15 @@ theorem half.lawful
     : Demo.half.Lawful := by
   have e'half : ∀ x : Int, x ≥ 0 → Demo.half x = pure (Demo.half.Value x) ∧ True :=
     fun x h'1 => have h' := Leafel.Yields.value.returns (c'half x h'1); h'
+  have v'half : ∀ x : Int, x ≥ 0 → (Leafel.Fn1.mk Demo.half).allows x :=
+    fun x h'1 => Leafel.Fn1.allows_of (Leafel.Returns.mono (c'half x h'1) fun _ q => trivial)
   have y'half : ∀ x : Int, Leafel.Yields (Demo.half x) (x / 2) := by
     intro x
     unfold Demo.half
     exact Leafel.Yields.ret
   have b'half : ∀ x : Int, x ≥ 0 → Demo.half.Value x = x / 2 :=
     fun x h'1 => y'half x _ (e'half x h'1).1
-  exact o'monotone (Leafel.Fn1.mk Demo.half) b'half
+  exact o'monotone (Leafel.Fn1.mk Demo.half) v'half b'half
 
 theorem size.sound
     (o'natAbs : Demo.size.natAbs)

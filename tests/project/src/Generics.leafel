@@ -57,6 +57,8 @@ routine appends (b : Bool) (n : Int) : List Bool
 
 -- `mapTwice` has the same type parameters, but uses them the other way around.
 routine mapAny {T U} (f : T → U) (xs : List T) : List U
+  requires
+    defined: ∀ x ∈ xs, allows f x
   ensures
     same_length: length result = length xs
     images: ∀ y ∈ result, ∃ x ∈ xs, related f x y
@@ -66,6 +68,7 @@ routine mapAny {T U} (f : T → U) (xs : List T) : List U
 
 routine mapTwice {T U} (f : U → T) (g : T → U) (xs : List U) : List (List U)
   requires
+    defined: allows f ∧ allows g
     inverse: ∀ x : U, g (f x) = x
   ensures
     size: length result = 1
@@ -92,6 +95,7 @@ routine flips (xs : List Int) : List (List Bool)
 -- Equality has to be passed along, like any other function.
 routine contains {T} (eq : T → T → Bool) (x : T) (xs : List T) : Bool
   requires
+    defined: allows eq
     equality: equality eq
   ensures
     meaning: result = (x ∈ xs)
@@ -192,6 +196,8 @@ routine fusion (x : Int) : Int
 
 -- ✗ Wrong: `f` can return different things for `x` and `y`.
 routine constant {T U} (f : T → U) (x y : T) : U
+  requires
+    defined: allows f
   ensures
     first: result = f x
     second: result = f y

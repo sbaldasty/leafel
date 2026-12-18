@@ -61,8 +61,8 @@ routines at the end of a module.
      writing the soundness proof; the statements of correctness; laws.
    - `Records`: the theorems that belong to a record, and its `Leafel.Valid` instance.
 
-   Generator functions take `gen : Gen` (in `Print`): the module's name, records and
-   routines. `gen.record r` and `gen.routine f` look one up, and panic if there is none,
+   Generator functions take `gen : Gen` (in `Print`): the module's name, records,
+   routines and predicates. `gen.record r` and `gen.routine f` look one up, and panic if there is none,
    since the checker has made sure there is. Helpers for writing text (`indent`, `applied`,
    `lines`, `conj`, `tuple`, ...) are in `Leafel.Text`, which only the generator opens.
 7. `Main.lean`: the commands. It writes temporary Lean files under `.lake/leafel/` to
@@ -98,16 +98,16 @@ Leafel identifiers can't contain `'`, so names with `'` never clash with source 
 | `e'f` | that the code of `f` returns `f.Value` and meets its contract |
 | `b'f` | that `f.Value` equals what the body of `f` says |
 | `y'f` | that the code of `f` yields the body's value (`Leafel.Yields`) |
-| `v'f` | that `f`, as a value, is valid: it has no `requires`, so its code returns a valid result for valid arguments |
+| `v'f` | that `f`, as a value, is defined wherever its arguments are valid and meet its `requires` |
+| `v'f'i` | the same for a generic `f`, at the `i`th choice of types where it is a value and validity is written out (`Gen.valuedInstances`) |
 | `h'n` | a fact on the current path: a condition, an equation, a validity |
 | `v'n` | that the `n`th parameter that can be invalid is valid; `v'` is also the bound variable of validity lambdas |
-| `x'n`, `w'n` | inside a `fun` over a function's arguments: argument `n`, and that it is valid, as in a proof that a routine is valid as a value; `x'n` is also argument `n` of a domain in `Theorems.lean` |
-| `e'` | in `v'f` for a generic `f`: that the value is `f` at its type parameters |
+| `x'n` (in `Theorems.lean`) | argument `n` of a domain, the `fun` that says where a function given to a definition from Lean is defined |
 | `q'i` | part `i` of what `f` ensures |
 | `measure'`, `main'`, `k'`, `ih'`, `k'lt` | the induction for a recursive routine |
 | `R.valid'def` (in `Theorems.lean`) | what it takes for a value of the record `R` to be valid, for `grind` |
 | `dom'f` (in `Theorems.lean`) | the domain of `f`, in the check that a definition from Lean has its declared type |
-| `g'v` (in `Theorems.lean`) | a generic routine as a value, in the premise that says it is valid |
+| `a'n` (in `Theorems.lean`) | argument `n` of a function in `allows f`, which says that `f` is defined at every valid argument |
 
 Theorems refer to a predicate `p` as `Predicate.p`, and to a definition from Lean as
 `Bridge.p`, because a law's theorem may have the same name.

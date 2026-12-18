@@ -97,6 +97,8 @@ inductive Pure where
   | bridged (name : String) (args : List Pure) (result : Option Ty)
   /-- A condition on some arguments, `fun x'1 x'2 => body`: the domain of a function. -/
   | lam (params : List (String × Ty)) (body : Pure)
+  /-- That the function `f` is defined at these arguments: its code returns a valid result. -/
+  | allows (f : Pure) (args : List Pure)
   deriving Inhabited, BEq
 
 /-- The expressions directly inside this one, in order. -/
@@ -106,7 +108,7 @@ def Pure.children : Pure → List Pure
   | .not a | .neg a | .length a | .value a | .forallTypes _ a | .field a .. | .valid a | .lam _ a => [a]
   | .ite c a b | .cases c a _ _ b => [c, a, b]
   | .quant _ _ over body => (match over with | .inl _ => [] | .inr xs => [xs]) ++ [body]
-  | .app f _ args _ => f :: args
+  | .app f _ args _ | .allows f args => f :: args
   | _ => []
 
 /-- Apply `f` to each expression directly inside this one, and keep the rest. A traversal
@@ -129,6 +131,7 @@ def Pure.mapChildren (f : Pure → Pure) : Pure → Pure
   | .valid e => .valid (f e)
   | .bridged p args t => .bridged p (args.map f) t
   | .lam xs body => .lam xs (f body)
+  | .allows g args => .allows (f g) (args.map f)
   | e => e
 
 /-- This expression and every one inside it, each before those inside it. -/
@@ -137,7 +140,7 @@ partial def Pure.subterms (e : Pure) : List Pure := e :: e.children.flatMap subt
 partial def Pure.ty : Pure → Ty
   | var _ t | routine _ t | default t => t
   | int _ | neg _ | length _ => .int
-  | bool _ | not _ | quant .. | value _ | holds .. | forallTypes .. | valid _ | bridged _ _ none => .bool
+  | bool _ | not _ | quant .. | value _ | holds .. | forallTypes .. | valid _ | bridged _ _ none | allows .. => .bool
   | bridged _ _ (some t) => t
   | lam xs _ => xs.foldr (fun (_, t) r => .fn t r) .bool
   | app _ t .. => t
@@ -202,7 +205,7 @@ def Pure.needsEquality (op : Op) (a b : Pure) : Bool :=
 /-- Can Lean decide whether this is true? Or, if it isn't a `Bool`, can it be a value? -/
 partial def Pure.decidable : Pure → Bool
   | .bin op a b => a.decidable && b.decidable && !Pure.needsEquality op a b
-  | .valid _ | .quant _ _ (.inl _) _ | .holds .. | .forallTypes .. | .bridged _ _ none | .lam .. => false
+  | .valid _ | .quant _ _ (.inl _) _ | .holds .. | .forallTypes .. | .bridged _ _ none | .lam .. | .allows .. => false
   -- A domain is never a value, but it is only ever an argument of something from Lean.
   | .bridged _ args (some _) => args.all fun a => a matches .lam .. || a.decidable
   | e => e.children.all decidable
@@ -211,9 +214,9 @@ partial def Pure.decidable : Pure → Bool
 def Pure.routines (e : Pure) : List String :=
   e.subterms.filterMap fun | routine f _ => some f | _ => none
 
-/-- The variables that are called as functions. -/
+/-- The variables that are called as functions, or said to be defined somewhere. -/
 def Pure.calledVars (e : Pure) : List String :=
-  e.subterms.filterMap fun | app (var g _) .. => some g | _ => none
+  e.subterms.filterMap fun | app (var g _) .. | allows (var g _) _ => some g | _ => none
 
 /-- Does this use something defined in Lean? -/
 def Pure.usesLean (e : Pure) : Bool := e.subterms.any (· matches .bridged ..)
@@ -233,10 +236,11 @@ partial def Pure.renameRoutines (call : String → String) (value : String → T
   | routine f t => routine (if t matches .fn .. then value f t else call f) t
   | e => e.mapChildren (renameRoutines call value)
 
-/-- The routines that are values rather than called, such as arguments of other routines. -/
-partial def Pure.valueRoutines : Pure → List String
+/-- The routines that are values rather than called, such as arguments of other routines, and
+their types there. -/
+partial def Pure.valueRoutines : Pure → List (String × Ty)
   | app (routine _ _) _ args _ => args.flatMap valueRoutines
-  | routine f (.fn ..) => [f]
+  | routine f t@(.fn ..) => [(f, t)]
   | e => e.children.flatMap valueRoutines
 
 /-- Replace variables, renaming bound variables that would capture. -/
@@ -272,12 +276,18 @@ where
 /-- Something that must hold for a call in a contract or a law to be allowed. -/
 structure Duty where
   pos : Pos
-  /-- The routine called, and the clause of its `requires`. -/
+  /-- The routine called, and the clause of its `requires`. For a function that is a
+  variable, the clause is `allows`, and there is no text. -/
   routine : String
   clause : String
   text : String
   prop : Pure
   deriving Inhabited
+
+/-- What must be shown, in a sentence about `caller`, such as "the invariant of `Range`". -/
+def Duty.description (d : Duty) (caller : String) : String :=
+  if d.clause == "allows" then s!"{caller} calls `{d.routine}`, which must allow its arguments"
+  else s!"{caller} calls `{d.routine}`, which requires `{d.text}`"
 
 /-- A checked clause of a contract, or a law. `prop` includes what the clause assumes
 about the values it quantifies over. -/
@@ -376,13 +386,6 @@ def Ty.hasRecord : Ty → Bool
   | .bridged _ args => args.attach.any fun ⟨a, _⟩ => a.hasRecord
   | _ => false
 
-/-- Does a value of this type contain functions? -/
-def Ty.hasFn : Ty → Bool
-  | .fn .. => true
-  | .list t => t.hasFn
-  | .record _ args | .bridged _ args => args.attach.any fun ⟨a, _⟩ => a.hasFn
-  | _ => false
-
 mutual
 
 /-- The type, as the source writes it, or with `qualify` as Lean does: a type from Lean is
@@ -471,7 +474,7 @@ def Core.pures : Core → List Pure
 def Spec.pures (s : Spec) : List Pure := s.prop :: s.duties.map (·.prop)
 
 /-- The routines that are values somewhere in a routine: in its contract, its laws or its body. -/
-def CheckedRoutine.valueRoutines (r : CheckedRoutine) : List String :=
+def CheckedRoutine.valueRoutines (r : CheckedRoutine) : List (String × Ty) :=
   ((r.sig.requires ++ r.sig.ensures ++ r.laws).flatMap (·.pures) ++ r.body.steps.flatMap (·.pures)).flatMap
     (·.valueRoutines)
 

@@ -12,12 +12,11 @@ invariant. `none` if there is nothing to it. Where the type has type parameters 
 records, this is `Pure.valid`, which leaves the meaning open. Otherwise it is written out,
 in the shape that `Leafel.Valid` gives it. -/
 partial def Ty.validity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option Pure :=
-  if !t.hasRecord && !t.hasFn then (if t.vars.isEmpty then none else some (.valid e)) else
+  -- Every function is valid: where it is defined is up to `allows`.
+  if t matches .fn .. then none else
+  if !t.hasRecord then (if t.vars.isEmpty then none else some (.valid e)) else
   match t with
-  | .int | .bool | .string => none
-  -- A function is valid if its code returns a valid result for valid arguments. That is up to
-  -- the code, so it is never written out.
-  | .fn .. => some (.valid e)
+  | .int | .bool | .string | .fn .. => none
   | .var _ => some (.valid e)
   -- What makes a value of a type from Lean valid is up to Bridge/<Module>.lean, which says so
   -- for any choice of its type parameters. It matters only if they can be invalid.
@@ -44,10 +43,10 @@ partial def Ty.validity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option
     parts.getLast?.map fun last => parts.dropLast.foldr (.bin .and) last
 
 /-- Is every value of this type valid, by definition? Then `Leafel.valid` means `True` for it.
-For a list, it means that each element is valid, for a function what `Leafel.Valid` says,
-and for a type from Lean with type parameters, what Bridge/<Module>.lean says. -/
+For a list, it means that each element is valid, and for a type from Lean with type
+parameters, what Bridge/<Module>.lean says. -/
 partial def Ty.trivialValid (recs : List CheckedRecord) : Ty → Bool
-  | .int | .bool | .string | .bridged _ [] => true
+  | .int | .bool | .string | .fn .. | .bridged _ [] => true
   | .record r _ => match recs.find? (·.name == r) with
     | some rd => let t := Ty.record r (rd.types.map .var); (t.validity recs (.var "x" t)).isNone
     | none => true

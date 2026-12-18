@@ -33,7 +33,7 @@ private def reserved : List String := "abbrev at attribute axiom bif break by ca
    partial_fixpoint postfix prefix private protected public recall renaming repeat reprove return \
    scoped seal section set_option show simproc sorry structure suffices syntax termination_by \
    decreasing_by theorem try universe unless unsafe unseal until using variable where while check \
-   decide div length measure mod pure result".splitOn " "
+   allows decide div length measure mod pure result".splitOn " "
 
 private def checkName (pos : Pos) (x : String) : M Unit := do
   if reserved.contains x then err pos s!"`{x}` is reserved: choose another name"
@@ -207,6 +207,7 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
     if (← get).bridged.any (·.name == x) then err pos s!"`{x}` comes from Lean and needs arguments"
     if (← get).sigs.any (·.name == x) then err pos s!"`{x}` is a routine and needs arguments"
     if x == "result" then err pos "`result` can only be used in `ensures`"
+    if x == "allows" then err pos "`allows` needs a function, as in `allows f` or `allows f x`"
     if place == .law then err pos s!"unknown name `{x}` (a law can't use the parameters, but it can begin with `∀ {x} : ...`)"
     err pos s!"unknown name `{x}`"
   | .int _ n => return .int n
@@ -247,6 +248,7 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
     expectTy a.pos .int p
     return .neg p
   | .call pos f args => do
+    if f == "allows" then return ← checkAllows place env pos args
     unless f == "length" do return ← checkApp place env want pos f args
     let [a] := args | err pos "`length` takes one argument"
     let p ← checkPure place env none a
@@ -315,9 +317,33 @@ private partial def checkFields (place : Place) (env : Env) (want : Option Ty) (
   let (es, types) ← orderFields pos rd τ out old
   return .make rd.name types es
 
-/-- Check an argument that has to be a function of type `t`. `run` says whether a routine is
-to call it, as opposed to a predicate being about it. -/
-private partial def checkFunction (place : Place) (env : Env) (run : Bool) (τ : Types) (t : Ty) (a : Expr) :
+/-- Check `allows f x`, that the function `f` is defined at `x`, or `allows f`, that it is
+defined at every valid argument. -/
+private partial def checkAllows (place : Place) (env : Env) (pos : Pos) (args : List Expr) : M Pure := do
+  if place == .code then err pos "`allows` can only be used in contracts, laws, invariants and predicates"
+  let f :: rest := args | err pos "`allows` needs a function, as in `allows f` or `allows f x`"
+  let .ident fpos g := f | err f.pos "expected the name of a function"
+  if !rest.isEmpty then
+    let .app f _ args _ ← checkApp place env none pos g rest | err fpos s!"`{g}` isn't a function"
+    return .allows f args
+  let s ← get
+  let fn ← match env.lookup g with
+    | some e => if e.ty matches .fn .. then pure e else err fpos s!"`{g}` isn't a function"
+    | none =>
+      match if place == .predicate then none else s.sigs.find? (·.name == g) with
+      | none => err fpos s!"unknown function `{g}`"
+      | some sig =>
+        if g == s.self && place == .contract then err fpos s!"`{g}` can't be used in its own contract"
+        unless sig.typeNames.isEmpty do err fpos s!"can't tell which types `{g}` is used with here: give it arguments"
+        pure (Pure.routine g sig.ty)
+  -- Every valid argument, as a quantifier over the parameters' types would say.
+  let xs := fn.ty.uncurry.1.zipIdx.map fun (t, i) => (s!"a'{i + 1}", t)
+  let body := Pure.allows fn (xs.map fun (x, t) => .var x t)
+  return xs.foldr (init := body) fun (x, t) b =>
+    .quant true x (.inl t) (match t.validity s.records (.var x t) with | some v => .bin .imp v b | none => b)
+
+/-- Check an argument that has to be a function of type `t`. -/
+private partial def checkFunction (place : Place) (env : Env) (τ : Types) (t : Ty) (a : Expr) :
     M (Pure × Types) := do
   let .ident pos g := a | err a.pos s!"expected the name of a function of type {(t.inst τ).show}"
   if let some e := env.lookup g then return (e, ← bindTypes pos τ t e)
@@ -338,8 +364,6 @@ private partial def checkFunction (place : Place) (env : Env) (run : Bool) (τ :
   unless sig.typeNames.all (σ.lookup · |>.isSome) do err pos s!"can't tell which types `{g}` is used with here"
   let ty := sig.ty.inst σ
   let τ ← bindTypes pos τ t (.routine g ty)
-  if run && !sig.requires.isEmpty then
-    err pos s!"`{g}` can't be an argument, because it has a `requires`: whatever calls it wouldn't know that"
   return (.routine g ty, τ)
 
 /-- Check the use of a function or a predicate. -/
@@ -348,17 +372,17 @@ private partial def checkApp (place : Place) (env : Env) (want : Option Ty) (pos
   if let some (.var g (.fn a b)) := env.lookup f then
     if place == .code then err pos s!"a quantifier can't call functions such as `{f}`, except in a contract"
     let (params, result) := (Ty.fn a b).uncurry
-    return .app (.var g (.fn a b)) result (← checkArgs true (Ty.rigid params) params).1 pos
+    return .app (.var g (.fn a b)) result (← checkArgs (Ty.rigid params) params).1 pos
   if let some p := (← get).predicates.find? (·.name == f) then
     if place == .code then err pos s!"`{f}` is a predicate, so it can't be used in code"
     let s ← get
-    return (Pure.holds f (← checkArgs false [] (p.params.map (·.2))).1).expand s.records s.predicates
+    return (Pure.holds f (← checkArgs [] (p.params.map (·.2))).1).expand s.records s.predicates
   if let some b := (← get).bridged.find? (·.name == f) then
     if place == .code then err pos s!"`{f}` comes from Lean, so it can only be used in contracts, laws and invariants"
     let τ := match want, b.result with
       | some w, some r => (r.unify [] w).getD []
       | _, _ => []
-    let (args, τ) ← checkArgs false τ (b.params.map (·.2))
+    let (args, τ) ← checkArgs τ (b.params.map (·.2))
     -- Each function comes with its domain, which the Lean definition can't see otherwise.
     let args ← args.flatMapM fun a => do
       if a.ty matches .fn .. then return [a, ← domain a] else return [a]
@@ -400,10 +424,10 @@ where
       | none => .bool true
     return .lam xs (body.expand s.records s.predicates)
   call (sig : Signature) : M Pure := do
-    let (args, τ) ← checkArgs true ((want.bind (sig.result.unify [])).getD []) (sig.params.map (·.2))
+    let (args, τ) ← checkArgs ((want.bind (sig.result.unify [])).getD []) (sig.params.map (·.2))
     let sig := sig.instTypes τ
     return .app (.routine sig.name sig.ty) sig.result args pos
-  checkArgs (run : Bool) (τ : Types) (params : List Ty) : M (List Pure × Types) := do
+  checkArgs (τ : Types) (params : List Ty) : M (List Pure × Types) := do
     unless args.length == params.length do
       err pos s!"`{f}` takes {params.length} argument(s), but is given {args.length}"
     let mut τ := τ
@@ -413,7 +437,7 @@ where
       for ((a, t), i) in (args.zip params).zipIdx do
         if out[i]!.isSome || (!last && (← mustWait env τ t a)) then continue
         if t matches .fn .. then
-          let (p, τ') ← checkFunction place env run τ t a
+          let (p, τ') ← checkFunction place env τ t a
           τ := τ'; out := out.set! i (some p)
         else
           let p ← checkPure place env (t.known τ) a
@@ -481,6 +505,7 @@ private partial def lower (env : Env) (want : Option Ty) (name : String) (e : Ex
   | .not _ a => lower env none "r" a fun p => do expectTy a.pos .bool p; k (.not p)
   | .neg _ a => lower env none "r" a fun p => do expectTy a.pos .int p; k (.neg p)
   | .call pos f args => do
+    if f == "allows" then err pos "`allows` can only be used in contracts, laws, invariants and predicates"
     if f == "length" then
       let [a] := args | err pos "`length` takes one argument"
       return ← lower env none "r" a fun p => do
@@ -576,7 +601,7 @@ where
     | ((a, t), i) :: todo => do
       if !last && (← mustWait env τ t a) then return ← go last τ todo (later ++ [((a, t), i)]) done
       if t matches .fn .. then
-        let (p, τ) ← checkFunction .code env true τ t a
+        let (p, τ) ← checkFunction .code env τ t a
         return ← go last τ todo later ((i, p) :: done)
       lower env (t.known τ) "r" a fun p => do go last (← bindTypes a.pos τ t p) todo later ((i, p) :: done)
 

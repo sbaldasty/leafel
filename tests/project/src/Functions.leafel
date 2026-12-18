@@ -15,6 +15,8 @@ routine double (x : Int) : Int := x + x
 
 -- Functions as parameters. `triple` is a parameter here, and a routine further down.
 routine map (triple : Int → Int) (xs : List Int) : List Int
+  requires
+    defined: allows triple
   ensures
     same_length: length result = length xs
     images: ∀ y ∈ result, ∃ x ∈ xs, y = triple x
@@ -44,6 +46,7 @@ routine triples (xs : List Int) (b : Bool) : List Int
 
 routine compose (f g : Int → Int) (pick : Int → Bool → List Int → Int) (x : Int) : Int
   requires
+    defined: allows f ∧ allows g ∧ allows pick
     inverse: ∀ y : Int, f (g y) = y
   ensures
     same: pick x true [] = x → result = x
@@ -69,6 +72,8 @@ routine roundTrip (x : Int) : Int
 
 -- ✗ Wrong: nobody promised that `f` returns something that `half` allows.
 routine halfOf (f : Int → Int) (xs : List Int) : Int
+  requires
+    defined: allows f
   ensures
     allowed: ∀ x : Int, half (f x) = half (f x)
   := length xs
@@ -90,3 +95,42 @@ routine assertions (x : Int) (b : Bool) : Int
      assert same: y ≤ x
      assert again: y ≤ x
      y
+
+-- A routine with a `requires` can be an argument, where it is defined for each element.
+routine mapSome (f : Int → Int) (xs : List Int) : List Int
+  requires
+    defined: ∀ x ∈ xs, allows f x
+  ensures
+    same_length: length result = length xs
+  := match xs with
+     | [] => []
+     | x :: rest => f x :: mapSome f rest
+
+routine halves (xs : List Int) : List Int
+  requires
+    nonnegative: ∀ x ∈ xs, x ≥ 0
+  ensures
+    same_length: length result = length xs
+  := mapSome half xs
+
+-- ✗ Wrong: `map` needs a function that is defined everywhere, and `half` isn't.
+routine allHalves (xs : List Int) : List Int
+  requires
+    nonnegative: ∀ x ∈ xs, x ≥ 0
+  := map half xs
+
+-- `allows` with a routine, and a law that assumes it for the function it quantifies over.
+routine applyAt (f : Int → Int) (x : Int) : Int
+  requires
+    defined: allows f x
+  ensures
+    applies: result = f x
+  satisfies
+    any: ∀ f : Int → Int, ∀ x : Int, applyAt f x = f x
+  := f x
+
+routine halfOfFour (x : Int) : Int
+  ensures
+    defined: allows half 4 ∧ allows double
+    at_most_two: result ≤ 2
+  := applyAt half 4

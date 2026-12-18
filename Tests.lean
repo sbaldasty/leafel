@@ -59,7 +59,12 @@ def rejected : List (String × String) := [
   ("routine f (g : Int → Int) : Int := g true", "1:38: expected type Int, but this has type Bool"),
   ("routine f (g : Int → Int) : Bool := ∀ x ∈ [1], g x = x", "1:48: a quantifier can't call functions such as `g`, except in a contract"),
   ("routine f (g : (Int → Int) → Int) : Int := 1", "1:21: expected `)`, found `→`"),
-  ("routine g (x : Int) : Int requires a: x > 0 := x\nroutine h (f : Int → Int) : Int := f 1\nroutine f (x : Int) : Int := h g", "3:32: `g` can't be an argument, because it has a `requires`: whatever calls it wouldn't know that"),
+  ("routine f (g : Int → Int) : Bool := allows g 1", "1:37: `allows` can only be used in contracts, laws, invariants and predicates"),
+  ("routine f (g : Int → Int) : Int ensures a: allows 3 := 1", "1:51: expected the name of a function"),
+  ("routine f (g : Int → Int) : Int ensures a: allows := 1", "1:44: `allows` needs a function, as in `allows f` or `allows f x`"),
+  ("routine f (x : Int) : Int ensures a: allows x := 1", "1:45: `x` isn't a function"),
+  ("routine f (allows : Int) : Int := 1", "1:12: `allows` is reserved: choose another name"),
+  ("routine g {T} (x : T) : T := x\nroutine f (x : Int) : Int ensures a: allows g := 1", "2:45: can't tell which types `g` is used with here: give it arguments"),
   ("routine g (x : Int) : Int requires a: x > 0 := x\nroutine h (f : Int → Int) : Int := f 1\nroutine f (x : Int) : Int := h f", "3:32: `f` can't be an argument in its own body or contract"),
   ("routine g (x : Int) : Int requires a: x > 0 := x\nroutine h (f : Int → Int) : Int := f 1\nroutine f (x : Int) : Int := h 3", "3:32: expected the name of a function of type Int → Int"),
   ("routine g (x : Int) : Int requires a: x > 0 := x\nroutine h (f : Int → Int) : Int := f 1\nroutine f (x : Int) : Int := h h", "3:32: expected type Int → Int, but this has type (Int → Int) → Int"),
@@ -277,8 +282,8 @@ def main : IO UInt32 := do
   f.expectPart "callee's body" "✗ lawless (0/1 theorems)" status
   f.expectPart "calls in contracts" "✗ careful (2/3 theorems)" status
   f.expectPart "calls in contracts" "unproved: `careful` calls `half`, which requires `x_nonneg: x >= 0`" status
-  f.expectPart "parameter's result" "✗ halfOf (1/2 theorems)" status
-  f.expectPart "wrong argument" "✗ wrongInverse (0/1 theorems)" status
+  f.expectPart "parameter's result" "✗ halfOf (2/3 theorems)" status
+  f.expectPart "wrong argument" "✗ wrongInverse (1/2 theorems)" status
   f.expectPart "guards" "✗ unguarded (0/8 theorems)" status
   f.expectPart "guards" "not automatic: the call to `half` at" ((status.splitOn "unguarded.constant").getLast!)
   f.expectPart "guards" "x ≥ 0 ∧ y ≥ 0 ∧ sameHalf x y = true → sameHalf y x = true"
@@ -296,7 +301,7 @@ def main : IO UInt32 := do
 
   -- The calls in an invariant must be allowed, and that is up to the record.
   f.expectPart "invariant calls" "routines and 3 of 4 records verified" status
-  f.expectPart "invariant calls" "✗ record Careless (0/1 theorems)\n      src/Records.leafel:380:12: unproved: the invariant of `Careless` calls `half`, which requires `x_nonneg: x >= 0`\n        Records.Careless.calls_half.x_nonneg\n        not automatic: the call to `half` at 380:12\n      relies on `wrongAbs`, which isn't verified" status
+  f.expectPart "invariant calls" "✗ record Careless (0/1 theorems)\n      src/Records.leafel:391:12: unproved: the invariant of `Careless` calls `half`, which requires `x_nonneg: x >= 0`\n        Records.Careless.calls_half.x_nonneg\n        not automatic: the call to `half` at 391:12\n      relies on `wrongAbs`, which isn't verified" status
   -- A field named after a function in the theorem is renamed there.
   f.expectPart "invariant calls" "∀ atMost' : Int,\n  ∀ span : Span," (← IO.FS.readFile s!"{odd}/Generated/Records/Theorems.lean")
 
@@ -368,18 +373,18 @@ def main : IO UInt32 := do
   f.expectPart "missing from Lean" missing (← run demo ["status"])
   let json ← run demo ["status", "--json"]
   f.expectPart "missing from Lean, json" "\"state\": \"invalid\"" json
-  f.expectPart "missing from Lean, json" "\"line\": 212" json
+  f.expectPart "missing from Lean, json" "\"line\": 213" json
   -- A type with type parameters has to say which of its values are valid.
   reset
   let bagValidity := (((← IO.FS.readFile bridge).splitOn "/-- A bag is valid").getD 1 "").splitOn "abbrev contents"
   edit bridge s!"/-- A bag is valid{bagValidity.head!}" ""
   let unvalidated := "Bridge/Demo.lean doesn't say which values of the type `Bag` are valid. Give it instances of `Leafel.Valid` and `Leafel.AllValid`, such as:\n\nnamespace Demo.Bridge\n\n/-- Which values are valid: usually those whose parts of type `T` are. -/\ninstance {T : Type} [Leafel.Valid T] : Leafel.Valid (Bag T) :=\n  sorry\n\n/-- All are when all values of type `T` are. -/\ninstance {T : Type} [Leafel.Valid T] [Leafel.AllValid T] : Leafel.AllValid (Bag T) :=\n  sorry\n\nend Demo.Bridge"
   f.expectPart "validity from Lean" unvalidated (← run demo ["status"])
-  f.expectPart "validity from Lean, json" "\"line\": 256" (← run demo ["status", "--json"])
+  f.expectPart "validity from Lean, json" "\"line\": 257" (← run demo ["status", "--json"])
   reset
   edit bridge ":= Int.gcd a b" ":= sorry"
   let status ← run demo ["status"]
-  f.expectPart "sorry from Lean" "src/Demo.leafel: 24 of 25 routines and 1 of 1 records verified\n  src/Demo.leafel:212:1: `gcdOf` uses `sorry` in Bridge/Demo.lean, so nothing that mentions it is proved" status
+  f.expectPart "sorry from Lean" "src/Demo.leafel: 24 of 25 routines and 1 of 1 records verified\n  src/Demo.leafel:213:1: `gcdOf` uses `sorry` in Bridge/Demo.lean, so nothing that mentions it is proved" status
   f.expectPart "sorry from Lean" "✗ euclid (3/4 theorems)" status
   f.expectPart "sorry from Lean, json" "\"leanSorry\":\n  [{\"name\": \"gcdOf\"" (← run demo ["status", "--json"])
   -- The hand-written proof of `euclid` no longer compiles.

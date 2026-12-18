@@ -40,9 +40,6 @@ def paramNames (sig : Signature) : List String := sig.params.map (·.1)
 def Signature.app (sig : Signature) : Pure :=
   .app (.routine sig.name sig.ty) sig.result (sig.params.map fun (x, t) => .var x t)
 
-/-- Names for the arguments of a function of type `t`: `x'1`, `x'2`, ... -/
-def argNames (t : Ty) : List String := (List.range t.uncurry.1.length).map fun i => s!"x'{i + 1}"
-
 /-- The code of a routine, applied to its parameters. -/
 def Signature.run (gen : Gen) (sig : Signature) : String :=
   applied s!"{gen.module}.{sig.name}" (sig.params.map (·.1))
@@ -91,6 +88,19 @@ def Signature.functions (gen : Gen) (sig : Signature) : List String :=
   (sig.requires ++ sig.ensures).flatMap (·.functions) ++
     (sig.result :: sig.params.map (·.2)).flatMap (·.invariantRoutines gen)
 
+/-- Is the routine a value somewhere, so that theorems know it as one? -/
+def Gen.valuedRoutine (gen : Gen) (sig : Signature) : Bool := gen.valued.contains sig.name
+
+/-- A generic routine at the types where it is a value and they can hold invalid records. What
+is known about it at its own types says `Leafel.valid` of them, which a theorem doesn't relate
+to the invariants it writes out, so it knows the routine at these types as well. -/
+def Gen.valuedInstances (gen : Gen) (sig : Signature) : List (Types × Signature) :=
+  if sig.typeNames.isEmpty then [] else
+  let τs := gen.valuedAt.filterMap fun (f, t) =>
+    if f != sig.name then none
+    else (sig.ty.unify [] t).filter fun τ => τ.any fun (_, u) => u.hasRecord && gen.canBeInvalid u
+  τs.eraseDups.map fun τ => (τ, sig.instExpand gen.records gen.predicates τ)
+
 def Core.asserts (c : Core) : List Spec :=
   c.steps.filterMap fun | .assert p _ => some p | _ => none
 
@@ -101,7 +111,8 @@ def subjects (gen : Gen) (self : String) (known opened : List String) : List Sub
     if !wanted.contains r.sig.name then (wanted, out) else
     let open_ := opened.contains r.sig.name
     let lawful := r.sig.name != self && !r.laws.isEmpty
-    (wanted ++ r.sig.functions gen ++ (if lawful then r.laws.flatMap (·.functions) else []) ++
+    (wanted ++ r.sig.functions gen ++ (gen.valuedInstances r.sig).flatMap (·.2.functions gen) ++
+      (if lawful then r.laws.flatMap (·.functions) else []) ++
       (if open_ then r.body.callees else []), 
       { routine := r, open_, lawful } :: out)
   ss
@@ -125,26 +136,17 @@ def Spec.paths (law : Spec) : List (Path × Pure) :=
     else out ++ [({ pos := d.pos, note := s!"the call to `{d.routine}`", premises := [], goal := d.prop.prop : Path }, d.prop)]
   duties ++ [({ pos := law.pos, note := "the law", premises := [], goal := law.prop.prop }, law.prop)]
 
-/-- Is the routine a value somewhere, so that theorems know it as one? -/
-def Gen.valuedRoutine (gen : Gen) (sig : Signature) : Bool := gen.valued.contains sig.name
-
-/-- Is the routine, as a value, valid: does it return a valid result for any valid arguments?
-Only if it has no `requires`. -/
-def Gen.validValue (gen : Gen) (sig : Signature) : Bool := gen.valuedRoutine sig && sig.requires.isEmpty
-
-/-- That the routine, as a value, is valid. A generic one is valid at every type, said so
-that `grind` uses it only where the routine is: from `∀ T, Leafel.valid (f (T := T))`, it
-would make `f` at every type it knows, and `f` brings types of its own. -/
-private def Signature.validValue (sig : Signature) : String :=
-  let at_ := applied sig.name (sig.typeNames.map fun x => s!"({x} := {x})")
-  if sig.typeNames.isEmpty then s!"Leafel.valid {at_}"
-  else s!"∀ {typeBinder sig.typeNames}, ∀ g'v, g'v = {at_} → Leafel.valid g'v"
+/-- That the routine, as a value, is defined at its parameters. -/
+def Signature.allows (sig : Signature) : Pure :=
+  .allows (.routine sig.name sig.ty) (sig.params.map fun (x, t) => .var x t)
 
 /-- A function, and what is known about it, as premises of a theorem. -/
 def Subject.known (gen : Gen) (s : Subject) : List Known :=
   let sig := s.routine.sig
   let always (p : String) := s!"({sig.always gen fun _ => p})"
-  let facts := (if gen.validValue sig then [s!"({sig.validValue})"] else []) ++
+  -- A routine that is a value is defined wherever it may be called.
+  let allows := (sig :: (gen.valuedInstances sig).map (·.2)).map fun sig => s!"({sig.always gen fun _ => sig.allows.prop})"
+  let facts := (if gen.valuedRoutine sig then allows else []) ++
     (if s.open_ then [always s.routine.equation] else []) ++ (sig.ensured gen).map (always ·.prop) ++
     if s.lawful then s.routine.laws.flatMap fun law => law.paths.map fun (_, p) => p.prop 26 else []
   .fn sig.name sig.typeNames sig.ty (gen.valuedRoutine sig) :: facts.map (.fact "")
@@ -175,30 +177,13 @@ private partial def Core.yields (gen : Gen) (σ : List (String × Pure)) : Core 
 /-! ## Functions as arguments
 
 A function that is an argument is a value, `Leafel.Fn1`, `Leafel.Fn2`, ...: its code. Code
-and theorems see the same value, and a routine that takes functions is correct for any valid
-ones, which return valid results for valid arguments. A routine is valid as a value if it has
-no `requires`; a routine that takes records, which is correct only for valid ones, is too. -/
+and theorems see the same value, and a routine that takes functions is correct for any that
+are defined where its `requires` says. A routine, as a value, is defined wherever its
+`requires` holds and its arguments are valid. -/
 
 /-- What a statement of correctness says of a routine's code. -/
 def Signature.returns (gen : Gen) (sig : Signature) (post : String) : String :=
   s!"Leafel.Returns ({sig.run gen}) fun result => {post}"
-
-/-- A proof that the routine `g`, as a value of type `gty`, is valid: given valid arguments,
-its code returns a valid result. That is what `c'g` says, which `correct` names, at the
-types that its type parameters stand for in `gty`. -/
-def Gen.valueValidity (gen : Gen) (g : String) (gty : Ty) (correct : String := s!"c'{g}") : String :=
-  let gsig := (gen.routine g).sig
-  let τ := (gsig.ty.unify [] gty).getD []
-  let types := gsig.typeNames.map fun x => paren true ((τ.lookup x).getD (.var x)).lean
-  let xs := argNames gty
-  let valid := gsig.params.zipIdx.filterMap fun ((_, t), i) =>
-    if gen.canBeInvalid t then some s!"w'{i + 1}" else none
-  let result := gty.uncurry.2
-  let resultValid :=
-    if !gen.canBeInvalid gsig.result then trivialProof gen result
-    else if gsig.ensures.isEmpty then "q" else "q.1"
-  let binders := xs.zipIdx.flatMap fun (x, i) => [x, s!"w'{i + 1}"]
-  s!"(Leafel.Fn{xs.length}.valid_of fun {" ".intercalate binders} => Leafel.Returns.mono ({applied correct (types ++ xs ++ valid)}) fun _ q => {resultValid})"
 
 /-- What a fact about all calls to the function is about, after its types: its parameters, that
 they are valid, and its `requires`. -/
@@ -225,8 +210,8 @@ def Subject.returns (gen : Gen) (s : Subject) : String :=
   s!"have h' := Leafel.Yields.value.returns {s.result gen "c"}; h'"
 
 /-- Steps that establish `Subject.known` for the real function: `e'f` says that the code of
-`f` computes it and meets its contract, `v'f` that it is valid as a value, `b'f` that it
-does what the body says, and `l'f'1'1` and so on are the laws. This uses `c'f`, which says
+`f` computes it and meets its contract, `v'f` that, as a value, it is defined wherever it
+may be called, `b'f` that it does what the body says, and `l'f'1'1` and so on are the laws. This uses `c'f`, which says
 that `f` is correct, and `l'f`. -/
 def Subject.establish (gen : Gen) (s : Subject) : Array String :=
   let sig := s.routine.sig
@@ -239,14 +224,24 @@ def Subject.establish (gen : Gen) (s : Subject) : Array String :=
   let laws := s.routine.laws.zipIdx 1 |>.map fun (law, i) =>
     tuple ((law.paths.zipIdx 1).map fun (_, j) => s!"l'{f}'{i}'{j}")
   let types := sig.typeNames
-  let valid := if !gen.validValue sig then #[] else
-    let proof := gen.valueValidity f (sig.ty.inst []) s!"c'{f}"
-    if types.isEmpty then
-      #[s!"have v'{f} : Leafel.valid {fnValue s!"{gen.module}.{f}" sig.ty} :=", s!"  {proof}"]
-    else
-      let at_ := s!"(Leafel.Fn{sig.params.length}.mk {paren true (applied s!"{gen.module}.{f}" (types.map fun x => s!"({x} := {x})"))})"
-      #[s!"have v'{f} : ∀ {typeBinder types}, ∀ g'v, g'v = {at_} → Leafel.valid g'v :=",
-        s!"  fun {" ".intercalate (typeIntros types)} _ e' => e' ▸ {proof}"]
+  -- What `c'f` says of the result: that it is valid, if it can be invalid, and `ensures`.
+  let resultValid :=
+    if !gen.canBeInvalid sig.result then trivialProof gen sig.result
+    else if sig.ensures.isEmpty then "q" else "q.1"
+  let valid := if !gen.valuedRoutine sig then #[] else
+    #[s!"have v'{f} : {sig.always gen (which := real) fun _ => (real sig.allows).prop} :=",
+      s!"  fun {" ".intercalate (s.binders gen)} => Leafel.Fn{sig.params.length}.allows_of (Leafel.Returns.mono {s.result gen "c"} fun _ q => {resultValid})"] ++
+    -- At types that hold records, from `v'f`: validity written out is `Leafel.valid` there.
+    ((gen.valuedInstances sig).zipIdx 1).toArray.flatMap fun ((τ, inst), i) =>
+      let validity := (sig.paramValidity gen).map fun (x, _) =>
+        match ((inst.paramValidity gen).zipIdx 1).find? (·.1.1 == x) with
+        | some (_, j) => s!"v'{j}"
+        | none => trivialProof gen ((inst.params.lookup x).getD .int)
+      let requires := (inst.requires.zipIdx 1).map fun (_, j) => s!"h'{j}"
+      let binders := typeIntros inst.typeNames ++ paramNames inst ++ inst.validNames gen ++ requires
+      let types := types.map fun x => s!"({((τ.lookup x).getD (.var x)).lean})"
+      #[s!"have v'{f}'{i} : {inst.always gen (which := real) fun _ => (real inst.allows).prop} :=",
+        s!"  fun {" ".intercalate binders} => {applied s!"v'{f}" (types ++ paramNames inst ++ validity ++ requires)}"]
   #[s!"have e'{f} : {returns} :=",
     -- Without the `have`, Lean might run the code to make the types match.
     s!"  fun {" ".intercalate (s.binders gen)} => {s.returns gen}"] ++ valid ++
@@ -265,7 +260,8 @@ def Subject.args (gen : Gen) (s : Subject) : List String :=
   let f := sig.name
   let qs := ((sig.ensured gen).zipIdx 1).map fun (_, i) => s!"q'{i}"
   let value := if gen.valuedRoutine sig then fnValue s!"{gen.module}.{f}" sig.ty else s!"{gen.module}.{f}.Value"
-  let valid := if gen.validValue sig then [s!"v'{f}"] else []
+  let valid := if !gen.valuedRoutine sig then [] else
+    s!"v'{f}" :: ((gen.valuedInstances sig).zipIdx 1).map fun (_, i) => s!"v'{f}'{i}"
   value :: valid ++ (if s.open_ then [s!"b'{f}"] else []) ++
   qs.map (fun q => s!"(fun {" ".intercalate (s.binders gen)} => have {tuple qs} := ({applied s!"e'{f}" (s.given gen)}).2; {q})") ++
   if s.lawful then (s.routine.laws.zipIdx 1).flatMap fun (law, i) =>

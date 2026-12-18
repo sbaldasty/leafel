@@ -69,14 +69,16 @@ noncomputable def value {α : Type} [Nonempty α] (m : Run α) : α :=
 
 A function that is a value, such as the argument of a routine, is its code, wrapped in
 `Fn1`, `Fn2`, ... by how many arguments it takes. Code and theorems see the same value. In
-theorems, `f x` is what the code returns, as `value` has it. -/
+theorems, `f x` is what the code returns, as `value` has it, and `f.allows x` says that the
+code returns a valid result. Every function value is valid: where it is defined is up to
+`allows`. -/
 
 open Lean in
 /-- Declare `Fn{n}`, a function of `n` arguments as a value, with what theorems need of it. -/
 local macro "leafel_fn" n:num : command => do
   let n := n.getNat
   let fn := mkIdent (.mkSimple s!"Fn{n}")
-  let apply := mkIdent (.str (.mkSimple s!"Fn{n}") "apply")
+  let name (s : String) := mkIdent (.str (.mkSimple s!"Fn{n}") s)
   let as : Array Ident := (Array.range n).map fun i => mkIdent (.mkSimple s!"α{i + 1}")
   let xs : Array Ident := (Array.range n).map fun i => mkIdent (.mkSimple s!"x{i + 1}")
   let β := mkIdent `β
@@ -84,20 +86,11 @@ local macro "leafel_fn" n:num : command => do
   let runTy ← as.foldrM (fun a acc => `($a → $acc)) (← `(Run $β))
   let pureTy ← as.foldrM (fun a acc => `($a → $acc)) (← `($β))
   let f := mkIdent `f
-  let valid ← xs.foldrM (fun x acc => `(∀ $x:ident, valid $x → $acc))
-    (← `(∃ r, ($f).run $xs* = pure r ∧ valid r))
-  let vs ← (as.push β).mapM fun a => `(bracketedBinder| [Valid $a])
+  let hf := mkIdent `hf
   let explicit ← (as.push β).mapM fun a => `(bracketedBinder| ($a : Type))
   let implicit ← (as.push β).mapM fun a => `(bracketedBinder| {$a : Type})
-  let hs : Array Ident := (Array.range n).map fun i => mkIdent (.mkSimple s!"h{i + 1}")
-  let hyps ← (xs.zip hs).mapM fun (x, h) => `(bracketedBinder| ($h : valid $x))
   let xsB ← xs.mapM fun x => `(bracketedBinder| {$x})
-  let validApply := mkIdent (.str (.mkSimple s!"Fn{n}") "valid_apply")
-  let returnsName := mkIdent (.str (.mkSimple s!"Fn{n}") "returns")
-  let returnsValid := mkIdent (.str (.mkSimple s!"Fn{n}") "ReturnsValid")
-  let ofReturnsValid := mkIdent (.str (.mkSimple s!"Fn{n}") "valid_of")
-  let hxs ← (xs.zip hs).foldlM (fun acc (x, h) => return acc.push x |>.push h) (#[] : Array Ident)
-  let hf := mkIdent `hf
+  let xsE ← (xs.zip as).mapM fun (x, a) => `(bracketedBinder| ($x : $a))
   let cmds ← #[
     `(/-- A function as a value: the code that computes it. That its results have a value
       lets theorems say what it returns, even where its code doesn't. -/
@@ -107,27 +100,29 @@ local macro "leafel_fn" n:num : command => do
     `(instance $implicit:bracketedBinder* [Nonempty $β] : Nonempty $ty :=
         ⟨⟨fun $xs:ident* => pure Classical.ofNonempty, inferInstance⟩⟩),
     `(/-- What the function returns, in theorems. -/
-      noncomputable def $apply $implicit:bracketedBinder* (f : $ty) : $pureTy :=
+      noncomputable def $(name "apply") $implicit:bracketedBinder* (f : $ty) : $pureTy :=
         fun $xs:ident* => @value _ f.nonempty (f.run $xs*)),
-    `(noncomputable instance $implicit:bracketedBinder* : CoeFun $ty (fun _ => $pureTy) := ⟨$apply⟩),
-    `(/-- It returns a valid result for valid arguments. Irreducible, since proofs never need
-      to look inside it, and `grind` would. -/
-      @[irreducible] def $returnsValid $implicit:bracketedBinder* $vs:bracketedBinder* ($f : $ty) : Prop := $valid),
-    `(/-- Valid: it returns a valid result for valid arguments. -/
-      instance $implicit:bracketedBinder* $vs:bracketedBinder* : Valid $ty := ⟨$returnsValid⟩),
-    `(theorem $ofReturnsValid $implicit:bracketedBinder* $vs:bracketedBinder* {$f : $ty} ($hf : $valid) : valid $f := by
-        show $returnsValid $f; unfold $returnsValid:ident; exact $hf),
-    `(/-- A call to a valid function value, with valid arguments, returns what the function returns. -/
-      theorem $returnsName $implicit:bracketedBinder* $vs:bracketedBinder* {$f : $ty} $xsB:bracketedBinder*
-          ($hf : valid $f) $hyps:bracketedBinder* : ∃ r, ($f).run $xs* = pure r ∧ r = $f $xs* ∧ valid r := by
-        change $returnsValid $f at $hf:ident; unfold $returnsValid:ident at $hf:ident
-        obtain ⟨r, e, hv⟩ := $hf $hxs*
+    `(noncomputable instance $implicit:bracketedBinder* : CoeFun $ty (fun _ => $pureTy) := ⟨$(name "apply")⟩),
+    `(instance $implicit:bracketedBinder* : Valid $ty := ⟨fun _ => True⟩),
+    `(instance $implicit:bracketedBinder* : AllValid $ty := ⟨fun _ => trivial⟩),
+    `(/-- The function is defined at these arguments: its code returns a valid result.
+      Irreducible, since proofs never need to look inside it, and `grind` would. -/
+      @[irreducible] def $(name "allows") $implicit:bracketedBinder* [Valid $β] ($f : $ty) $xsE:bracketedBinder* : Prop :=
+        ∃ r, ($f).run $xs* = pure r ∧ valid r),
+    `(theorem $(name "allows_of") $implicit:bracketedBinder* [Valid $β] {$f : $ty} $xsB:bracketedBinder*
+          ($hf : ∃ r, ($f).run $xs* = pure r ∧ valid r) : ($f).allows $xs* := by
+        unfold $(name "allows"):ident; exact $hf),
+    `(/-- A call to a function value where it is defined returns what the function returns. -/
+      theorem $(name "returns") $implicit:bracketedBinder* [Valid $β] {$f : $ty} $xsB:bracketedBinder*
+          ($hf : ($f).allows $xs*) : ∃ r, ($f).run $xs* = pure r ∧ r = $f $xs* ∧ valid r := by
+        unfold $(name "allows"):ident at $hf:ident
+        obtain ⟨r, e, hv⟩ := $hf
         exact ⟨r, e, by show r = @value _ ($f).nonempty (($f).run $xs*); rw [e]; rfl, hv⟩),
-    `(/-- What a valid function value returns for valid arguments is valid. -/
-      theorem $validApply $implicit:bracketedBinder* $vs:bracketedBinder* {$f : $ty} $xsB:bracketedBinder*
-          ($hf : valid $f) $hyps:bracketedBinder* : valid ($f $xs*) := by
-        change $returnsValid $f at $hf:ident; unfold $returnsValid:ident at $hf:ident
-        obtain ⟨r, e, hv⟩ := $hf $hxs*
+    `(/-- What a function value returns where it is defined is valid. -/
+      theorem $(name "valid_apply") $implicit:bracketedBinder* [Valid $β] {$f : $ty} $xsB:bracketedBinder*
+          ($hf : ($f).allows $xs*) : valid ($f $xs*) := by
+        unfold $(name "allows"):ident at $hf:ident
+        obtain ⟨r, e, hv⟩ := $hf
         show valid (@value _ ($f).nonempty (($f).run $xs*)); rw [e]; exact hv)].mapM id
   return ⟨mkNullNode cmds⟩
 
