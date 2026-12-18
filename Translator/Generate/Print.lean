@@ -145,7 +145,9 @@ partial def Pure.term (prec : Nat := 0) (e : Pure) : String :=
   | .default t => s!"(Leafel.arbitrary : {t.lean})"
   | .length a => s!"({a.term 1024}.length : Int)"
   | .ite c a b => s!"(if {c.prop} then {a.term} else {b.term} : {a.ty.lean})"
-  | .cases xs a h t b => s!"(match {xs.term} with | [] => {a.term} | {h} :: {t} => {b.term} : {a.ty.lean})"
+  | .cases xs arms =>
+    let cases := arms.map fun a => s!" | {xs.ty.pattern a.ctor a.vars} => {a.body.term}"
+    s!"(match {xs.term} with{String.join cases} : {e.ty.lean})"
   -- The arguments have to say what their types are, in case the routine is generic.
   | .app f _ args _ => paren (prec > 1023) (" ".intercalate (f.term 1024 :: args.map fun a =>
     if f matches .routine .. then a.typed 1024 else a.term 1024))

@@ -29,8 +29,8 @@ partial def Core.value (σ : List (String × Pure)) : Core → Pure
   | .letIn x p k => k.value ((x, p.subst σ) :: σ)
   | .assert _ k => k.value σ
   | .ite c a b => .ite (c.subst σ) (a.value σ) (b.value σ)
-  | .cases xs a h t b => .cases (xs.subst σ) (a.value σ) h t (b.value σ)
-  | .omitted _ _ t => .default t
+  | .cases xs arms => .cases (xs.subst σ) (arms.map fun a => { a with body := a.body.value σ })
+  | .omitted _ _ _ t => .default t
   | .join x _ m k => k.value ((x, m.value σ) :: σ)
   | .make _ x r ts args k => k.value ((x, .make r ts (args.map (·.subst σ))) :: σ)
 
@@ -171,8 +171,9 @@ private partial def Core.yields (gen : Gen) (σ : List (String × Pure)) : Core 
   | .make _ x r ts args k => #["yields_let"] ++ k.yields gen ((x, .make r ts (args.map (·.subst σ))) :: σ)
   | .assert _ k => k.yields gen σ
   | .ite _ a b => #["refine Leafel.Yields.ite ?_ ?_"] ++ bullet (a.yields gen σ) ++ bullet (b.yields gen σ)
-  | .cases _ a h t b =>
-    #["yields_match"] ++ bullet (a.yields gen σ) ++ bullet (#[s!"intro {h} {t}"] ++ b.yields gen σ)
+  | .cases _ arms =>
+    #["yields_match"] ++ arms.toArray.flatMap fun a =>
+      bullet ((if a.vars.isEmpty then #[] else #[s!"intro {" ".intercalate a.vars}"]) ++ a.body.yields gen σ)
   | .join x _ m k =>
     if k.returns x then m.yields gen σ else
     let v := m.value σ

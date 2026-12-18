@@ -705,37 +705,47 @@ private partial def lowerTail (env : Env) (want : Option Ty) : Expr → M Core
   | .assert pos x text p body => do
     let spec ← checkGoal env { pos, name := x, text, expr := p }
     return .assert spec (← lowerTail env want body)
-  | .cases pos xs ifNil ifCons => do
-    if let some (head, tail, _) := ifCons then
-      for x in [head, tail] do unless x == "_" do checkName pos x
+  | .cases pos xs arms => do
+    for a in arms do for x in a.vars do unless x == "_" do checkName pos x
     lower env none "xs" xs fun pxs => do
-      let .list t := pxs.ty | err xs.pos s!"`match` needs a list, but this has type {pxs.ty.show}"
-      let cn ← ifNil.mapM (lowerTail env want)
-      let some (head, tail, ifCons) := ifCons | do
-        let some cn := cn | err pos "`match` needs at least one case"
-        -- Nothing else sees these names, so they can be used again.
+      let .list _ := pxs.ty | err xs.pos s!"`match` needs a list, but this has type {pxs.ty.show}"
+      let forms := pxs.ty.ctors
+      -- The cases that are there, in the order of the forms. The first settles the type.
+      let mut given : List (String × Arm Core) := []
+      let mut want := want
+      let mut first : Option Core := none
+      for (ctor, parts) in forms do
+        let some a := arms.find? (·.ctor == ctor) | continue
+        let ys ← a.vars.mapM fresh
+        let bound := ((a.vars.zip ys).zip (parts.map (·.2))).reverse.map fun ((x, y), t) => (x, Pure.var y t)
+        let c ← lowerTail (bound ++ env) want a.body
+        if let some f := first then
+          unless f.resultTy == c.resultTy do
+            err a.body.pos s!"expected type {f.resultTy.show}, but this has type {c.resultTy.show}"
+        else
+          first := some c
+          want := some c.resultTy
+        given := given ++ [(ctor, { ctor, vars := ys, body := c })]
+      let some f := first | err pos "`match` needs at least one case"
+      -- The cases that are left out. Nothing else sees their names, so they can be used again.
+      let mut out := []
+      for (ctor, parts) in forms do
+        if let some a := given.lookup ctor then out := out ++ [a]; continue
         let used := (← get).used
-        let h ← fresh "x"
-        let r ← fresh "rest"
+        let ys ← parts.mapM (fresh ·.1)
         modify fun s => { s with used }
-        return .cases pxs cn h r (.omitted pos false cn.resultTy)
-      let h ← fresh head
-      let r ← fresh tail
-      let want := (cn.map (·.resultTy)).or want
-      let cc ← lowerTail ((tail, .var r (.list t)) :: (head, .var h t) :: env) want ifCons
-      let some cn := cn | return .cases pxs (.omitted pos true cc.resultTy) h r cc
-      unless cn.resultTy == cc.resultTy do
-        err ifCons.pos s!"expected type {cn.resultTy.show}, but this has type {cc.resultTy.show}"
-      return .cases pxs cn h r cc
+        out := out ++ [{ ctor, vars := ys, body := .omitted pos pxs.ty ctor f.resultTy }]
+      return .cases pxs out
   | e => lower env want "r" e fun p => do
       if let some t := want then expectTy e.pos t p
       return .ret e.start p
 
 private partial def Core.resultTy : Core → Ty
   | .ret _ p => p.ty
-  | .omitted _ _ t => t
-  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .join _ _ _ k | .ite _ k _ | .make _ _ _ _ _ k
-  | .cases _ k _ _ _ => k.resultTy
+  | .omitted _ _ _ t => t
+  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .join _ _ _ k | .ite _ k _ | .make _ _ _ _ _ k => k.resultTy
+  | .cases _ (a :: _) => a.body.resultTy
+  | .cases _ [] => .bool
 
 end
 

@@ -33,7 +33,10 @@ routines at the end of a module.
    not `Int → Int → Int`. A call is by name (`Expr.call`), or to a field (`Expr.apply`).
 2. `Translator/Checked.lean`: the checked program. `Pure` is a checked expression, and
    `Core` is a routine's body, where each step that can fail (a call, `/`, `%`) is a step
-   of its own. Contracts and laws are `Spec`s, and their `Duty`s are the calls in them
+   of its own. A `match` (`Pure.cases`, `Core.cases`) has an `Arm` for each form of its value,
+   in the order of `Ty.ctors` (for a list, `nil` and `cons`); one the source leaves out is
+   `Core.omitted`. `Ty.pattern` and `Ty.ctorValue` write a form as a pattern and as a value.
+   Contracts and laws are `Spec`s, and their `Duty`s are the calls in them
    that must be allowed. `Pure.bridged` is a use of a predicate or function from Lean
    (`predicate ... from Lean`, `function ... from Lean`); each function among its arguments is
    followed by its domain, a `Pure.lam`, which `checkApp` (in `Check`) builds from the

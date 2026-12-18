@@ -26,6 +26,22 @@ inductive Ty where
   | bridged (name : String) (args : List Ty)
   deriving Inhabited, BEq, Repr
 
+/-- A case of a `match`: the form a value takes, as in `[]` or `x :: rest`, names for its parts,
+and what the case is. The forms of a list are `nil` and `cons`. -/
+structure Arm (α : Type) where
+  ctor : String
+  vars : List String
+  body : α
+  deriving Inhabited, BEq
+
+/-- What the case `ctor` of a `match` on a value of type `t` looks like in the source, with
+`vars` as the names of its parts. -/
+def Ty.pattern (t : Ty) (ctor : String) (vars : List String) : String :=
+  match t, ctor, vars with
+  | .list _, "nil", _ => "[]"
+  | .list _, _, [x, rest] => s!"{x} :: {rest}"
+  | _, _, _ => " ".intercalate (ctor :: vars)
+
 inductive Op where
   | add | sub | mul | div | mod | append | cons
   | eq | ne | lt | le | gt | ge | mem
@@ -48,8 +64,8 @@ inductive Expr where
   | ite (pos : Pos) (c a b : Expr)
   | letIn (pos : Pos) (x : String) (value body : Expr)
   | assert (pos : Pos) (name text : String) (p body : Expr)
-  /-- A case may be left out if it can't happen, but not both. -/
-  | cases (pos : Pos) (xs : Expr) (ifNil : Option Expr) (ifCons : Option (String × String × Expr))
+  /-- A case may be left out if it can't happen, but not all of them. -/
+  | cases (pos : Pos) (xs : Expr) (arms : List (Arm Expr))
   | quant (pos : Pos) (all : Bool) (x : String) (over : Ty ⊕ Expr) (body : Expr)
   /-- A new record, as in `Range { low := 1, high := 2 }`. -/
   | make (pos : Pos) (record : String) (fields : List (Pos × String × Expr))
@@ -427,8 +443,7 @@ private partial def operand : P Expr := do
     advance
     let xs ← expr
     expect "with"
-    let (ifNil, ifCons) ← cases
-    return .cases t.pos xs ifNil ifCons
+    return .cases t.pos xs (← cases)
   | .sym "∀" | .sym "∃" =>
     advance
     let (_, x) ← ident "a variable name"
@@ -452,15 +467,14 @@ private partial def operand : P Expr := do
 
 /-- The cases of a `match`. One that begins a line belongs to the `match` whose cases
 begin in that column, and any other to the innermost `match` that has no such case yet. -/
-private partial def cases : P (Option Expr × Option (String × String × Expr)) := do
+private partial def cases : P (List (Arm Expr)) := do
   let outer := (← read).columns
   let start ← peek
   unless start.tok == .sym "|" do failHere "a case, such as `| [] => ...`"
   if start.first && outer.contains start.pos.col then
     throw ⟨start.pos, "this lines up with the cases of another `match`: indent it differently"⟩
   let inside {α : Type} : P α → P α := withReader fun c => { c with columns := start.pos.col :: outer }
-  let mut ifNil := none
-  let mut ifCons := none
+  let mut arms := []
   repeat
     let bar ← peek
     unless bar.tok == .sym "|" do break
@@ -468,21 +482,21 @@ private partial def cases : P (Option Expr × Option (String × String × Expr))
       if outer.contains bar.pos.col then break
       unless bar.pos.col == start.pos.col do
         throw ⟨bar.pos, "this case doesn't line up with the others of its `match`"⟩
-    let isNil := (← read).toks[(← get) + 1]?.any (·.tok == .sym "[")
-    if if isNil then ifNil.isSome else ifCons.isSome then
+    let ctor := if (← read).toks[(← get) + 1]?.any (·.tok == .sym "[") then "nil" else "cons"
+    if arms.any (·.ctor == ctor) then
       if !bar.first && !outer.isEmpty then break
-      throw ⟨bar.pos, s!"there is already a case for `{if isNil then "[]" else "x :: rest"}`"⟩
+      throw ⟨bar.pos, s!"there is already a case for `{if ctor == "nil" then "[]" else "x :: rest"}`"⟩
     advance
     if ← accept "[" then
       expect "]"; expect "=>"
-      ifNil := some (← inside expr)
+      arms := arms ++ [{ ctor, vars := [], body := ← inside expr }]
     else
       let (_, head) ← ident "`[]` or a name for the first element"
       expect "::"
       let (_, tail) ← ident "a name for the rest of the list"
       expect "=>"
-      ifCons := some (head, tail, ← inside expr)
-  return (ifNil, ifCons)
+      arms := arms ++ [{ ctor, vars := [head, tail], body := ← inside expr }]
+  return arms
 
 /-- Parse operators of at least the given precedence. -/
 private partial def exprAt (min : Nat) : P Expr := do

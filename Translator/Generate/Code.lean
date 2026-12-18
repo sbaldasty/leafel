@@ -25,7 +25,9 @@ private def testLines (gen : Gen) (who kind : String) (s : Spec) (σ : List (Str
   let p := s.prop.subst σ
   if p.testable (fnRecords gen.records) then #[s!"Leafel.check ({p.prop}) {(s!"{who} {kind} {s.text}").quote}"] else #[]
 
-def omittedCase (isNil : Bool) : String := if isNil then "[]" else "x :: rest"
+/-- The case `ctor` of a value of type `t`, as a message names it. -/
+def omittedCase (t : Ty) (ctor : String) : String :=
+  t.pattern ctor (((t.ctors.lookup ctor).getD []).map (·.1))
 
 /-- A value in the code, where a routine that is a value is wrapped as one. With `typed`, it
 says what its type is if Lean can't tell. -/
@@ -53,10 +55,10 @@ partial def Core.code (gen : Gen) (who : String) (test : Bool := false) : Core �
   | .assert p k => (if test then testLines gen who "asserts" p else #[]) ++ k.code gen who test
   | .ite c a b =>
     #[s!"if {c.prop} then do"] ++ indent (a.code gen who test) ++ #["else do"] ++ indent (b.code gen who test)
-  | .cases xs a h t b =>
-    #[s!"match {xs.code 0} with", "| [] => do"] ++ indent (a.code gen who test) ++
-    #[s!"| {h} :: {t} => do"] ++ indent (b.code gen who test)
-  | .omitted _ isNil _ => #[s!"Leafel.omitted {s!"{who} has no case for {omittedCase isNil}".quote}"]
+  | .cases xs arms =>
+    #[s!"match {xs.code 0} with"] ++ arms.toArray.flatMap fun a =>
+      #[s!"| {xs.ty.pattern a.ctor a.vars} => do"] ++ indent (a.body.code gen who test)
+  | .omitted _ t ctor _ => #[s!"Leafel.omitted {s!"{who} has no case for {omittedCase t ctor}".quote}"]
   | .make _ x r ts args k =>
     let value := Pure.make r ts args
     let tests := if !test then #[] else

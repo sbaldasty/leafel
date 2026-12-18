@@ -39,6 +39,21 @@ private def obligeCalls (r : CheckedRoutine) (known : Array Known) (p : Spec) : 
     discard <| oblige r s!"calls_{d.routine}.{d.clause}" .requires d.pos
       (d.description s!"`{r.sig.name}`") d.pos s!"the call to `{d.routine}`" known d.prop.prop
 
+/-- That the parts of `xs` are valid, where `h` says that it has the form `ctor`: the steps
+that show it, and the facts. -/
+private def partsValid (gen : Gen) (known : Array Known) (xs : Pure) (ctor : String)
+    (parts : List (String × Ty)) (h : Known) : G (Array String × Array Known) := do
+  let .list elem := xs.ty | return (#[], #[])
+  let ("cons", [(x, tx), (rest, tr)]) := (ctor, parts) | return (#[], #[])
+  let (some vx, some vr) := (tx.validity gen.records (.var x tx), tr.validity gen.records (.var rest tr))
+    | return (#[], #[])
+  let hx ← freshValidity x vx
+  let hr ← freshValidity rest vr
+  let list := validProof gen known xs
+  return (#[s!"have {hx.name} : {(vx.real gen).prop} := Leafel.valid_head (P := {validLambda gen elem}) {h.name} {list}",
+            s!"have {hr.name} : {(vr.real gen).prop} := Leafel.valid_tail (P := {validLambda gen elem}) {h.name} {list}"],
+          #[hx, hr])
+
 /-- Walk every path through a routine's body, collecting obligations and writing
 the matching steps of the soundness proof. `done` proves that the value at the
 end of a path is acceptable. -/
@@ -66,27 +81,24 @@ private partial def walk (gen : Gen) (r : CheckedRoutine) (known : Array Known) 
     return #[s!"refine Leafel.Returns.ite ?_ ?_"] ++
       bullet (#[s!"intro {h.name}"] ++ (← walk (known.push h) a done)) ++
       bullet (#[s!"intro {h'.name}"] ++ (← walk (known.push h') b done))
-  | .cases xs a x rest b =>
-    let elem := match xs.ty with | .list t => t | t => t
-    let h ← freshFact (Pure.bin .eq xs (.list elem [])).prop
-    let h' ← freshFact (Pure.bin .eq xs (.bin .cons (.var x elem) (.var rest xs.ty))).prop
-    -- The parts of a valid list are valid.
-    let (steps, valid) ← match elem.validity gen.records (.var x elem), xs.ty.validity gen.records (.var rest xs.ty) with
-      | some vx, some vr =>
-        let hx ← freshValidity x vx
-        let hr ← freshValidity rest vr
-        let list := validProof gen known xs
-        pure (#[s!"have {hx.name} : {real vx} := Leafel.valid_head (P := {validLambda gen elem}) {h'.name} {list}",
-                s!"have {hr.name} : {real vr} := Leafel.valid_tail (P := {validLambda gen elem}) {h'.name} {list}"],
-              #[hx, hr])
-      | _, _ => pure (#[], #[])
-    return #["returns_match"] ++
-      bullet (#[s!"intro {h.name}"] ++ (← walk (known.push h) a done)) ++
-      bullet (#[s!"intro {x} {rest} {h'.name}"] ++ steps ++
-        (← walk (known ++ #[.var x elem, .var rest xs.ty, h'] ++ valid) b done))
-  | .omitted pos isNil _ =>
-    let proof ← oblige r s!"omits.{if isNil then "nil" else "cons"}" .requires pos
-      s!"`{r.sig.name}` omits the case `{omittedCase isNil}`, so it must be impossible" pos "the `match`" known "False"
+  | .cases xs arms =>
+    let forms := xs.ty.ctors
+    -- Each case knows the form of `xs`, and what its parts are.
+    let arms ← arms.mapM fun a => do
+      let parts := (a.vars.zip ((forms.lookup a.ctor).getD [])).map fun (x, _, t) => (x, t)
+      let h ← freshFact (Pure.bin .eq xs (xs.ty.ctorValue a.ctor (parts.map fun (x, t) => .var x t))).prop
+      return (a, parts, h)
+    -- The parts of a valid value are valid.
+    let arms ← arms.mapM fun (a, parts, h) => do
+      let (steps, valid) ← partsValid gen known xs a.ctor parts h
+      return (a, parts, h, steps, valid)
+    return #["returns_match"] ++ (← arms.toArray.flatMapM fun (a, parts, h, steps, valid) => do
+      let intro := s!"intro {" ".intercalate (a.vars ++ [h.name])}"
+      let vars := parts.toArray.map fun (x, t) => Known.var x t
+      return bullet (#[intro] ++ steps ++ (← walk (known ++ vars ++ #[h] ++ valid) a.body done)))
+  | .omitted pos t ctor _ =>
+    let proof ← oblige r s!"omits.{ctor}" .requires pos
+      s!"`{r.sig.name}` omits the case `{omittedCase t ctor}`, so it must be impossible" pos "the `match`" known "False"
     return #[s!"exact {proof}.elim"]
   | .join x t m k =>
     return #[s!"refine Leafel.Returns.{if k.returns x then "last" else "bind"}Join ?_"] ++ (← walk known m fun known _ p => do

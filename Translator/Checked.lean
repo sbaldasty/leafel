@@ -53,6 +53,12 @@ def Ty.element : Ty → Ty
   | .list t => t.element
   | t => t
 
+/-- The forms that a value of this type can take, which a `match` has cases for: each with
+its parts, named as they are when the source doesn't name them, and their types. -/
+def Ty.ctors : Ty → List (String × List (String × Ty))
+  | .list t => [("nil", []), ("cons", [("x", t), ("rest", .list t)])]
+  | _ => []
+
 /-- Type parameters that stand for themselves. -/
 def Ty.rigid (ts : List Ty) : Types := ts.flatMap fun t => t.vars.map fun x => (x, .var x)
 
@@ -77,7 +83,8 @@ inductive Pure where
   /-- A `Bool` value put in place of a variable. It is printed the way Lean sees it. -/
   | value (a : Pure)
   | quant (all : Bool) (x : String) (over : Ty ⊕ Pure) (body : Pure)
-  | cases (xs ifNil : Pure) (head tail : String) (ifCons : Pure)
+  /-- A `match`, with a case for each form that `xs` can take, in the order of `Ty.ctors`. -/
+  | cases (xs : Pure) (arms : List (Arm Pure))
   /-- Some value, where it doesn't matter which: for a case that can't happen. -/
   | default (ty : Ty)
   /-- A routine as a function. Other functions are variables. -/
@@ -110,7 +117,8 @@ def Pure.children : Pure → List Pure
   | .list _ es | .holds _ es | .make _ _ es | .bridged _ es _ => es
   | .bin _ a b => [a, b]
   | .not a | .neg a | .length a | .value a | .forallTypes _ a | .field a .. | .valid a | .lam _ a => [a]
-  | .ite c a b | .cases c a _ _ b => [c, a, b]
+  | .ite c a b => [c, a, b]
+  | .cases xs arms => xs :: arms.map (·.body)
   | .quant _ _ over body => (match over with | .inl _ => [] | .inr xs => [xs]) ++ [body]
   | .app f _ args _ | .allows f args => f :: args
   | _ => []
@@ -126,7 +134,7 @@ def Pure.mapChildren (f : Pure → Pure) : Pure → Pure
   | .value a => .value (f a)
   | .ite c a b => .ite (f c) (f a) (f b)
   | .quant all x over body => .quant all x (match over with | .inl t => .inl t | .inr xs => .inr (f xs)) (f body)
-  | .cases xs a h t b => .cases (f xs) (f a) h t (f b)
+  | .cases xs arms => .cases (f xs) (arms.map fun a => { a with body := f a.body })
   | .app g t args pos => .app (f g) t (args.map f) pos
   | .holds p args => .holds p (args.map f)
   | .forallTypes xs body => .forallTypes xs (f body)
@@ -150,7 +158,7 @@ partial def Pure.ty : Pure → Ty
   | app _ t .. => t
   | make r ts _ => .record r ts
   | field _ _ _ t => t
-  | cases _ a _ _ _ => a.ty
+  | cases _ arms => match arms with | a :: _ => a.body.ty | [] => .bool
   | string _ => .string
   | list t _ => .list t
   | ite _ a _ => a.ty
@@ -159,6 +167,13 @@ partial def Pure.ty : Pure → Ty
     | .append => a.ty
     | .cons => b.ty
     | _ => .bool
+
+/-- The value of type `t` of the form `ctor`, with these parts. -/
+def Ty.ctorValue (t : Ty) (ctor : String) (parts : List Pure) : Pure :=
+  match t, ctor, parts with
+  | .list _, "cons", [x, rest] => .bin .cons x rest
+  | .list e, _, _ => .list e []
+  | t, _, _ => .default t
 
 /-- Replace type parameters. The cases are those that hold a type. -/
 partial def Pure.instTypes (τ : Types) : Pure → Pure
@@ -181,7 +196,7 @@ partial def Pure.mentions (x : String) : Pure → Bool
   | var y _ | routine y _ => x == y
   | quant _ y over body =>
     (match over with | .inl _ => false | .inr xs => xs.mentions x) || (x != y && body.mentions x)
-  | cases xs a h t b => xs.mentions x || a.mentions x || (x != h && x != t && b.mentions x)
+  | cases xs arms => xs.mentions x || arms.any fun a => !a.vars.contains x && a.body.mentions x
   | lam xs body => !xs.any (·.1 == x) && body.mentions x
   | e => e.children.any (mentions x)
 
@@ -310,11 +325,12 @@ partial def Pure.subst (σ : List (String × Pure)) : Pure → Pure
     | none => var x t
   | app f t args pos => (f.subst σ).applied t (args.map (subst σ)) pos
   | allows f args => (f.subst σ).allowing (args.map (subst σ))
-  | cases xs a h t b =>
-    let elemTy := match xs.ty with | .list t => t | t => t
-    let h' := fresh [h, t] [] b h
-    let t' := fresh [h, t] [h'] b t
-    cases (xs.subst σ) (a.subst σ) h' t' (b.subst ((t, var t' xs.ty) :: (h, var h' elemTy) :: σ))
+  | cases xs arms =>
+    let forms := xs.ty.ctors
+    cases (xs.subst σ) <| arms.map fun a =>
+      let tys := ((forms.lookup a.ctor).getD []).map (·.2)
+      let ys := a.vars.foldl (init := []) fun ys x => ys ++ [fresh a.vars ys a.body x]
+      { a with vars := ys, body := a.body.subst (((a.vars.zip ys).zip tys).reverse.map (fun ((x, y), t) => (x, var y t)) ++ σ) }
   | quant all x over body =>
     let elemTy := match over with
       | .inl t => t
@@ -486,9 +502,11 @@ inductive Core where
   | letIn (x : String) (value : Pure) (k : Core)
   | assert (p : Spec) (k : Core)
   | ite (c : Pure) (a b : Core)
-  | cases (xs : Pure) (ifNil : Core) (head tail : String) (ifCons : Core)
-  /-- A case that was left out of the `match` at `pos`, because it can't happen. -/
-  | omitted (pos : Pos) (isNil : Bool) (ty : Ty)
+  /-- A `match`, with a case for each form that `xs` can take, in the order of `Ty.ctors`. -/
+  | cases (xs : Pure) (arms : List (Arm Core))
+  /-- The case `ctor` of a value of type `of`, which was left out of the `match` at `pos`
+  because it can't happen. `ty` is the type of the `match`. -/
+  | omitted (pos : Pos) (of : Ty) (ctor : String) (ty : Ty)
   /-- `let x ← m`, where `m` branches. -/
   | join (x : String) (ty : Ty) (m k : Core)
   /-- `let x := R { ... }`, which has to satisfy the invariant of `R`. `types` are what the
@@ -520,7 +538,8 @@ partial def Pure.conjuncts : Pure → List Pure
 def Core.next : Core → List Core
   | .ret .. | .omitted .. => []
   | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .make _ _ _ _ _ k => [k]
-  | .ite _ a b | .cases _ a _ _ b | .join _ _ a b => [a, b]
+  | .ite _ a b | .join _ _ a b => [a, b]
+  | .cases _ arms => arms.map (·.body)
 
 /-- Every step of the body, each before those that come after it. A traversal that collects
 something from each step can look at these one at a time. -/
