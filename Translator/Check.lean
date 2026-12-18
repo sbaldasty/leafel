@@ -74,7 +74,25 @@ private inductive Place where
   deriving BEq
 
 /-- Check that `e` can be a value in Lean, and not only a proposition. -/
-private def expectValue (pos : Pos) (e : Pure) (what : String := "an argument") : M Unit := e.checkValue pos what
+private def expectValue (pos : Pos) (e : Pure) (what : String := "an argument") : M Unit := do
+  e.checkValue (fnRecords (← get).records) pos what
+
+/-- Check a declared type: a function can't take functions, yet. -/
+private partial def checkTy (pos : Pos) : Ty → M Unit
+  | .fn ps r => do
+    for p in ps do
+      if p.holdsFn [] then err pos s!"a function can't take functions as arguments, as `{(Ty.fn ps r).show}` would"
+    checkTy pos r
+  | .list t => checkTy pos t
+  | .record _ args | .bridged _ args => args.forM (checkTy pos)
+  | _ => pure ()
+
+/-- How a function that is a field, as in `o.le`, is written: it is in scope under this name
+while it is being called. -/
+private def Expr.headText : Expr → String
+  | .ident _ x => x
+  | .field _ e f => s!"{e.headText}.{f}"
+  | _ => "f"
 
 private def mkBin (place : Place) (pos posA posB : Pos) (op : Op) (a b : Pure) : M Pure := do
   match op with
@@ -89,7 +107,9 @@ private def mkBin (place : Place) (pos posA posB : Pos) (op : Op) (a b : Pure) :
     expectTy posB (.list a.ty) b
     expectValue posA a "in a list"
   | .same | .notSame => pure ()
-  if place == .code && Pure.needsEquality op a b then
+  if place == .code && Pure.needsEquality (fnRecords (← get).records) op a b then
+    if a.ty.holdsFn (fnRecords (← get).records) then
+      err pos s!"code can't compare values of type {a.ty.show}, since functions can't be compared"
     let t := a.ty.element.show
     err pos s!"code can't compare values of type {t}, unless it is given a function such as `eq : {t} → {t} → Bool`"
   return match op, a.ty with
@@ -109,6 +129,7 @@ private partial def isPure : Expr → Bool
   | .bin _ op a b => isPure a && isPure b && ((op != .div && op != .mod) || isNonzeroLiteral b)
   | .not _ a | .neg _ a => isPure a
   | .call _ f args => f == "length" && args.all isPure
+  | .apply .. => false
   | .ite _ c a b => isPure c && isPure a && isPure b
   | .letIn .. | .assert .. | .cases .. | .make .. | .update .. => false
   | .quant .. => true
@@ -136,7 +157,9 @@ private def mustWait (env : Env) (τ : Types) (t : Ty) (a : Expr) : M Bool := do
   if (t.known τ).isSome then return false
   if isEmptyList a then return true
   let .ident _ g := a | return false
-  return (env.lookup g).isNone && (← get).sigs.any fun s => s.name == g && !s.types.isEmpty
+  let s ← get
+  return (env.lookup g).isNone &&
+    (s.sigs.any (fun s => s.name == g && !s.types.isEmpty) || s.bridged.any (fun b => b.name == g && !b.types.isEmpty))
 
 /-- The record that `e` must be, to take its field `f`, and the type of the field. -/
 private def recordOf (pos : Pos) (e : Pure) (f : String) : M (CheckedRecord × Ty) := do
@@ -194,18 +217,47 @@ private def orderFields (pos : Pos) (rd : CheckedRecord) (τ : Types) (supplied 
     | none => err pos s!"can't tell what `{x}` stands for in this `{rd.name}`"
   return (out, types)
 
+/-- A routine as a value. If it is generic, `want` must say what its types stand for. -/
+private def routineValue (place : Place) (pos : Pos) (sig : Signature) (want : Option Ty) : M Pure := do
+  let g := sig.name
+  if place == .predicate then
+    err pos s!"predicates can't use routines such as `{g}`, but they can have functions as parameters"
+  if g == (← get).self && place != .law then err pos s!"`{g}` can't be a value in its own body or contract"
+  if sig.typeNames.isEmpty then return .routine g sig.ty
+  let some τ := want.bind (sig.ty.unify [])
+    | err pos s!"can't tell which types `{g}` is used with here"
+  unless sig.typeNames.all (τ.lookup · |>.isSome) do err pos s!"can't tell which types `{g}` is used with here"
+  return .routine g (sig.ty.inst τ)
+
+/-- The type of a function from Lean, as a value. -/
+private def leanFnTy (place : Place) (pos : Pos) (b : CheckedBridged) : M Ty := do
+  let g := b.name
+  if place == .code then
+    err pos s!"`{g}` comes from Lean, so it can only be used in contracts, laws and invariants"
+  let some result := b.result | err pos s!"`{g}` is a predicate and needs arguments"
+  if b.params.isEmpty then err pos s!"`{g}` comes from Lean and needs arguments"
+  if b.params.any (·.2 matches .fn ..) then err pos s!"`{g}` takes functions, so it can't be a value"
+  return .fn (b.params.map (·.2)) result
+
+/-- A function from Lean as a value. If it is generic, `want` must say what its types stand for. -/
+private def leanValue (place : Place) (pos : Pos) (b : CheckedBridged) (want : Option Ty) : M Pure := do
+  let ty ← leanFnTy place pos b
+  if b.types.isEmpty then return .leanFn b.name ty false
+  let some τ := want.bind (ty.unify [])
+    | err pos s!"can't tell which types `{b.name}` is used with here"
+  unless b.types.all (τ.lookup · |>.isSome) do err pos s!"can't tell which types `{b.name}` is used with here"
+  return .leanFn b.name (ty.inst τ) true
+
 mutual
 
 /-- Check an expression that can't fail. Outside of code, division is the total
 mathematical function and quantifiers may range over a whole type. -/
 private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : Expr → M Pure
   | .ident pos x => do
-    if let some e := env.lookup x then
-      if e.ty matches .fn .. then err pos s!"`{x}` is a function and needs arguments"
-      return e
+    if let some e := env.lookup x then return e
     if (← get).predicates.any (·.name == x) then err pos s!"`{x}` is a predicate and needs arguments"
-    if (← get).bridged.any (·.name == x) then err pos s!"`{x}` comes from Lean and needs arguments"
-    if (← get).sigs.any (·.name == x) then err pos s!"`{x}` is a routine and needs arguments"
+    if let some b := (← get).bridged.find? (·.name == x) then return ← leanValue place pos b want
+    if let some sig := (← get).sigs.find? (·.name == x) then return ← routineValue place pos sig want
     if x == "result" then err pos "`result` can only be used in `ensures`"
     if x == "allows" then err pos "`allows` needs a function, as in `allows f` or `allows f x`"
     if place == .law then err pos s!"unknown name `{x}` (a law can't use the parameters, but it can begin with `∀ {x} : ...`)"
@@ -280,6 +332,7 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
     let (over, t) ← match over with
       | .inl t =>
         if place == .code then err pos "a quantifier over a whole type can only be used in a contract"
+        checkTy pos t
         pure (Sum.inl t, t)
       | .inr xs => do
         let p ← checkPure place env none xs
@@ -296,6 +349,10 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
       | .inl _, some v => .bin (if all then .imp else .and) v p
       | _, _ => p
     return .quant all y over p
+  | .apply pos f args => do
+    let pf ← checkPure place env none f
+    unless pf.ty matches .fn .. do err f.pos s!"this has type {pf.ty.show}, which isn't a function"
+    checkApp place ((f.headText, pf) :: env) want pos f.headText args
   | .letIn pos .. | .assert pos .. | .cases pos .. =>
     err pos "`let`, `assert` and `match` can't be used in a contract"
 
@@ -322,14 +379,27 @@ defined at every valid argument. -/
 private partial def checkAllows (place : Place) (env : Env) (pos : Pos) (args : List Expr) : M Pure := do
   if place == .code then err pos "`allows` can only be used in contracts, laws, invariants and predicates"
   let f :: rest := args | err pos "`allows` needs a function, as in `allows f` or `allows f x`"
+  -- A field, as in `allows o.le`, is in scope under its own name.
+  let (env, f) ← match f with
+    | .field .. => do pure (((f.headText, ← checkPure place env none f) :: env), Expr.ident f.pos f.headText)
+    | _ => pure (env, f)
   let .ident fpos g := f | err f.pos "expected the name of a function"
-  if !rest.isEmpty then
-    let .app f _ args _ ← checkApp place env none pos g rest | err fpos s!"`{g}` isn't a function"
-    return .allows f args
   let s ← get
-  let fn ← match env.lookup g with
-    | some e => if e.ty matches .fn .. then pure e else err fpos s!"`{g}` isn't a function"
-    | none =>
+  let lean := if (env.lookup g).isNone then s.bridged.find? (·.name == g) else none
+  if !rest.isEmpty then
+    match ← checkApp place env none pos g rest, lean with
+    | .app f _ args _, _ => return .allows f args
+    | .bridged _ args (some t), some b =>
+      let ty ← leanFnTy place fpos b
+      let f := Pure.leanFn g (ty.inst ((ty.unify [] (.fn (args.map (·.ty)) t)).getD [])) false
+      return (f.allowing args).expand s.records s.predicates
+    | _, _ => err fpos s!"`{g}` isn't a function"
+  let fn ← match env.lookup g, lean with
+    | some e, _ => if e.ty matches .fn .. then pure e else err fpos s!"`{g}` isn't a function"
+    | none, some b =>
+      unless b.types.isEmpty do err fpos s!"can't tell which types `{g}` is used with here: give it arguments"
+      leanValue place fpos b none
+    | none, none =>
       match if place == .predicate then none else s.sigs.find? (·.name == g) with
       | none => err fpos s!"unknown function `{g}`"
       | some sig =>
@@ -338,41 +408,49 @@ private partial def checkAllows (place : Place) (env : Env) (pos : Pos) (args : 
         pure (Pure.routine g sig.ty)
   -- Every valid argument, as a quantifier over the parameters' types would say.
   let xs := fn.ty.uncurry.1.zipIdx.map fun (t, i) => (s!"a'{i + 1}", t)
-  let body := Pure.allows fn (xs.map fun (x, t) => .var x t)
+  let body := (fn.allowing (xs.map fun (x, t) => .var x t)).expand s.records s.predicates
   return xs.foldr (init := body) fun (x, t) b =>
     .quant true x (.inl t) (match t.validity s.records (.var x t) with | some v => .bin .imp v b | none => b)
 
 /-- Check an argument that has to be a function of type `t`. -/
 private partial def checkFunction (place : Place) (env : Env) (τ : Types) (t : Ty) (a : Expr) :
     M (Pure × Types) := do
-  let .ident pos g := a | err a.pos s!"expected the name of a function of type {(t.inst τ).show}"
+  let .ident pos g := a | do
+    let p ← checkPure place env (t.known τ) a
+    return (p, ← bindTypes a.pos τ t p)
   if let some e := env.lookup g then return (e, ← bindTypes pos τ t e)
   let s ← get
-  if g == s.self && place != .law then err pos s!"`{g}` can't be an argument in its own body or contract"
-  let some sig := if place == .predicate then none else s.sigs.find? (·.name == g)
-    | err pos s!"expected the name of a function of type {(t.inst τ).show}"
-  -- Find out what the routine's type parameters stand for, from what is known of `t`.
+  -- A routine or a function from Lean: its type, its type parameters, and it as a value.
+  let (declared, typeNames, value) ← match s.bridged.find? (·.name == g) with
+    | some b => do
+      let ty ← leanFnTy place pos b
+      pure (ty, b.types, fun ty => Pure.leanFn g ty !b.types.isEmpty)
+    | none => do
+      if g == s.self && place != .law then err pos s!"`{g}` can't be a value in its own body or contract"
+      let some sig := if place == .predicate then none else s.sigs.find? (·.name == g)
+        | err pos s!"expected the name of a function of type {(t.inst τ).show}"
+      pure (sig.ty, sig.typeNames, (Pure.routine g ·))
+  -- Find out what the type parameters stand for, from what is known of `t`.
   let (ps, r) := t.uncurry
-  let (gs, gr) := sig.ty.uncurry
-  let mismatch {α : Type} : M α := err pos s!"expected type {(t.inst τ).show}, but this has type {sig.ty.show}"
+  let (gs, gr) := declared.uncurry
+  let mismatch {α : Type} : M α := err pos s!"expected type {(t.inst τ).show}, but this has type {declared.show}"
   unless ps.length == gs.length do mismatch
   let mut σ : Types := []
   for (p, q) in (ps ++ [r]).zip (gs ++ [gr]) do
     if let some u := p.known τ then
       let some σ' := q.unify σ u | mismatch
       σ := σ'
-  unless sig.typeNames.all (σ.lookup · |>.isSome) do err pos s!"can't tell which types `{g}` is used with here"
-  let ty := sig.ty.inst σ
-  let τ ← bindTypes pos τ t (.routine g ty)
-  return (.routine g ty, τ)
+  unless typeNames.all (σ.lookup · |>.isSome) do err pos s!"can't tell which types `{g}` is used with here"
+  let f := value (declared.inst σ)
+  return (f, ← bindTypes pos τ t f)
 
 /-- Check the use of a function or a predicate. -/
 private partial def checkApp (place : Place) (env : Env) (want : Option Ty) (pos : Pos) (f : String) (args : List Expr) :
     M Pure := do
-  if let some (.var g (.fn a b)) := env.lookup f then
-    if place == .code then err pos s!"a quantifier can't call functions such as `{f}`, except in a contract"
-    let (params, result) := (Ty.fn a b).uncurry
-    return .app (.var g (.fn a b)) result (← checkArgs (Ty.rigid params) params).1 pos
+  if let some g := env.lookup f then
+    if let .fn params result := g.ty then
+      if place == .code then err pos s!"a quantifier can't call functions such as `{f}`, except in a contract"
+      return g.applied result (← checkArgs (Ty.rigid params) params).1 pos
   if let some p := (← get).predicates.find? (·.name == f) then
     if place == .code then err pos s!"`{f}` is a predicate, so it can't be used in code"
     let s ← get
@@ -404,7 +482,8 @@ private partial def checkApp (place : Place) (env : Env) (want : Option Ty) (pos
     call sig
 where
   /-- The arguments that the function `g` is defined for: those that are valid, and, if it is
-  a routine, those that meet its `requires`. -/
+  a routine, those that meet its `requires`, or if it comes from Lean, those at which its
+  result is valid. -/
   domain (g : Pure) : M Pure := do
     let s ← get
     let params := g.ty.uncurry.1
@@ -417,6 +496,8 @@ where
           let sig := sig.instExpand s.records s.predicates ((sig.ty.unify [] ty).getD [])
           sig.requires.map (·.prop.subst ((sig.params.map (·.1)).zip vars))
         | none => []
+      -- A function from Lean is defined where its result is valid.
+      | .leanFn .. => match g.allowing vars with | .bool true => [] | p => [p]
       | _ => []
     let parts := valid ++ requires
     let body := match parts.getLast? with
@@ -436,7 +517,7 @@ where
     for last in [false, true] do
       for ((a, t), i) in (args.zip params).zipIdx do
         if out[i]!.isSome || (!last && (← mustWait env τ t a)) then continue
-        if t matches .fn .. then
+        if t matches .fn .. && a matches .ident .. then
           let (p, τ') ← checkFunction place env τ t a
           τ := τ'; out := out.set! i (some p)
         else
@@ -511,9 +592,7 @@ private partial def lower (env : Env) (want : Option Ty) (name : String) (e : Ex
       return ← lower env none "r" a fun p => do
         let .list _ := p.ty | err a.pos s!"`length` needs a list, but this has type {p.ty.show}"
         k (.length p)
-    if let some (.var g (.fn a b)) := env.lookup f then
-      let t := Ty.fn a b
-      let (params, result) := t.uncurry
+    if let some (.var g t@(.fn params result)) := env.lookup f then
       unless args.length == params.length do
         err pos s!"`{f}` takes {params.length} argument(s), but is given {args.length}"
       return ← lowerArgs env (Ty.rigid params) (args.zip params) fun ps _ => do
@@ -533,6 +612,11 @@ private partial def lower (env : Env) (want : Option Ty) (name : String) (e : Ex
       let sig := sig.instExpand s.records s.predicates τ
       let x ← fresh name
       return .call pos x (.routine sig) ps (← k (.var x sig.result))
+  -- A function that is a field: name it, then call it.
+  | .apply pos f args => lower env none "f" f fun p => do
+    unless p.ty matches .fn .. do err f.pos s!"this has type {p.ty.show}, which isn't a function"
+    let y ← fresh p.fnName
+    return .letIn y p (← lower ((f.headText, .var y p.ty) :: env) want name (.call pos f.headText args) k)
   | .letIn pos x v body => do
     unless x == "_" do checkName pos x
     lower env none x v fun p => bindLet x p fun env' => lower (env' ++ env) want name body k
@@ -600,7 +684,7 @@ where
       if later.isEmpty then k ((done.mergeSort (·.1 ≤ ·.1)).map (·.2)) τ else go true τ later [] done
     | ((a, t), i) :: todo => do
       if !last && (← mustWait env τ t a) then return ← go last τ todo (later ++ [((a, t), i)]) done
-      if t matches .fn .. then
+      if t matches .fn .. && a matches .ident .. then
         let (p, τ) ← checkFunction .code env τ t a
         return ← go last τ todo later ((i, p) :: done)
       lower env (t.known τ) "r" a fun p => do go last (← bindTypes a.pos τ t p) todo later ((i, p) :: done)
@@ -676,6 +760,7 @@ private def checkParams (pos : Pos) (f : String) (ps : List (Pos × String × Ty
   let mut params := []
   for (pos, x, t) in ps do
     checkName pos x
+    checkTy pos t
     if params.any (fun (y, _) => y == x) then err pos s!"`{x}` is already a parameter"
     params := params ++ [(x, t)]
   return params
@@ -695,6 +780,13 @@ private def checkBridged (b : Bridged) : M CheckedBridged := do
   checkNewName b.pos b.name
   let types ← checkTypes b.name b.types b.params
   let params ← checkParams b.pos b.name b.params
+  -- Lean takes a function as a function, with its domain. Anything else that holds one would
+  -- hold it as a value, which the declared Lean type can't say.
+  for (pos, _, t) in b.params do
+    let inner := match t with | .fn ps r => r :: ps | t => [t]
+    if inner.any (·.holdsFn []) then err pos s!"something from Lean can take a function, but not `{t.show}`"
+  if let some r := b.result then
+    if r.holdsFn [] then err b.pos s!"something from Lean can't return a function"
   return { pos := b.pos, name := b.name, types, params, result := b.result }
 
 /-- Check that code doesn't need a value of a type from Lean. -/
@@ -739,6 +831,7 @@ private def checkRecord (r : Record) : M CheckedRecord := do
     if fields.any (·.1 == f) then err pos s!"`{f}` is already a field"
     if t.records.contains r.name then err pos s!"`{r.name}` can't contain itself"
     checkRuns pos t
+    checkTy pos t
     fields := fields ++ [(f, t)]
   modify fun s => { s with used := fields.map (·.1) }
   let env : Env := fields.map fun (f, t) => (f, .var f t)
@@ -746,7 +839,8 @@ private def checkRecord (r : Record) : M CheckedRecord := do
   for c in r.invariant do
     checkClauseName c (invariant.map (·.name))
     invariant := invariant ++ [← checkSpec env c]
-  return { name := r.name, pos := r.pos, types, fields, invariant, after := s.sigs.length }
+  return { name := r.name, pos := r.pos, types, fields, invariant, after := s.sigs.length,
+           holdsFn := fields.any (·.2.holdsFn (fnRecords s.records)) }
 
 private def checkRoutine (module : String) (sigs : List Signature) (leanTypes : List CheckedLeanType)
     (bridged : List CheckedBridged) (predicates : List CheckedPredicate) (records : List CheckedRecord) (r : Routine) :
@@ -760,6 +854,7 @@ private def checkRoutine (module : String) (sigs : List Signature) (leanTypes : 
     let params ← checkParams r.pos r.name r.params
     for (pos, _, t) in r.params do checkRuns pos t
     checkRuns r.resultPos r.result
+    checkTy r.resultPos r.result
     let mut renamed := []
     for (x, t) in params do renamed := renamed ++ [(x, ← fresh x, t)]
     let env : Env := renamed.map fun (x, y, t) => (x, .var y t)

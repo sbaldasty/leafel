@@ -54,8 +54,7 @@ mutual
 /-- The type, as Lean writes it. A function is a value, `Leafel.Fn1`, `Leafel.Fn2`, ... -/
 partial def Ty.lean (t : Ty) : String :=
   match t with
-  | .fn .. =>
-    let (params, result) := t.uncurry
+  | .fn params result =>
     " ".intercalate (s!"Leafel.Fn{params.length}" :: (params ++ [result]).map (·.leanArg))
   | .list t => s!"List {t.leanArg}"
   | .record x args => " ".intercalate (x :: args.map (·.leanArg))
@@ -78,6 +77,11 @@ functions among them are values. -/
 def Ty.signatureLean (t : Ty) : String :=
   let (params, result) := t.uncurry
   " → ".intercalate ((params ++ [result]).map (·.lean))
+
+/-- The function from Lean `g`, of type `t`, as Lean has it. Lean must be told the type of
+one that is `generic`. -/
+def leanFnLean (g : String) (t : Ty) (generic : Bool) : String :=
+  if generic then s!"(Bridge.{g} : {t.signatureLean})" else s!"Bridge.{g}"
 
 /-! ## Text
 
@@ -131,6 +135,7 @@ mutual
 partial def Pure.term (prec : Nat := 0) (e : Pure) : String :=
   match e with
   | .var x _ | .routine x _ => x
+  | .leanFn g t generic => s!"(Leafel.Fn{t.uncurry.1.length}.ofFun {leanFnLean g t generic})"
   | .int n => toString n
   | .bool b => toString b
   | .string s => s.quote
@@ -163,7 +168,10 @@ partial def Pure.term (prec : Nat := 0) (e : Pure) : String :=
 /-- Print an argument of something from Lean. Lean takes a function as a function, not as a
 value; its domain, a `lam`, already is one. -/
 partial def Pure.bridgedArg (e : Pure) : String :=
-  if e.ty matches .fn .. && !(e matches .lam ..) then s!"(⇑{e.term 1024})" else e.typed 1024
+  match e with
+  | .leanFn g t generic => leanFnLean g t generic
+  | .lam .. => e.term 1024
+  | e => if e.ty matches .fn .. then s!"(⇑{e.term 1024})" else e.typed 1024
 
 /-- Print a value where Lean can't tell its type from the context. -/
 partial def Pure.typed (prec : Nat) (e : Pure) : String :=

@@ -28,6 +28,15 @@ grind_pattern Fn5.valid_apply => Fn5.allows f x1 x2 x3 x4 x5, Fn5.apply f x1 x2 
 grind_pattern Fn6.valid_apply => Fn6.allows f x1 x2 x3 x4 x5 x6, Fn6.apply f x1 x2 x3 x4 x5 x6
 grind_pattern Fn7.valid_apply => Fn7.allows f x1 x2 x3 x4 x5 x6 x7, Fn7.apply f x1 x2 x3 x4 x5 x6 x7
 grind_pattern Fn8.valid_apply => Fn8.allows f x1 x2 x3 x4 x5 x6 x7 x8, Fn8.apply f x1 x2 x3 x4 x5 x6 x7 x8
+-- A function of Lean's, as a value, returns what it does, and is defined where that is valid.
+attribute [grind =] Fn1.apply_ofFun Fn1.allows_ofFun
+attribute [grind =] Fn2.apply_ofFun Fn2.allows_ofFun
+attribute [grind =] Fn3.apply_ofFun Fn3.allows_ofFun
+attribute [grind =] Fn4.apply_ofFun Fn4.allows_ofFun
+attribute [grind =] Fn5.apply_ofFun Fn5.allows_ofFun
+attribute [grind =] Fn6.apply_ofFun Fn6.allows_ofFun
+attribute [grind =] Fn7.apply_ofFun Fn7.allows_ofFun
+attribute [grind =] Fn8.apply_ofFun Fn8.allows_ofFun
 
 open Lean Meta Elab Tactic
 

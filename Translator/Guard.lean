@@ -13,8 +13,9 @@ What is assumed goes next to the call, so that it doesn't weaken the rest of the
 namespace Leafel
 
 /-- Check that `e` can be a value in Lean, and not only a proposition. -/
-def Pure.checkValue (e : Pure) (pos : Pos) (what : String := "an argument") : Except SourceError Unit := do
-  unless e.decidable do throw ⟨pos, s!"a condition that can't be tested can't be {what}"⟩
+def Pure.checkValue (fns : List String) (e : Pure) (pos : Pos) (what : String := "an argument") :
+    Except SourceError Unit := do
+  unless e.decidable fns do throw ⟨pos, s!"a condition that can't be tested can't be {what}"⟩
 
 /-- What has been declared before the clause being checked. -/
 structure Declared where
@@ -129,7 +130,7 @@ private partial def guardProp (scope : List Bound) (positive : Bool) (known : Li
 /-- Go through an operand, which is neither asserted nor denied. -/
 private partial def guardValue (scope : List Bound) (known : List Pure) (e : Pure) : M (Guarded Pure) := do
   match e with
-  | .var .. | .routine .. | .int _ | .bool _ | .string _ | .cases .. | .default _ => return { val := e }
+  | .var .. | .routine .. | .leanFn .. | .int _ | .bool _ | .string _ | .cases .. | .default _ => return { val := e }
   -- A domain is a routine's `requires`, whose calls are allowed wherever it holds.
   | .valid _ | .lam .. => return { val := e }
   | .bridged p args t => return (← guardValues scope known args).map (.bridged p · t)
@@ -152,15 +153,16 @@ private partial def guardValue (scope : List Bound) (known : List Pure) (e : Pur
   | .bin op a b => return (← guardValue scope known a).and (.bin op) (← guardValue scope known b)
   | .app f t args pos =>
     let args ← guardValues scope known args
-    for a in args.val do a.checkValue pos
+    for a in args.val do a.checkValue (fnRecords (← read).records) pos
     let mut out := args.map fun args => Pure.app f t args pos
-    -- A call to a function variable must be where the function is defined.
-    if let .var g _ := f then
+    -- A call to a function that isn't a routine must be where the function is defined.
+    unless f matches .routine .. do
       let p := Pure.allows f args.val
       if known.contains p then return out
       match about scope p with
       | some depth => out := { out with assumed := out.assumed ++ [{ depth, prop := p }] }
-      | none => out := { out with duties := out.duties ++ [{ pos, routine := g, clause := "allows", text := "", prop := p }] }
+      | none =>
+        out := { out with duties := out.duties ++ [{ pos, routine := f.fnName, clause := "allows", text := "", prop := p }] }
       return out
     let .routine f _ := f | return out
     let some sig := (← read).sigs.find? (·.name == f) | return out
@@ -168,7 +170,8 @@ private partial def guardValue (scope : List Bound) (known : List Pure) (e : Pur
     let sig := sig.instExpand s.records s.predicates
       ((sig.params.zip args.val).foldl (init := []) fun τ ((_, t), a) => (t.unify τ a.ty).getD τ)
     for (c, p) in sig.requires.flatMap (fun c => c.prop.conjuncts.map (c, ·)) do
-      let p := p.subst ((sig.params.map (·.1)).zip args.val)
+      -- A function from Lean given for a parameter brings the validity of its results.
+      let p := (p.subst ((sig.params.map (·.1)).zip args.val)).expand s.records s.predicates
       if known.contains p then continue
       match about scope p with
       | some depth => out := { out with assumed := out.assumed ++ [{ depth, prop := p }] }

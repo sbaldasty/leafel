@@ -409,3 +409,13 @@ record Headed {T}
     head: headOf items ∈ items
 
 routine headed (x : Int) : Headed Int := Headed { items := [x, x] }
+
+-- A law that uses a generic routine at a record whose invariant calls a routine. What `top`
+-- requires and ensures at `Span` says that spans are valid, which is what `atMost` returns.
+routine longestStart (ss : List Span) : Int
+  requires
+    nonempty: ss ≠ []
+  satisfies
+    member: ∀ ss : List Span, ss ≠ [] → top longer ss ∈ ss
+    ordered: ∀ ss : List Span, ss ≠ [] → startOf (top longer ss) ≤ (top longer ss).stop
+  := startOf (top longer ss)

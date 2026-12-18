@@ -114,7 +114,7 @@ end of `examples/demo/Proofs/Demo.lean`.
 
 ## The language
 
-- Types: `Int`, `Bool`, `String`, `List T` and records. Type errors are reported at once, and
+- Types: `Int`, `Bool`, `String`, `List T`, records and functions, such as `Int → Int`. Type errors are reported at once, and
   a program with type errors doesn't run. Anything finer is a contract: there are no
   natural numbers, only `requires n ≥ 0`.
 - Expressions: `if`, `let x := e`, `match xs with | [] => a | x :: rest => b`,
@@ -150,9 +150,17 @@ end of `examples/demo/Proofs/Demo.lean`.
 - `predicate` names a condition for use in contracts, laws and other predicates. It can't
   call routines, but its parameters may be functions.
 - Parameters of routines may be functions too, written `f : Int → Int → Bool`. The argument
-  is the name of a routine, or of another such parameter. All that is known about `f` is
+  is the name of a routine, or any other function. All that is known about `f` is
   what `requires` says. `f` can't take functions itself, and a routine can't pass itself
   along.
+- Functions are values like any other: in lists, as in `applyAll [half, double] x`, in
+  fields, as in `record Order {T}` with `le : T → T → Bool`, and as results, as in
+  `routine pick (b : Bool) : Int → Int := if b then double else triple`. A type parameter can
+  stand for a function type. `Int → Int → Int` takes two arguments, and `Int → (Int → Int)`
+  takes one and returns a function. A field that is a function is called as `o.le x y`; any
+  other function value is called by naming it first, as in `let f := pick b` and then `f x`.
+  Code can't compare functions, or values that hold them, since Lean can't; contracts can,
+  as in `result = double`.
 - `allows f x` says that `f` is defined at `x`: it returns a valid result. A routine is
   defined wherever its arguments are valid and meet its `requires`. A routine that takes `f`
   requires, without saying so, that `f` is defined at every valid argument, which is
@@ -160,14 +168,16 @@ end of `examples/demo/Proofs/Demo.lean`.
   accept functions that aren't, a routine says where they must be defined: a routine that
   requires `∀ x ∈ xs, allows f x`, and applies `f` to each element of `xs`, can be given
   `half`, which requires `x ≥ 0`, with a list of numbers that are. Then each call to `f`
-  must show `allows`, as a call to a routine shows its `requires`. `allows` can be used in
-  contracts, laws, invariants and predicates, but not in code.
+  must show `allows`, as a call to a routine shows its `requires`, and so must a call to any
+  other function value. `ensures total: allows result` says that a function that a routine
+  returns is defined everywhere, and `invariant total: allows le` the same of a field.
+  `allows` can be used in contracts, laws, invariants and predicates, but not in code.
 - In Lean a function is a value, `Leafel.Fn2 Int Int Bool`: its code. Theorems apply it as a
   function, `f x y`, which is what its code returns where it is defined, and write
   `allows f x y` as `f.allows x y`.
 - Routines and predicates may have type parameters, declared as in `{T U}`. Calls don't
-  mention them: the arguments settle what they stand for, which can be any type except a
-  function's. The theorems are proved once, for every type that has a value (`Nonempty`
+  mention them: the arguments settle what they stand for, which can be any type. A generic
+  routine that is a value, as in `[same]`, gets them from the type that is expected there. The theorems are proved once, for every type that has a value (`Nonempty`
   in Lean), which every Leafel type does.
 - Nothing is known about a `T`, except which of its values are valid, whatever that means:
   a `T` could be a record. Contracts can use `=` and `∈` on it, but code can't, except
@@ -198,7 +208,10 @@ end of `examples/demo/Proofs/Demo.lean`.
   `A` stands for.
 - An invariant can use predicates, and call routines defined before the record. The theorems
   know those routines by their contracts and laws, and a routine that uses the record relies
-  on them being correct.
+  on them being correct. A theorem that knows such a routine `atMost` also knows that it
+  is what the code returns, `∀ a b : Int, atMost a b = Demo.atMost.Value a b`: that is what
+  validity says, as `Leafel.valid`, wherever it isn't written out, as for a generic routine
+  used at a record type.
 - The calls in an invariant must be allowed, as in a contract. The record has theorems that
   say so, such as `Demo.Scores.calls_largest.nonempty`, which are about any fields that are
   valid and satisfy the invariant. Nothing else relies on them, so `leafel status` lists the
@@ -226,6 +239,12 @@ end of `examples/demo/Proofs/Demo.lean`.
   the definition can say what holds where `half` is defined:
   `abbrev monotone (f : Int → Int) (dom : Int → Prop) : Prop := ∀ a b, dom a → dom b → a ≤ b → f a ≤ f b`.
   An `abbrev` lets `leafel_auto` see through the definition, and a `def` leaves that to you.
+- A function from Lean can be a value in contracts, laws, invariants and predicates, as in
+  `monotone twice` or `map twice xs`, unless it takes functions. In Lean it is
+  `Leafel.Fn1.ofFun Bridge.twice`, which returns what `Bridge.twice` does. It is defined
+  wherever its result is valid, so `allows f` holds for a function from Lean that returns an
+  `Int`, and for one that returns a `Range` says that every range it returns satisfies the
+  invariant. Something from Lean is given `Bridge.twice` itself, and its domain.
 - `type Nat from Lean` declares a type that the same file defines, as in
   `abbrev Nat : Type := _root_.Nat`, and `type Bag {T} from Lean` one with a type
   parameter. Leafel knows nothing about it except what comes from Lean says, so `0` isn't a
@@ -307,7 +326,7 @@ a sandbox. `verify` isn't hardened against proof files written to deceive it.
 ## Not supported yet
 
 Type inference for parameters, loops, mutable state, input and output, mutual recursion,
-functions as results, in lists or in records, anonymous functions, records that contain
+functions that take functions, partial application, anonymous functions, records that contain
 themselves, and imports between source files.
 
 ## This repository

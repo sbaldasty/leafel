@@ -594,9 +594,9 @@ theorem scores.sound
     fun xs h'1 => have h' := Leafel.Yields.value.returns (c'largest xs h'1); h'
   intro xs h'1
   show Leafel.Returns (Demo.scores xs) fun result => (result.values ≠ [] ∧ result.best = Demo.largest.Value result.values)
-  have o'calls_largest'nonempty'1 := o'calls_largest'nonempty Demo.largest.Value (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'1) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'2) xs h'1
-  have o'makes_Scores'nonempty'1 := o'makes_Scores'nonempty Demo.largest.Value (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'1) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'2) xs h'1
-  have o'makes_Scores'highest'1 := o'makes_Scores'highest Demo.largest.Value (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'1) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'2) xs h'1
+  have o'calls_largest'nonempty'1 := o'calls_largest'nonempty Demo.largest.Value (fun xs => rfl) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'1) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'2) xs h'1
+  have o'makes_Scores'nonempty'1 := o'makes_Scores'nonempty Demo.largest.Value (fun xs => rfl) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'1) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'2) xs h'1
+  have o'makes_Scores'highest'1 := o'makes_Scores'highest Demo.largest.Value (fun xs => rfl) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'1) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'2) xs h'1
   unfold Demo.scores
   refine Leafel.Returns.bind (Leafel.Returns.value (c'largest xs (o'calls_largest'nonempty'1))) ?_
   intro r ⟨h'4, h'2, h'3⟩
@@ -614,7 +614,7 @@ theorem beats.sound
     fun xs h'1 => have h' := Leafel.Yields.value.returns (c'largest xs h'1); h'
   intro x s h'1
   show Leafel.Returns (Demo.beats x s) fun result => (result = true → (∀ y ∈ s.values, y < x))
-  have o'meaning'1 := o'meaning Demo.largest.Value (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'1) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'2) x s h'1
+  have o'meaning'1 := o'meaning Demo.largest.Value (fun xs => rfl) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'1) (fun xs h'1 => have ⟨q'1, q'2⟩ := (e'largest xs h'1).2; q'2) x s h'1
   unfold Demo.beats
   refine Leafel.Returns.ret ?_
   exact (o'meaning'1)

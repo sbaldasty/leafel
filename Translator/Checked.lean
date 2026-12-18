@@ -15,14 +15,14 @@ partial def Ty.vars : Ty → List String
   | .int | .bool | .string => []
   | .record _ args | .bridged _ args => args.flatMap vars
   | .list t => t.vars
-  | .fn a b => a.vars ++ b.vars
+  | .fn ps r => ps.flatMap vars ++ r.vars
   | .var x => [x]
 
 /-- Replace type parameters. -/
 partial def Ty.inst (τ : Types) : Ty → Ty
   | .var x => (τ.lookup x).getD (.var x)
   | .list t => .list (t.inst τ)
-  | .fn a b => .fn (a.inst τ) (b.inst τ)
+  | .fn ps r => .fn (ps.map (inst τ)) (r.inst τ)
   | .record r args => .record r (args.map (inst τ))
   | .bridged r args => .bridged r (args.map (inst τ))
   | t => t
@@ -32,9 +32,10 @@ partial def Ty.unify (τ : Types) (pattern t : Ty) : Option Types :=
   match pattern, t with
   | .var x, t => match τ.lookup x with
     | some u => if u == t then some τ else none
-    | none => if t matches .fn .. then none else some ((x, t) :: τ)
+    | none => some ((x, t) :: τ)
   | .list a, .list b => unify τ a b
-  | .fn a b, .fn c d => do unify (← unify τ a c) b d
+  | .fn ps r, .fn qs u =>
+    if ps.length != qs.length then none else do unify (← (ps.zip qs).foldlM (fun τ (a, b) => unify τ a b) τ) r u
   | .record r as, .record r' bs | .bridged r as, .bridged r' bs =>
     if r != r' || as.length != bs.length then none else (as.zip bs).foldlM (fun τ (a, b) => unify τ a b) τ
   | a, b => if a == b then some τ else none
@@ -44,7 +45,7 @@ partial def Ty.records : Ty → List String
   | .record r args => r :: args.flatMap records
   | .bridged _ args => args.flatMap records
   | .list t => t.records
-  | .fn a b => a.records ++ b.records
+  | .fn ps r => ps.flatMap records ++ r.records
   | _ => []
 
 /-- What a list is made of, all the way down. -/
@@ -81,6 +82,9 @@ inductive Pure where
   | default (ty : Ty)
   /-- A routine as a function. Other functions are variables. -/
   | routine (f : String) (ty : Ty)
+  /-- A function from Lean as a value, in contracts, laws, invariants and predicates. Lean
+  has to be told the type of one that is `generic`. -/
+  | leanFn (f : String) (ty : Ty) (generic : Bool)
   /-- The value of a function. In contracts and laws, every routine is a function. -/
   | app (f : Pure) (result : Ty) (args : List Pure) (pos : Pos := ⟨0, 0⟩)
   | holds (predicate : String) (args : List Pure)
@@ -138,11 +142,11 @@ def Pure.mapChildren (f : Pure → Pure) : Pure → Pure
 partial def Pure.subterms (e : Pure) : List Pure := e :: e.children.flatMap subterms
 
 partial def Pure.ty : Pure → Ty
-  | var _ t | routine _ t | default t => t
+  | var _ t | routine _ t | default t | leanFn _ t _ => t
   | int _ | neg _ | length _ => .int
   | bool _ | not _ | quant .. | value _ | holds .. | forallTypes .. | valid _ | bridged _ _ none | allows .. => .bool
   | bridged _ _ (some t) => t
-  | lam xs _ => xs.foldr (fun (_, t) r => .fn t r) .bool
+  | lam xs _ => .fn (xs.map (·.2)) .bool
   | app _ t .. => t
   | make r ts _ => .record r ts
   | field _ _ _ t => t
@@ -160,6 +164,7 @@ partial def Pure.ty : Pure → Ty
 partial def Pure.instTypes (τ : Types) : Pure → Pure
   | var x t => var x (t.inst τ)
   | routine f t => routine f (t.inst τ)
+  | leanFn f t g => leanFn f (t.inst τ) g
   | default t => default (t.inst τ)
   | list t es => list (t.inst τ) (es.map (instTypes τ))
   | app f t args pos => app (f.instTypes τ) (t.inst τ) (args.map (instTypes τ)) pos
@@ -185,48 +190,74 @@ partial def Ty.leanName : Ty → Option String
   | .bridged x _ => some x
   | .record _ args => args.findSome? leanName
   | .list t => t.leanName
-  | .fn a b => a.leanName <|> b.leanName
+  | .fn ps r => ps.findSome? leanName <|> r.leanName
   | _ => none
 
 /-- Does this type mention a type from Lean? -/
 def Ty.fromLean (t : Ty) : Bool := t.leanName.isSome
 
-/-- Might values of this type have no test for equality? -/
-def Ty.opaque (t : Ty) : Bool := !t.vars.isEmpty || t.fromLean
+/-- Does a value of this type hold a function? `fns` are the records that do. -/
+partial def Ty.holdsFn (fns : List String) : Ty → Bool
+  | .fn .. => true
+  | .list t => t.holdsFn fns
+  | .record r args => fns.contains r || args.any (holdsFn fns)
+  | .bridged _ args => args.any (holdsFn fns)
+  | _ => false
+
+/-- Might values of this type have no test for equality? Functions have none. `fns` are the
+records that hold functions. -/
+def Ty.opaque (fns : List String) (t : Ty) : Bool := !t.vars.isEmpty || t.fromLean || t.holdsFn fns
 
 /-- Does this compare values of a type that might not have a test for equality? Comparing a
 list with `[]` doesn't need one. -/
-def Pure.needsEquality (op : Op) (a b : Pure) : Bool :=
+def Pure.needsEquality (fns : List String) (op : Op) (a b : Pure) : Bool :=
   match op with
-  | .eq | .ne | .same | .notSame => a.ty.opaque && !(a matches .list _ []) && !(b matches .list _ [])
-  | .mem => a.ty.opaque
+  | .eq | .ne | .same | .notSame => a.ty.opaque fns && !(a matches .list _ []) && !(b matches .list _ [])
+  | .mem => a.ty.opaque fns
   | _ => false
 
-/-- Can Lean decide whether this is true? Or, if it isn't a `Bool`, can it be a value? -/
-partial def Pure.decidable : Pure → Bool
-  | .bin op a b => a.decidable && b.decidable && !Pure.needsEquality op a b
+/-- Can Lean decide whether this is true? Or, if it isn't a `Bool`, can it be a value? `fns`
+are the records that hold functions. -/
+partial def Pure.decidable (fns : List String) : Pure → Bool
+  | .bin op a b => a.decidable fns && b.decidable fns && !Pure.needsEquality fns op a b
   | .valid _ | .quant _ _ (.inl _) _ | .holds .. | .forallTypes .. | .bridged _ _ none | .lam .. | .allows .. => false
   -- A domain is never a value, but it is only ever an argument of something from Lean.
-  | .bridged _ args (some _) => args.all fun a => a matches .lam .. || a.decidable
-  | e => e.children.all decidable
+  | .bridged _ args (some _) => args.all fun a => a matches .lam .. || a.decidable fns
+  | e => e.children.all (decidable fns)
 
 /-- The routines that are mentioned, whether or not they are called. -/
 def Pure.routines (e : Pure) : List String :=
   e.subterms.filterMap fun | routine f _ => some f | _ => none
 
-/-- The variables that are called as functions, or said to be defined somewhere. -/
+/-- The variable that a function is, or is a field of, as in `o.le`. -/
+partial def Pure.root : Pure → Option String
+  | var x _ => some x
+  | field e .. => e.root
+  | _ => none
+
+/-- The name of a function that isn't a routine, in messages and in the names of theorems:
+`le` for `o.le`. -/
+def Pure.fnName : Pure → String
+  | var x _ | field _ _ x _ => x
+  | _ => "f"
+
+/-- The variables that are called as functions, or said to be defined somewhere, or that such
+functions are fields of. A function that is neither counts as `""`. -/
 def Pure.calledVars (e : Pure) : List String :=
-  e.subterms.filterMap fun | app (var g _) .. | allows (var g _) _ => some g | _ => none
+  e.subterms.filterMap fun
+    | app (routine ..) .. => none
+    | app f .. | allows f _ => some (f.root.getD "")
+    | _ => none
 
 /-- Does this use something defined in Lean? -/
-def Pure.usesLean (e : Pure) : Bool := e.subterms.any (· matches .bridged ..)
+def Pure.usesLean (e : Pure) : Bool := e.subterms.any (· matches .bridged .. | .leanFn ..)
 
 /-- Does this depend on a routine, or on what a function returns? Something defined in Lean
 counts, since a routine's code can't see it. -/
 def Pure.calls (p : Pure) : Bool := !p.routines.isEmpty || !p.calledVars.isEmpty || p.usesLean
 
 /-- Can `leafel eval` test this contract? A function it calls might fail, or never return. -/
-def Pure.testable (p : Pure) : Bool := p.decidable && !p.calls
+def Pure.testable (fns : List String) (p : Pure) : Bool := p.decidable fns && !p.calls
 
 /-- Rename the routines: those that are called with `call`, and those that are values, such as
 arguments, with `value`, which is also told the type. -/
@@ -243,12 +274,42 @@ partial def Pure.valueRoutines : Pure → List (String × Ty)
   | routine f t@(.fn ..) => [(f, t)]
   | e => e.children.flatMap valueRoutines
 
-/-- Replace variables, renaming bound variables that would capture. -/
+/-- The parameters and the result of a function. -/
+def Ty.uncurry : Ty → List Ty × Ty
+  | .fn ps r => (ps, r)
+  | t => ([], t)
+
+/-- Does a value of this type contain records? A value of a type from Lean may, through its
+type arguments. A function doesn't, even if it takes or returns them. -/
+def Ty.hasRecord : Ty → Bool
+  | .record _ _ => true
+  | .list t => t.hasRecord
+  | .bridged _ args => args.attach.any fun ⟨a, _⟩ => a.hasRecord
+  | _ => false
+
+/-- `f args`. A function from Lean is applied as Lean defines it. -/
+def Pure.applied (f : Pure) (result : Ty) (args : List Pure) (pos : Pos := ⟨0, 0⟩) : Pure :=
+  match f with
+  | leanFn g _ _ => bridged g args (some result)
+  | f => app f result args pos
+
+/-- `allows f args`. A function from Lean is defined wherever its result is valid. -/
+def Pure.allowing (f : Pure) (args : List Pure) : Pure :=
+  match f with
+  | leanFn g ty _ =>
+    let t := ty.uncurry.2
+    if t.hasRecord || !t.vars.isEmpty then valid (bridged g args (some t)) else bool true
+  | f => allows f args
+
+/-- Replace variables, renaming bound variables that would capture. A function from Lean
+put in place of one is applied as Lean defines it. -/
 partial def Pure.subst (σ : List (String × Pure)) : Pure → Pure
   | var x t => match σ.lookup x with
     | some (var y t) => var y t
     | some e => if e.ty == .bool then value e else e
     | none => var x t
+  | app f t args pos => (f.subst σ).applied t (args.map (subst σ)) pos
+  | allows f args => (f.subst σ).allowing (args.map (subst σ))
   | cases xs a h t b =>
     let elemTy := match xs.ty with | .list t => t | t => t
     let h' := fresh [h, t] [] b h
@@ -310,7 +371,7 @@ structure Signature where
   deriving Inhabited
 
 /-- The type of a routine as a function. -/
-def Signature.ty (sig : Signature) : Ty := sig.params.foldr (fun p t => .fn p.2 t) sig.result
+def Signature.ty (sig : Signature) : Ty := .fn (sig.params.map (·.2)) sig.result
 
 def Spec.instTypes (τ : Types) (s : Spec) : Spec := { s with
   prop := s.prop.instTypes τ
@@ -354,11 +415,6 @@ structure CheckedPredicate where
   index : Nat := 0
   deriving Inhabited
 
-/-- The parameters and the result of a function. -/
-def Ty.uncurry : Ty → List Ty × Ty
-  | .fn a b => let (params, result) := b.uncurry; (a :: params, result)
-  | t => ([], t)
-
 structure CheckedRecord where
   name : String
   pos : Pos := ⟨0, 0⟩
@@ -371,20 +427,26 @@ structure CheckedRecord where
   /-- How many routines are declared before it, and how many declarations of any kind. -/
   after : Nat
   index : Nat := 0
+  /-- Does it hold a function, in a field or in a record inside it? Then it has no test for
+  equality. -/
+  holdsFn : Bool := false
   deriving Inhabited
+
+/-- The records that hold functions. -/
+def fnRecords (recs : List CheckedRecord) : List String := (recs.filter (·.holdsFn)).map (·.name)
 
 /-- A name based on `x` that `e` doesn't mention. -/
 partial def Pure.freshFor (e : Pure) (x : String) : String :=
   if e.mentions x then e.freshFor (x ++ "'") else x
 
-/-- Does a value of this type contain records? A value of a type from Lean may, through its
-type arguments. -/
-def Ty.hasRecord : Ty → Bool
-  | .record _ _ => true
-  | .list t => t.hasRecord
-  | .fn a b => a.hasRecord || b.hasRecord
-  | .bridged _ args => args.attach.any fun ⟨a, _⟩ => a.hasRecord
-  | _ => false
+
+/-- The type parameters, except those in the types of functions. Every function is valid,
+so only these can make a value invalid. -/
+partial def Ty.dataVars : Ty → List String
+  | .record _ args | .bridged _ args => args.flatMap dataVars
+  | .list t => t.dataVars
+  | .var x => [x]
+  | _ => []
 
 mutual
 
@@ -394,8 +456,9 @@ partial def Ty.show (t : Ty) (qualify : Bool := false) : String :=
   match t with
   | .int => "Int" | .bool => "Bool" | .string => "String"
   | .list t => s!"List {t.showArg qualify}"
-  | .fn (.fn a b) c => s!"({(Ty.fn a b).show qualify}) → {c.show qualify}"
-  | .fn a b => s!"{a.show qualify} → {b.show qualify}"
+  | .fn ps r =>
+    let part (t : Ty) := if t matches .fn .. then s!"({t.show qualify})" else t.show qualify
+    " → ".intercalate ((ps ++ [r]).map part)
   | .var x => x
   | .record x args => " ".intercalate (x :: args.map (·.showArg qualify))
   | .bridged x args => " ".intercalate ((if qualify then s!"Bridge.{x}" else x) :: args.map (·.showArg qualify))
@@ -478,8 +541,8 @@ def CheckedRoutine.valueRoutines (r : CheckedRoutine) : List (String × Ty) :=
   ((r.sig.requires ++ r.sig.ensures ++ r.laws).flatMap (·.pures) ++ r.body.steps.flatMap (·.pures)).flatMap
     (·.valueRoutines)
 
-/-- The routines that are arguments of others. -/
+/-- The routines that are values in a body, such as arguments of others, or elements of a list. -/
 def Core.passed (c : Core) : List String :=
-  c.steps.flatMap fun | .call _ _ _ args _ => args.flatMap (·.routines) | _ => []
+  (c.steps.flatMap (·.pures)).flatMap fun p => p.valueRoutines.map (·.1)
 
 end Leafel

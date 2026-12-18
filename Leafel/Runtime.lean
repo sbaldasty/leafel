@@ -71,7 +71,7 @@ A function that is a value, such as the argument of a routine, is its code, wrap
 `Fn1`, `Fn2`, ... by how many arguments it takes. Code and theorems see the same value. In
 theorems, `f x` is what the code returns, as `value` has it, and `f.allows x` says that the
 code returns a valid result. Every function value is valid: where it is defined is up to
-`allows`. -/
+`allows`. A function of Lean's, `g`, is the value `Fn1.ofFun g`, which contracts can use. -/
 
 open Lean in
 /-- Declare `Fn{n}`, a function of `n` arguments as a value, with what theorems need of it. -/
@@ -103,6 +103,8 @@ local macro "leafel_fn" n:num : command => do
       noncomputable def $(name "apply") $implicit:bracketedBinder* (f : $ty) : $pureTy :=
         fun $xs:ident* => @value _ f.nonempty (f.run $xs*)),
     `(noncomputable instance $implicit:bracketedBinder* : CoeFun $ty (fun _ => $pureTy) := ⟨$(name "apply")⟩),
+    `(/-- A function has no text, so `leafel eval` shows only that it is one. -/
+      instance $implicit:bracketedBinder* : Repr $ty := ⟨fun _ _ => "<function>"⟩),
     `(instance $implicit:bracketedBinder* : Valid $ty := ⟨fun _ => True⟩),
     `(instance $implicit:bracketedBinder* : AllValid $ty := ⟨fun _ => trivial⟩),
     `(/-- The function is defined at these arguments: its code returns a valid result.
@@ -123,7 +125,17 @@ local macro "leafel_fn" n:num : command => do
           ($hf : ($f).allows $xs*) : valid ($f $xs*) := by
         unfold $(name "allows"):ident at $hf:ident
         obtain ⟨r, e, hv⟩ := $hf
-        show valid (@value _ ($f).nonempty (($f).run $xs*)); rw [e]; exact hv)].mapM id
+        show valid (@value _ ($f).nonempty (($f).run $xs*)); rw [e]; exact hv),
+    `(/-- A function of Lean's as a value, for contracts: its code returns what it does. -/
+      def $(name "ofFun") $implicit:bracketedBinder* [Nonempty $β] (g : $pureTy) : $ty :=
+        ⟨fun $xs:ident* => pure (g $xs*), inferInstance⟩),
+    `(theorem $(name "apply_ofFun") $implicit:bracketedBinder* [Nonempty $β] (g : $pureTy) $xsE:bracketedBinder* :
+          ($(name "ofFun") g) $xs* = g $xs* := rfl),
+    `(/-- A function of Lean's is defined wherever its result is valid. -/
+      theorem $(name "allows_ofFun") $implicit:bracketedBinder* [Nonempty $β] [Valid $β] (g : $pureTy)
+          $xsE:bracketedBinder* : ($(name "ofFun") g).allows $xs* ↔ valid (g $xs*) := by
+        unfold $(name "allows"):ident
+        exact ⟨fun ⟨_, e, h⟩ => by cases e; exact h, fun h => ⟨_, rfl, h⟩⟩)].mapM id
   return ⟨mkNullNode cmds⟩
 
 leafel_fn 1

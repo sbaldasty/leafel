@@ -21,9 +21,9 @@ def Core.returns (x : String) : Core → Bool
 private def runTy (t : Ty) : String := s!"Leafel.Run {t.leanArg}"
 
 /-- A step that tests a contract, if that is possible. -/
-private def testLines (who kind : String) (s : Spec) (σ : List (String × Pure) := []) : Array String :=
+private def testLines (gen : Gen) (who kind : String) (s : Spec) (σ : List (String × Pure) := []) : Array String :=
   let p := s.prop.subst σ
-  if p.testable then #[s!"Leafel.check ({p.prop}) {(s!"{who} {kind} {s.text}").quote}"] else #[]
+  if p.testable (fnRecords gen.records) then #[s!"Leafel.check ({p.prop}) {(s!"{who} {kind} {s.text}").quote}"] else #[]
 
 def omittedCase (isNil : Bool) : String := if isNil then "[]" else "x :: rest"
 
@@ -45,16 +45,16 @@ partial def Core.code (gen : Gen) (who : String) (test : Bool := false) : Core �
     let (before, after) : Array String × Array String := match test, f with
       | true, .routine sig =>
         let σ := (sig.params.map fun (p, _) => p).zip args
-        (sig.requires.toArray.flatMap (testLines sig.name "requires" · σ),
-         sig.ensures.toArray.flatMap (testLines sig.name "ensures" · (("result", .var x sig.result) :: σ)))
+        (sig.requires.toArray.flatMap (testLines gen sig.name "requires" · σ),
+         sig.ensures.toArray.flatMap (testLines gen sig.name "ensures" · (("result", .var x sig.result) :: σ)))
       | _, _ => (#[], #[])
     before ++ if !test && k.returns x then #[call] else #[s!"let {x} ← {call}"] ++ after ++ k.code gen who test
   | .letIn x p k => #[s!"let {x} : {p.ty.lean} := {p.code 0}"] ++ k.code gen who test
-  | .assert p k => (if test then testLines who "asserts" p else #[]) ++ k.code gen who test
+  | .assert p k => (if test then testLines gen who "asserts" p else #[]) ++ k.code gen who test
   | .ite c a b =>
     #[s!"if {c.prop} then do"] ++ indent (a.code gen who test) ++ #["else do"] ++ indent (b.code gen who test)
   | .cases xs a h t b =>
-    #[s!"match {xs.term} with", "| [] => do"] ++ indent (a.code gen who test) ++
+    #[s!"match {xs.code 0} with", "| [] => do"] ++ indent (a.code gen who test) ++
     #[s!"| {h} :: {t} => do"] ++ indent (b.code gen who test)
   | .omitted _ isNil _ => #[s!"Leafel.omitted {s!"{who} has no case for {omittedCase isNil}".quote}"]
   | .make _ x r ts args k =>
@@ -62,8 +62,8 @@ partial def Core.code (gen : Gen) (who : String) (test : Bool := false) : Core �
     let tests := if !test then #[] else
       let rd := gen.record r
       rd.invariant.toArray.flatMap fun c =>
-        testLines s!"{who} makes a {r}, which" "requires" (c.instTypes (rd.types.zip ts)) (rd.fields.map (·.1) |>.zip args)
-    tests ++ #[s!"let {x} : {(Ty.record r ts).lean} := {value.term}"] ++ k.code gen who test
+        testLines gen s!"{who} makes a {r}, which" "requires" (c.instTypes (rd.types.zip ts)) (rd.fields.map (·.1) |>.zip args)
+    tests ++ #[s!"let {x} : {(Ty.record r ts).lean} := {value.code 0}"] ++ k.code gen who test
   | .join x t m k =>
     if !test && k.returns x then m.code gen who else
     #[s!"let {x} ← (do"] ++ indent (indent (m.code gen who test)) ++ #[s!"  : {runTy t})"] ++ k.code gen who test
@@ -75,7 +75,8 @@ def CheckedRoutine.code (gen : Gen) (r : CheckedRoutine) : Array String :=
 
 def CheckedRecord.code (rd : CheckedRecord) : Array String :=
   #[s!"structure {applied rd.name (rd.types.map fun x => s!"({x} : Type)")} where"] ++ rd.fields.toArray.map (fun (f, t) => s!"  {f} : {t.lean}") ++
-    #["  deriving Nonempty, DecidableEq, Repr"]
+    -- Functions have no test for equality.
+    #[if rd.holdsFn then "  deriving Nonempty, Repr" else "  deriving Nonempty, DecidableEq, Repr"]
 
 /-- A program that evaluates one expression, and tests the contracts of the calls in it. -/
 def generateEval (gen : Gen) (e : Core) (t : Ty) : String :=

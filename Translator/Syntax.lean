@@ -14,9 +14,10 @@ structure SourceError where
 inductive Ty where
   | int | bool | string
   | list (elem : Ty)
-  /-- The type of a parameter that is a function. Such a function takes no functions itself. -/
-  | fn (arg result : Ty)
-  /-- A type parameter. It never stands for the type of a function. -/
+  /-- A function, of one or more parameters. `Int → Int → Int` takes two, and `Int → (Int → Int)`
+  takes one and returns a function. The parameters hold no functions themselves. -/
+  | fn (params : List Ty) (result : Ty)
+  /-- A type parameter. -/
   | var (name : String)
   /-- A record type, declared earlier in the file, and what its type parameters stand for. -/
   | record (name : String) (args : List Ty)
@@ -56,16 +57,18 @@ inductive Expr where
   | field (pos : Pos) (e : Expr) (name : String)
   /-- A copy of a record with some fields changed, as in `{ r with low := 3 }`. -/
   | update (pos : Pos) (e : Expr) (fields : List (Pos × String × Expr))
+  /-- A call to a function that is a field, as in `o.le x y`. -/
+  | apply (pos : Pos) (f : Expr) (args : List Expr)
   deriving Inhabited
 
 def Expr.pos : Expr → Pos
   | ident p .. | int p .. | bool p .. | string p .. | list p .. | bin p .. | not p .. | neg p ..
   | call p .. | ite p .. | letIn p .. | assert p .. | cases p .. | quant p .. | make p .. | field p ..
-  | update p .. => p
+  | update p .. | apply p .. => p
 
 /-- Where the expression begins. (`pos` is the operator, for `a + b`.) -/
 partial def Expr.start : Expr → Pos
-  | bin _ _ a _ | field _ a _ => a.start
+  | bin _ _ a _ | field _ a _ | apply _ a _ => a.start
   | e => e.pos
 
 /-- A contract clause, `name: expr`, with its source text for use in messages. -/
@@ -283,9 +286,11 @@ private def typeParameters : P (List (Pos × String)) := do
   advance
   return types
 
+mutual
+
 private partial def type : P Ty := do
   if ← accept "(" then
-    let t ← type
+    let t ← paramType
     expect ")"
     return t
   match (← peek).tok with
@@ -311,10 +316,15 @@ private partial def type : P Ty := do
     failHere "a type (`Int`, `Bool`, `String`, `List ...` or a record)"
   | _ => failHere "a type (`Int`, `Bool`, `String`, `List ...` or a record)"
 
-/-- The type of a parameter or a quantified variable, which may be a function. -/
+/-- A type that may be a function, as in `Int → Int → Bool`. -/
 private partial def paramType : P Ty := do
-  let t ← type
-  if ← accept "→" then return .fn t (← paramType) else return t
+  let mut ts := [← type]
+  while ← accept "→" do ts := ts ++ [← type]
+  match ts.getLast? with
+  | some r => return if ts.length == 1 then r else .fn ts.dropLast r
+  | none => return .int
+
+end
 
 /-- Binary operators: precedence, and whether they group to the right. -/
 private def binary : String → Option (Op × Nat × Bool)
@@ -427,6 +437,11 @@ private partial def operand : P Expr := do
     return .quant t.pos (t.tok == .sym "∀") x over (← expr)
   | .ident f =>
     let head ← atom
+    -- A function that is a field, as in `o.le x y`.
+    if head matches .field .. then
+      let mut args := []
+      while startsAtom (← peek).tok && !(← peek).first do args := args ++ [← atom]
+      return if args.isEmpty then head else .apply t.pos head args
     unless head matches .ident .. do return head
     -- Arguments stay on the line of the call, so that the line after
     -- `let x := f a` isn't taken for another argument.
@@ -574,7 +589,7 @@ private def routine : P Routine := do
   let params ← parameters paramType
   expect ":"
   let resultPos := (← peek).pos
-  let result ← type
+  let result ← paramType
   let requires ← block "requires"
   let ensures ← block "ensures"
   let satisfies ← block "satisfies"
@@ -605,7 +620,7 @@ private def record : P Record := do
     let mut names := [← ident "a field name"]
     while (← peek).tok != .sym ":" do names := names ++ [← ident "a field name or `:`"]
     expect ":"
-    let t ← withReader (fun c => { c with records := c.records ++ [(name, types.length)] }) type
+    let t ← withReader (fun c => { c with records := c.records ++ [(name, types.length)] }) paramType
     fields := fields ++ names.map fun (p, x) => (p, x, t)
   let invariant ← block "invariant"
   return { pos, name, types, fields, invariant }

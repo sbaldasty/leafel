@@ -129,3 +129,78 @@ routine halfOfFour (x : Int) : Int
     defined: allows half 4 ∧ allows double
     at_most_two: result ≤ 2
   := applyAt half 4
+
+-- Functions in lists, called where they are defined.
+routine applyAll (fs : List (Int → Int)) (x : Int) : List Int
+  requires
+    defined: ∀ f ∈ fs, allows f x
+  ensures
+    same_length: length result = length fs
+  := match fs with
+     | [] => []
+     | f :: rest => f x :: applyAll rest x
+
+routine halfAndDouble (x : Int) : List Int
+  requires
+    nonneg: x ≥ 0
+  ensures
+    two: length result = 2
+  := applyAll [half, double] x
+
+-- A function as a result, and a law about which one it is.
+routine pick (b : Bool) : Int → Int
+  ensures
+    total: allows result
+    chosen: b → result = double
+  satisfies
+    doubles: pick true = double
+  := if b then double else triple
+
+routine picked (b : Bool) (x : Int) : Int
+  := let f := pick b
+     f x
+
+-- A record with a function in it, called as a field in code and in a contract.
+record Order {T}
+  le : T → T → Bool
+  invariant
+    total: allows le
+
+routine lessEq (a b : Int) : Bool := a ≤ b
+
+routine intOrder (x : Int) : Order Int := Order { le := lessEq }
+
+routine compareWith {T} (o : Order T) (a b : T) : Bool
+  ensures
+    meaning: result = o.le a b
+  := o.le a b
+
+-- A type parameter that stands for a function type. Copies from Generics and Records.
+routine headOf {T} (xs : List T) : T
+  requires
+    nonempty: xs ≠ []
+  ensures
+    member: result ∈ xs
+  := match xs with
+     | x :: _ => x
+
+routine mapAny {T U} (f : T → U) (xs : List T) : List U
+  requires
+    defined: ∀ x ∈ xs, allows f x
+  ensures
+    same_length: length result = length xs
+  := match xs with
+     | [] => []
+     | x :: rest => f x :: mapAny f rest
+
+routine applyFirst (fs : List (Int → Int)) (x : Int) : Int
+  requires
+    nonempty: fs ≠ []
+    defined: ∀ f ∈ fs, allows f x
+  := let f := headOf fs
+     f x
+
+routine picks (bs : List Bool) : List (Int → Int)
+  ensures
+    same_length: length result = length bs
+  := mapAny pick bs

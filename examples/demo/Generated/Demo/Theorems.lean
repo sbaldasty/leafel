@@ -1186,6 +1186,7 @@ noncomputable instance : Leafel.Valid Scores := ⟨fun x => x.values ≠ [] ∧ 
 /-- the invariant of `Scores` calls `largest`, which requires `nonempty: xs ≠ []` -/
 def Scores.calls_largest.nonempty : Prop :=
   ∀ largest : List Int → Int,
+  (∀ xs : List Int, largest xs = Demo.largest.Value xs) →
   (∀ xs : List Int, xs ≠ [] → largest xs ∈ xs) →
   (∀ xs : List Int, xs ≠ [] → ∀ x ∈ xs, x ≤ largest xs) →
   ∀ values : List Int,
@@ -1203,6 +1204,7 @@ def scores.Correct : Prop :=
 /-- `scores` calls `largest`, which requires `nonempty: xs ≠ []` -/
 def scores.calls_largest.nonempty : Prop :=
   ∀ largest : List Int → Int,
+  (∀ xs : List Int, largest xs = Demo.largest.Value xs) →
   (∀ xs : List Int, xs ≠ [] → largest xs ∈ xs) →
   (∀ xs : List Int, xs ≠ [] → ∀ x ∈ xs, x ≤ largest xs) →
   ∀ xs : List Int,
@@ -1212,6 +1214,7 @@ def scores.calls_largest.nonempty : Prop :=
 /-- `scores` makes a `Scores`, which requires `nonempty: values ≠ []` -/
 def scores.makes_Scores.nonempty : Prop :=
   ∀ largest : List Int → Int,
+  (∀ xs : List Int, largest xs = Demo.largest.Value xs) →
   (∀ xs : List Int, xs ≠ [] → largest xs ∈ xs) →
   (∀ xs : List Int, xs ≠ [] → ∀ x ∈ xs, x ≤ largest xs) →
   ∀ xs : List Int,
@@ -1225,6 +1228,7 @@ def scores.makes_Scores.nonempty : Prop :=
 /-- `scores` makes a `Scores`, which requires `highest: best = largest values` -/
 def scores.makes_Scores.highest : Prop :=
   ∀ largest : List Int → Int,
+  (∀ xs : List Int, largest xs = Demo.largest.Value xs) →
   (∀ xs : List Int, xs ≠ [] → largest xs ∈ xs) →
   (∀ xs : List Int, xs ≠ [] → ∀ x ∈ xs, x ≤ largest xs) →
   ∀ xs : List Int,
@@ -1245,6 +1249,7 @@ def beats.Correct : Prop :=
 /-- `beats` ensures `meaning: result → ∀ y ∈ s.values, y < x` -/
 def beats.meaning : Prop :=
   ∀ largest : List Int → Int,
+  (∀ xs : List Int, largest xs = Demo.largest.Value xs) →
   (∀ xs : List Int, xs ≠ [] → largest xs ∈ xs) →
   (∀ xs : List Int, xs ≠ [] → ∀ x ∈ xs, x ≤ largest xs) →
   ∀ x : Int,

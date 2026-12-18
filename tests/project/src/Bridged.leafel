@@ -134,3 +134,48 @@ routine spanned (x : Int) : Int
     ordered: ∀ b : Bag Span, ∀ s ∈ items b, s.low ≤ s.high
     kept: ∀ b : Bag Span, keep b = b
   := x
+
+-- Functions from Lean as values.
+function narrow (x : Int) : Span from Lean
+function broken (x : Int) : Span from Lean
+
+routine applyAt {A B} (f : A → B) (x : A) : B
+  ensures
+    applied: result = f x
+  := f x
+
+-- Given to a routine, and to something from Lean, which is given its domain too.
+routine quadruple (x : Int) : Int
+  ensures
+    twice_twice: result = applyAt twice (twice x)
+    mono: monotone twice
+  := 4 * x
+
+predicate above (f g : Int → Int) := ∀ x : Int, x ≥ 1 → f x ≥ g x
+
+-- In a predicate, and in a list beside a routine.
+routine grows (x : Int) : Int
+  satisfies
+    beats_inc: above twice inc
+    listed: ∀ f ∈ [twice, inc], f 3 ≥ 4
+  := x
+
+-- A function from Lean is defined where its result is valid.
+routine spans (x : Int) : Int
+  ensures
+    narrow_total: allows narrow
+    narrow_at: allows narrow x
+    applied: (applyAt narrow x).low = x
+  := x
+
+-- ✗ `broken` returns spans that aren't valid.
+routine brokenSpans (x : Int) : Int
+  ensures
+    total: allows broken
+  := x
+
+-- A generic one gets its types from what is expected.
+routine bagged (x : Int) : Int
+  satisfies
+    contents: ∀ b : Bag Int, applyAt items b = items b
+  := x

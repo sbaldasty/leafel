@@ -39,3 +39,11 @@ abbrev sameBag {T : Type} (a b : Bag T) : Prop := a.Perm b
 abbrev items {T : Type} (b : Bag T) : List T := b
 
 end Bridged.Bridge
+
+namespace Bridged.Bridge
+
+abbrev narrow (x : Int) : Span := ⟨x, x⟩
+
+abbrev broken (x : Int) : Span := ⟨x + 1, x⟩
+
+end Bridged.Bridge

@@ -14,7 +14,7 @@ in the shape that `Leafel.Valid` gives it. -/
 partial def Ty.validity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option Pure :=
   -- Every function is valid: where it is defined is up to `allows`.
   if t matches .fn .. then none else
-  if !t.hasRecord then (if t.vars.isEmpty then none else some (.valid e)) else
+  if !t.hasRecord then (if t.dataVars.isEmpty then none else some (.valid e)) else
   match t with
   | .int | .bool | .string | .fn .. => none
   | .var _ => some (.valid e)

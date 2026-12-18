@@ -28,14 +28,19 @@ routines at the end of a module.
 
 ## Pipeline
 
-1. `Translator/Syntax.lean`: tokens, the parser and the source AST (`Expr`, `Decl`).
+1. `Translator/Syntax.lean`: tokens, the parser and the source AST (`Expr`, `Decl`). `Ty.fn`
+   takes all its parameters at once, so `Int → (Int → Int)`, which returns a function, is
+   not `Int → Int → Int`. A call is by name (`Expr.call`), or to a field (`Expr.apply`).
 2. `Translator/Checked.lean`: the checked program. `Pure` is a checked expression, and
    `Core` is a routine's body, where each step that can fail (a call, `/`, `%`) is a step
    of its own. Contracts and laws are `Spec`s, and their `Duty`s are the calls in them
    that must be allowed. `Pure.bridged` is a use of a predicate or function from Lean
    (`predicate ... from Lean`, `function ... from Lean`); each function among its arguments is
    followed by its domain, a `Pure.lam`, which `checkApp` (in `Check`) builds from the
-   function's validity and `requires`. `Ty.bridged` is a type from Lean (`type ... from
+   function's validity and `requires`. `Pure.leanFn` is a function from Lean as a value
+   (`Leafel.Fn1.ofFun Bridge.f`); `Pure.applied` and `Pure.allowing` turn a call to one, or
+   `allows` of one, into a use of the definition and the validity of its result, and
+   `Pure.subst` uses them. `Ty.bridged` is a type from Lean (`type ... from
    Lean`), which code never has a value of (`checkRuns` in `Check`). Its values are all
    valid if it has no type parameters; otherwise `Bridge/<Module>.lean` says which are, with
    instances of `Leafel.Valid` and `Leafel.AllValid`.
@@ -100,7 +105,6 @@ Leafel identifiers can't contain `'`, so names with `'` never clash with source 
 | `b'f` | that `f.Value` equals what the body of `f` says |
 | `y'f` | that the code of `f` yields the body's value (`Leafel.Yields`) |
 | `v'f` | that `f`, as a value, is defined wherever its arguments are valid and meet its `requires` |
-| `v'f'i` | the same for a generic `f`, at the `i`th choice of types where it is a value and validity is written out (`Gen.valuedInstances`) |
 | `h'n` | a fact on the current path: a condition, an equation, a validity |
 | `v'n` | that the `n`th parameter that can be invalid is valid; `v'` is also the bound variable of validity lambdas |
 | `x'n` (in `Theorems.lean`) | argument `n` of a domain, the `fun` that says where a function given to a definition from Lean is defined |
