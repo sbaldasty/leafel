@@ -268,3 +268,54 @@ routine firstPositive (xs : List Int) : Option Int
   := match xs with
      | [] => None
      | x :: rest => if x > 0 then Some x else firstPositive rest
+
+-- A type that contains itself in a list. A routine can't call itself on each part of a list
+-- of them without another routine that calls it back, so it takes a list of trees.
+type Rose {T}
+  | Branch (value : T) (kids : List (Rose T))
+
+routine roseTotal (ts : List (Rose Int)) : Int := match ts with
+  | [] => 0
+  | t :: rest => match t with
+    | Branch v kids => v + roseTotal kids + roseTotal rest
+
+routine flatten {T} (ts : List (Rose T)) : List T := match ts with
+  | [] => []
+  | t :: rest => match t with
+    | Branch v kids => [v] ++ flatten kids ++ flatten rest
+
+-- Each shape in the trees satisfies its invariant.
+routine rosePerimeter (ts : List (Rose Shape)) : Int
+  ensures
+    nonneg: result ≥ 0
+  := match ts with
+     | [] => 0
+     | t :: rest => match t with
+       | Branch s kids => perimeter s + rosePerimeter kids + rosePerimeter rest
+
+routine sameRose (a b : Rose Int) : Bool := a = b
+
+-- Both ways at once, and an invariant on a form with a list of the type.
+type Expr
+  | Num (n : Int)
+  | Add (a b : Expr)
+  | Sum (terms : List Expr)
+    invariant
+      nonempty: terms ≠ []
+
+routine evalAll (es : List Expr) : Int := match es with
+  | [] => 0
+  | e :: rest =>
+    let here := match e with
+      | Num n => n
+      | Add a b => evalAll [a] + evalAll [b]
+      | Sum ts => evalAll ts
+    here + evalAll rest
+
+routine sumOf (es : List Expr) : Expr
+  requires
+    nonempty: es ≠ []
+  := Sum es
+
+-- A generic routine at a type whose values are all valid, by induction through the lists.
+routine flatInts (ts : List (Rose Int)) : List Int := flatten ts

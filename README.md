@@ -117,14 +117,18 @@ end of `examples/demo/Proofs/Demo.lean`.
 - Types: `Int`, `Bool`, `String`, `List T`, `Option T`, records, variant types and functions, such as `Int → Int`. Type errors are reported at once, and
   a program with type errors doesn't run. Anything finer is a contract: there are no
   natural numbers, only `requires n ≥ 0`.
+- Declarations can come in any order: each routine, predicate and type can use any other.
+  What can't happen is a circle, such as `f` calling `g` while `g` calls `f`, or `f`'s contract
+  calling `g` while `g`'s calls `f`: each routine is proved knowing only the contracts of
+  the others, so none could be proved first. A routine can call itself.
 - Expressions: `if`, `let x := e`, `match xs with | [] => a | x :: rest => b`,
   `assert name: p`, and calls such as `gcd a (b - 1)`. A call's arguments stay on its line.
 - A `match` can omit a case that is impossible, which then has to be proved. Cases on
   separate lines must line up. On one line, a case belongs to the innermost `match` that
   doesn't have it yet. A last case `_ => e` is the case of every form that has none of its own.
 - Contracts, laws and predicates can use `match` too, as in
-  `ensures a: match result with | None => true | Some x => x > 0`, with a case for every form,
-  each of which can be tested. A call in a case may rely on which form the value has there,
+  `ensures a: match result with | None => true | Some x => x > 0`, with a case for every form.
+  A call in a case may rely on which form the value has there,
   as in `match m with | Just v => half v | Nothing => 0`, where `half` requires `v ≥ 0`.
   Theorems write it with the type's function `cases'`, as in `Maybe.cases' m 0 (fun v => half v)`,
   which `grind` unfolds.
@@ -133,7 +137,7 @@ end of `examples/demo/Proofs/Demo.lean`.
   `assert`, `ensures` and `satisfies` share their names.
 - `requires` must be proved at every call, and `ensures` on every path through the body.
   A caller knows only the contract and the laws of what it calls, never the body.
-- Contracts may call routines defined earlier, as in `∀ x ∈ xs, le x result`. Those calls
+- Contracts may call other routines, as in `∀ x ∈ xs, le x result`, but not their own. Those calls
   must be allowed too, which the `calls_` theorems cover.
 - A recursive routine must terminate, but the source doesn't say why. Its `terminates`
   theorem asks for a `measure` of its arguments, a natural number, that gets smaller
@@ -141,7 +145,7 @@ end of `examples/demo/Proofs/Demo.lean`.
   of all of them together, an integer argument, and the distance from an integer argument
   to a number in the routine, as in `101 - n` for `if n > 100`. Otherwise, give one in
   the proof: `leafel_measure fun a b => b.toNat`.
-- `satisfies` lists laws: statements about the routine and earlier ones as functions, such
+- `satisfies` lists laws: statements about the routine and others as functions, such
   as `∀ x : Int, decode (encode x) = x`. The parameters and `result` aren't in scope, and
   nor are the type parameters: a law declares its own, as in
   `fusion {A B C}: ∀ f : A → B, ∀ g : B → C, ...`. It holds for all types, and each call in
@@ -153,8 +157,11 @@ end of `examples/demo/Proofs/Demo.lean`.
   `decode (encode x)`, that `decode` allows what `encode` returns, and in `half 3`, that
   `3 ≥ 0`. The theorem in `Theorems.lean` shows what is assumed. Quantifiers in contracts
   work the same way.
-- `predicate` names a condition for use in contracts, laws and other predicates. It can't
-  call routines, but its parameters may be functions.
+- `predicate` names a condition for use in contracts, laws, invariants and other predicates.
+  It can't call routines, but its parameters may be functions. It can use itself on a part
+  of a parameter that `match` takes apart, the same parameter each time, as in
+  `predicate below (t : Bst) (k : Int) := match t with | Leaf => true | Node l v r => v < k ∧ below l k ∧ below r k`.
+  It then can't have functions as parameters.
 - Parameters of routines may be functions too, written `f : Int → Int → Bool`. The argument
   is the name of a routine, or any other function. All that is known about `f` is
   what `requires` says. `f` can't take functions itself, and a routine can't pass itself
@@ -192,8 +199,8 @@ end of `examples/demo/Proofs/Demo.lean`.
 - A generic routine can only call itself with the types it was given. Passed as an
   argument, as in `map same xs`, it gets its types from what is known of the others.
 - A `record` lists its fields, as in `low high : Int`, and then may have an `invariant` of
-  `name: condition` clauses about them. Records are declared before they are used, and
-  can contain other records and lists of them, but not themselves.
+  `name: condition` clauses about them. Records can contain other records and lists of
+  them, but not themselves.
 - `Range { low := 1, high := 2 }` makes a record, `r.low` is a field, and
   `{ r with low := 3 }` is a copy with some fields changed. Code can compare records
   with `=`.
@@ -212,7 +219,10 @@ end of `examples/demo/Proofs/Demo.lean`.
   `p : Pair Int Range`, that is `True ∧ p.second.low ≤ p.second.high`: the `True` is there
   for `first`, which can't be invalid, so that the statement has the same shape whatever
   `A` stands for.
-- An invariant can use predicates, and call routines defined before the record. The theorems
+- An invariant can use predicates, including ones about its own type, as `ordered: below l k ∧
+  above r k` does in a sorted tree, `type Bst | Leaf | Node (l : Bst) (k : Int) (r : Bst)`.
+  It can call routines too, but not one that takes its type: routines are proved for valid
+  arguments, and what makes a value valid would then depend on the routine. The theorems
   know those routines by their contracts and laws, and a routine that uses the record relies
   on them being correct. A theorem that knows such a routine `atMost` also knows that it
   is what the code returns, `∀ a b : Int, atMost a b = Demo.atMost.Value a b`: that is what
@@ -238,10 +248,14 @@ end of `examples/demo/Proofs/Demo.lean`.
   of a `match` knows it. A form without fields has no invariant. A variant type can have type
   parameters, as in `type Maybe {T}` with forms `Nothing` and `Just (value : T)`.
 - A variant type can contain itself, as in `type Tree {T}` with the forms `Leaf` and
-  `Node (left : Tree T) (value : T) (right : Tree T)`, but only as a field of that very
-  type: not in a list, as `List (Tree T)`, nor with other types, as `Tree Int`. It needs a
-  form that doesn't contain it. A routine that takes one apart and calls itself on the parts
-  terminates because each part is smaller: `leafel prove` tries `sizeOf` as the measure.
+  `Node (left : Tree T) (value : T) (right : Tree T)`, or in a list, as in
+  `type Rose {T} | Branch (value : T) (kids : List (Rose T))`. Only those two: not in other
+  types, as `Option (Tree T)`, nor with other type arguments, as `Tree Int`. It needs a form
+  that doesn't contain it directly. A routine that takes one apart and calls itself on the
+  parts terminates because each part is smaller: `leafel prove` tries `sizeOf` as the measure,
+  of the value or of a list of them. Since a routine can't call another that calls it back,
+  one that goes through a `Rose` takes a list of them, as in
+  `match ts with | [] => 0 | t :: rest => match t with | Branch v kids => v + total kids + total rest`.
 - `Option T`, with the forms `None` and `Some (value : T)`, is built in. It is Lean's
   `Option`.
 - Theorems say that a value of a variant type is valid with `Leafel.valid s`, and for each
@@ -358,8 +372,8 @@ a sandbox. `verify` isn't hardened against proof files written to deceive it.
 
 Type inference for parameters, loops, mutable state, input and output, mutual recursion,
 functions that take functions, partial application, anonymous functions, records that contain
-themselves, variant types that contain themselves inside other types, and imports between
-source files.
+themselves, variant types that contain themselves inside types other than `List`, and imports
+between source files.
 
 ## This repository
 

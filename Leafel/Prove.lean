@@ -10,6 +10,10 @@ grind_pattern Int.emod_nonneg => a % b
 -- A list is empty exactly when its length isn't positive. `grind` knows only that a list of
 -- length 0 is empty, and doesn't conclude that the length is 0 from `length xs ≤ 0`.
 grind_pattern List.length_pos_iff => l.length
+-- Every list has a positive size, as every value of a type that contains itself does
+-- (`T.sizeOf'pos`), so that a list made of parts is smaller than the whole.
+theorem List.sizeOf'pos {α : Type} [SizeOf α] (xs : List α) : 0 < sizeOf xs := by cases xs <;> simp <;> omega
+grind_pattern List.sizeOf'pos => sizeOf xs
 
 namespace Leafel
 
@@ -93,6 +97,12 @@ private partial def intLiterals (e : Expr) : StateM (Array Int) Unit := do
   | .mdata _ b | .proj _ _ b => intLiterals b
   | _ => pure ()
 
+/-- Does the type contain itself, as a tree does? -/
+private def isRecursive (t : Expr) : MetaM Bool := do
+  let some n := t.getAppFn.constName? | return false
+  let some (.inductInfo i) := (← getEnv).find? n | return false
+  return i.isRec || i.isNested
+
 /-- Measures worth trying, of type `τ`, for a theorem that says `p` of some measure:
 the length of a list argument or the size of an argument of a type that contains itself (as
 a tree does), all of those together, an integer argument, or the distance from an integer
@@ -104,10 +114,11 @@ private def guesses (τ p : Expr) : MetaM (Array Term) := forallTelescope τ fun
   for (x, name) in xs.zip names do
     let t ← whnf (← inferType x)
     if t.isConstOf ``Int then ints := ints.push name
-    else if t.isAppOfArity ``List 1 then bodies := bodies.push (← `(List.length $name))
-    else if let some n := t.getAppFn.constName? then
-      if let some (.inductInfo i) := (← getEnv).find? n then
-        if i.isRec then bodies := bodies.push (← `(sizeOf $name))
+    else if t.isAppOfArity ``List 1 then
+      bodies := bodies.push (← `(List.length $name))
+      -- A list of trees, whose parts are lists of trees too.
+      if ← isRecursive (← whnf (t.getArg! 0)) then bodies := bodies.push (← `(sizeOf $name))
+    else if ← isRecursive t then bodies := bodies.push (← `(sizeOf $name))
   if bodies.size > 1 then
     bodies := bodies.push (← bodies.pop.foldrM (init := bodies.back!) fun a b => `($a + $b))
   for x in ints do bodies := bodies.push (← `(Int.toNat $x))

@@ -706,9 +706,32 @@ private partial def decls : P (List Decl) := do
     return .record r :: (← withReader (fun c => { c with records := c.records ++ [(r.name, r.types.length)] }) decls)
   | _ => failHere "`routine`, `predicate`, `function`, `type` or `record`"
 
+/-- The types that the tokens declare, as records and variant types or as types from Lean, and
+how many type parameters each has, so that a type can be used before it is declared. -/
+private def declaredTypes (toks : Array Token) : List (String × Nat) × List (String × Nat) := Id.run do
+  let mut records := []
+  let mut leanTypes := []
+  for i in [0:toks.size] do
+    let t := toks[i]!
+    unless t.first && (t.tok == .sym "record" || t.tok == .sym "type") do continue
+    let Tok.ident name := (toks[i + 1]?.map (·.tok)).getD Tok.eof | continue
+    let mut j := i + 2
+    let mut n := 0
+    if toks[j]?.map (·.tok) == some (.sym "{") then
+      j := j + 1
+      while toks[j]?.map (·.tok) matches some (Tok.ident _) do
+        n := n + 1
+        j := j + 1
+      j := j + 1
+    if t.tok == .sym "type" && toks[j]?.map (·.tok) == some (.ident "from") then leanTypes := leanTypes ++ [(name, n)]
+    else records := records ++ [(name, n)]
+  return (records, leanTypes)
+
 def parseFile (src : String) : Except SourceError (List Decl) := do
   let src := src.toList.toArray
-  (·.1) <$> (decls.run { src, toks := ← tokenize src }).run 0
+  let toks ← tokenize src
+  let (records, leanTypes) := declaredTypes toks
+  (·.1) <$> (decls.run { src, toks, records := ("Option", 1) :: records, leanTypes }).run 0
 
 def parseExpr (src : String) (records : List (String × Nat) := []) : Except SourceError Expr := do
   let src := src.toList.toArray

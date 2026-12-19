@@ -109,7 +109,7 @@ partial def Pure.expand (recs : List CheckedRecord) (preds : List CheckedPredica
       let concrete (x : String) := match τ.lookup x with
         | some t => t.vars.isEmpty && t.hasRecord
         | none => false
-      if pd.types.any concrete then
+      if pd.types.any concrete && !pd.recursive then
         ((pd.body.instTypes τ).subst ((pd.params.map (·.1)).zip args)).expand recs preds
       else holds p args
     | none => holds p args

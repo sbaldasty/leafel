@@ -19,10 +19,25 @@ def rejected : List (String × String) := [
   ("routine f (x : Int) : Bool := x", "1:31: expected type Bool, but this has type Int"),
   ("routine f (x : Int) : Int := if x then 1 else 2", "1:33: expected type Bool, but this has type Int"),
   ("routine f (x : Int) : Int := y", "1:30: unknown name `y`"),
-  ("routine f (x : Int) : Int := g x", "1:30: unknown routine `g` (routines must be defined before they are used)"),
+  ("routine f (x : Int) : Int := g x", "1:30: unknown routine `g`"),
   ("routine f (x y : Int) : Int := f x", "1:32: `f` takes 2 argument(s), but is given 1"),
-  ("routine f (x : Int) : Int requires a: f x > 0 := x", "1:39: contracts can only call routines defined before this one, and `f` isn't"),
-  ("routine f (x : Int) : Int := assert a: f x > 0; x", "1:40: contracts can only call routines defined before this one, and `f` isn't"),
+  ("routine f (x : Int) : Int requires a: f x > 0 := x", "1:39: a contract can't call its own routine, `f`"),
+  ("routine f (x : Int) : Int := assert a: f x > 0; x", "1:40: a contract can't call its own routine, `f`"),
+  -- Declarations in any order.
+  ("routine f (t : Tree) : Int := g 1\nroutine g (x : Int) : Int := x\ntype Tree\n  | Leaf", "accepted"),
+  ("routine f (x : Int) : Int := g x\nroutine g (x : Int) : Int := f x",
+    "1:1: `f` uses `g`, which uses `f`: routines can't call each other in a circle, though one can call itself"),
+  ("routine f (x : Int) : Int ensures a: g result = 1 := x\nroutine g (x : Int) : Int ensures b: f result = 1 := x",
+    "1:1: `f` uses `g`, which uses `f`: routines can't call each other in a circle, though one can call itself"),
+  ("type Bst\n  | Leaf\n  | Node (l : Bst) (k : Int) (r : Bst)\n    invariant\n      small: size l ≥ 0\nroutine size (t : Bst) : Int := 0", "1:1: the invariant of `Bst` uses `size`, which uses the invariant of `Bst`: a routine is proved for valid arguments, so an invariant can't call one that takes its type, but it can use a predicate"),
+  ("predicate p (x : Int) := q x\npredicate q (x : Int) := p x",
+    "1:1: `p` uses `q`, which uses `p`: predicates can't use each other in a circle, though one can use itself"),
+  ("predicate p (xs : List Int) := match xs with | [] => true | x :: rest => p xs",
+    "1:1: `p` uses itself, so each use must be on a part of the same parameter, taken apart by `match`, as `below l k` is in `match t with | Node l v r => below l k`"),
+  ("predicate p (xs ys : List Int) := match xs with | [] => true | x :: rest => match ys with | [] => true | y :: more => p rest ys ∧ p xs more",
+    "1:1: `p` uses itself, so each use must be on a part of the same parameter, taken apart by `match`, as `below l k` is in `match t with | Node l v r => below l k`"),
+  ("predicate p (f : Int → Bool) (xs : List Int) := match xs with | [] => true | x :: rest => p f rest",
+    "1:1: `p` uses itself, so it can't have functions as parameters"),
   ("routine g (x : Int) : Int := x\nroutine f (x : Int) : Bool := ∀ y ∈ [x], g y = y", "2:42: a quantifier can't call routines such as `g`, except in a contract"),
   ("routine f (x : Int) : Int requires a: result > 0 := x", "1:39: `result` can only be used in `ensures`"),
   ("routine f (x : Int) : Int requires a: x := x", "1:39: expected type Bool, but this has type Int"),
@@ -41,7 +56,7 @@ def rejected : List (String × String) := [
   ("routine f (x : Int) : Int satisfies a: f x = x := x", "1:42: unknown name `x` (a law can't use the parameters, but it can begin with `∀ x : ...`)"),
   ("routine f (x : Int) : Int satisfies a: ∀ y : Int, f y := x", "1:51: expected type Bool, but this has type Int"),
   ("routine f (x : Int) : Int ensures a: x = x satisfies a: f 1 = 1 := x", "1:54: there is already a clause named `a`"),
-  ("routine f (x : Int) : Int satisfies a: g 1 = 1 := x", "1:40: unknown routine or predicate `g` (both must be defined before they are used)"),
+  ("routine f (x : Int) : Int satisfies a: g 1 = 1 := x", "1:40: unknown routine or predicate `g`"),
   ("routine f (x : Int) : Int satisfies a: f + 1 = 2 := x", "1:40: expected type Int, but this has type Int → Int"),
   ("routine f (x : Bool) : Bool satisfies a: f (∀ y : Int, y = y) := x", "1:45: a condition that can't be tested can't be an argument"),
   ("predicate p (f : Int → Bool) := ∀ x : Int, f x\nroutine f (x : Int) : Int satisfies a: p f := x", "2:42: expected type Int → Bool, but this has type Int → Int"),
@@ -53,7 +68,7 @@ def rejected : List (String × String) := [
   ("routine g (x : Int) : Int := x\npredicate p (x : Int) := g x = x", "2:26: predicates can't call routines such as `g`, but they can have functions as parameters"),
   ("routine f (g h : Int → Int) : Bool := g = h", "1:41: code can't compare values of type Int → Int, since functions can't be compared"),
   ("predicate p (x : Int) := x", "1:26: expected type Bool, but this has type Int"),
-  ("predicate p (x : Int) := p x", "1:26: unknown function or predicate `p`"),
+  ("predicate p (x : Int) := p x", "1:1: `p` uses itself, so each use must be on a part of the same parameter, taken apart by `match`, as `below l k` is in `match t with | Node l v r => below l k`"),
   ("routine f (g : Int → Int) : Int := g", "1:36: expected type Int, but this has type Int → Int"),
   ("routine f (g : Int → Int) : Int := g 1 2", "1:36: `g` takes 1 argument(s), but is given 2"),
   ("routine f (g : Int → Int) : Int := g true", "1:38: expected type Int, but this has type Bool"),
@@ -194,9 +209,11 @@ def rejected : List (String × String) := [
   ("record Circle\n  r : Int\ntype Shape\n  | Circle (r : Int)\n", "4:5: `Circle` is already defined"),
   ("type Shape\n  | Circle (r : Int)\nrecord Circle\n  r : Int", "3:1: `Circle` is already defined"),
   ("type Shape\n  | Circle (s : Shape)", "1:1: `Shape` needs a form that doesn't contain a `Shape`"),
-  ("type Tree\n  | Leaf\n  | Node (kids : List Tree)", "3:11: `Tree` can contain itself only as a field of type `Tree`"),
-  ("type Tree {T}\n  | Leaf\n  | Node (left : Tree Int) (v : T)", "3:11: `Tree` can contain itself only as a field of type `Tree T`"),
-  ("type Tree\n  | Leaf\n  | Node (f : Int → Tree)", "3:11: `Tree` can contain itself only as a field of type `Tree`"),
+  ("type Tree\n  | Leaf\n  | Node (kids : Option Tree)", "3:11: `Tree` can contain itself only as a field of type `Tree` or `List Tree`"),
+  ("type Tree\n  | Leaf\n  | Node (kids : List (List Tree))", "3:11: `Tree` can contain itself only as a field of type `Tree` or `List Tree`"),
+  ("type Tree {T}\n  | Leaf\n  | Node (left : Tree Int) (v : T)", "3:11: `Tree` can contain itself only as a field of type `Tree T` or `List (Tree T)`"),
+  ("type Tree\n  | Leaf\n  | Node (f : Int → Tree)", "3:11: `Tree` can contain itself only as a field of type `Tree` or `List Tree`"),
+  ("type Rose\n  | Node (kids : List Rose)\nroutine f (x : Int) : Rose := Node []", "accepted"),
   ("type Maybe {T}\n  | Nothing", "1:13: `Maybe` needs a field whose type mentions `T`"),
   ("type Maybe {T}\n  | Nothing\n  | Just (value : T)\nroutine f (x : Int) : Int := match Nothing with | _ => 0",
     "4:36: can't tell what `T` stands for in this `Nothing`"),
@@ -209,8 +226,7 @@ def rejected : List (String × String) := [
   -- `match` in contracts.
   ("type Shape\n  | Circle (r : Int)\n  | Rect (w h : Int)\nroutine f (s : Shape) : Bool ensures a: match s with | Circle _ => true := true",
     "4:41: a `match` outside of code needs a case for each form, and `Rect w h` has none"),
-  ("type Shape\n  | Circle (r : Int)\n  | Rect (w h : Int)\nroutine f (s : Shape) : Bool ensures a: match s with | Circle _ => ∀ x : Int, x = x | _ => true := true",
-    "4:68: a condition that can't be tested can't be a case of `match`"),
+  ("type Shape\n  | Circle (r : Int)\n  | Rect (w h : Int)\nroutine f (s : Shape) : Bool ensures a: match s with | Circle _ => ∀ x : Int, x = x | _ => true := true", "accepted"),
   ("type Shape\n  | Circle (r : Int)\n  | Rect (w h : Int)\nroutine f (s : Shape) : Bool ensures a: match s with | Circle r => r | _ => true := true", "4:77: expected type Int, but this has type Bool"),
   ("type Shape\n  | Circle (r : Int)\n  | Rect (w h : Int)\npredicate p (s : Shape) := match s with | Square r => true | _ => true", "4:41: `Shape` has no form `Square`: its forms are `Circle`, `Rect`"),
   ("routine f (x : Int) : Int ensures a: let y := 1; y = result := x", "1:38: `let` and `assert` can't be used in a contract")]
@@ -312,6 +328,12 @@ def main : IO UInt32 := do
       ("Variants", "match Just 1 with | Nothing => 0 | Just x => x", "1"),
       ("Variants", "insert (insert Leaf 2) 1", "Node (Node Leaf 1 Leaf) 2 Leaf"),
       ("Variants", "size (mirror (insert (insert Leaf 2) 1))", "2"),
+      ("Variants", "roseTotal [Branch 1 [Branch 2 [], Branch 3 []]]", "6"),
+      ("Variants", "Branch 1 [Branch 2 [], Branch 3 []]", "Branch 1 [Branch 2 [], Branch 3 []]"),
+      ("Variants", "sameRose (Branch 1 []) (Branch 1 [Branch 2 []])", "false"),
+      ("Variants", "evalAll [Add (Num 1) (Sum [Num 2, Num 3])]", "6"),
+      ("Variants", "Sum []", "contract violation: the expression makes a Sum, which requires nonempty: terms ≠ []"),
+      ("Order", "twice 3", "6"), ("Order", "contains (pair 5) 4", "true"), ("Order", "contains (pair 5) 3", "false"),
       ("Variants", "halfOf (Just 6)", "3"), ("Variants", "isCircle Dot", "false"),
       ("Variants", "halfOf (Just (-2))", "contract violation: halfOf requires nonneg: match m with | Just v => v ≥ 0 | Nothing => true"),
       ("Variants", "Join Empty (-1) Empty", "contract violation: the expression makes a Join, which requires nonneg: count ≥ 0"),
@@ -377,10 +399,13 @@ def main : IO UInt32 := do
   f.expectPart "omitted case" "`forgetful` omits the case `[]`, so it must be impossible\n        Matches.forgetful.omits.nil\n        not automatic: the `match` at" status
   f.expectPart "omitted form" "`width` omits the case `Dot`, so it must be impossible\n        Variants.width.omits.Dot" status
   f.expectPart "form invariant" "unproved: `badCircle` makes a `Circle`, which requires `positive: r > 0`" status
-  f.expectPart "form invariant calls" "29 of 34 routines and 1 of 2 types verified" status
+  f.expectPart "form invariant calls" "36 of 41 routines and 1 of 2 types verified" status
   f.expectPart "form invariant calls" "✗ type Careless (0/1 theorems)" status
   f.expectPart "size measure" "✓ treePerimeter (" status
+  f.expectPart "size through a list" "✓ evalAll (" status
   f.expectPart "call in a case" "unproved: `carelessHalf` calls `half`, which requires `nonneg: x ≥ 0`" status
+  f.expectPart "any order" "src/Order.leafel: 7 of 8 routines verified" status
+  f.expectPart "recursive invariant" "unproved: `unsorted` makes a `Node`, which requires `ordered: below l k ∧ above r k`" status
   f.expectPart "no smaller part" "`spin` terminates: some measure of its arguments gets smaller whenever it calls itself" status
 
   -- The example verifies, and stops verifying when someone meddles with it.

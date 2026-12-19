@@ -1,0 +1,68 @@
+-- Declarations in any order: each comes after what it relies on.
+-- A routine or type marked ✗ is wrong on purpose, or can't be proved automatically: its
+-- theorems needn't be proved, but the generated files must still compile and the code must
+-- still run.
+
+-- Calls to routines and a record declared further down.
+routine twice (x : Int) : Int
+  ensures
+    doubled: result = 2 * x
+  := add x x
+
+routine perimeter (s : Square) : Int
+  ensures
+    positive: result > 0
+  := 4 * s.side
+
+routine add (x y : Int) : Int
+  ensures
+    sum: result = x + y
+  := x + y
+
+record Square
+  side : Int
+  invariant
+    positive: side > 0
+
+-- A sorted tree. Its invariant uses predicates about the type itself, which use themselves.
+type Bst
+  | Leaf
+  | Node (l : Bst) (k : Int) (r : Bst)
+    invariant
+      ordered: below l k ∧ above r k
+
+predicate below (t : Bst) (k : Int) := match t with
+  | Leaf => true
+  | Node l v r => v < k ∧ below l k ∧ below r k
+
+predicate above (t : Bst) (k : Int) := match t with
+  | Leaf => true
+  | Node l v r => v > k ∧ above l k ∧ above r k
+
+routine contains (t : Bst) (x : Int) : Bool := match t with
+  | Leaf => false
+  | Node l k r => if x = k then true else if x < k then contains l x else contains r x
+
+routine single (x : Int) : Bst
+  ensures
+    one: result = Node Leaf x Leaf
+  := Node Leaf x Leaf
+
+routine pair (x : Int) : Bst := Node (single (x - 1)) x Leaf
+
+-- ✗ Wrong: 2 isn't below 1.
+routine unsorted (x : Int) : Bst := Node (Node Leaf 2 Leaf) 1 Leaf
+
+-- A predicate that uses itself, in a contract.
+predicate allPositive (xs : List Int) := match xs with
+  | [] => true
+  | x :: rest => x > 0 ∧ allPositive rest
+
+routine first (xs : List Int) : Int
+  requires
+    positive: allPositive xs
+    nonempty: xs ≠ []
+  ensures
+    positive: result > 0
+  := match xs with
+     | x :: _ => x

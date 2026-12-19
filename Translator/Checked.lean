@@ -435,6 +435,9 @@ structure CheckedPredicate where
   /-- How many routines are declared before it, and how many declarations of any kind. -/
   after : Nat := 0
   index : Nat := 0
+  /-- Does it use itself, on a part of a parameter that a `match` takes apart? Then it is never
+  written out in place of its uses. -/
+  recursive : Bool := false
   deriving Inhabited
 
 /-- A form of a variant type: its constructor, its fields, and its invariant, which is about
@@ -457,6 +460,10 @@ structure CheckedRecord where
   /-- How many routines are declared before it, and how many declarations of any kind. -/
   after : Nat
   index : Nat := 0
+  /-- Where its invariants were checked, which may be after routines and predicates that
+  use its fields or forms: as for `after` and `index`. -/
+  invariantAfter : Nat := 0
+  invariantIndex : Nat := 0
   /-- Does it hold a function, in a field or in a record inside it? Then it has no test for
   equality. -/
   holdsFn : Bool := false

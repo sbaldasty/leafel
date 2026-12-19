@@ -18,7 +18,7 @@ in `examples/demo` and commit the result. `tests/project/Generated/` is not comm
 `Tests.lean` matches the text that `leafel status` prints.
 
 `tests/project/src/` has one module per topic: `Basics`, `Laws`, `Functions`, `Matches`,
-`Generics`, `Records`, `Bridged` and `Variants`. `Bridged` uses definitions from Lean, in
+`Generics`, `Records`, `Bridged`, `Variants` and `Order`. `Bridged` uses definitions from Lean, in
 `tests/project/Bridge/Bridged.lean`, which is committed. Modules can't import each other,
 so one that needs a routine from another has a copy at the top. Every routine, record and variant type there must verify, unless one of the
 comment lines just above it starts with `-- ✗` (wrong on purpose, or not automatic); the test
@@ -62,13 +62,25 @@ routines at the end of a module.
    `match`es made at different types agree. Its instance has the `match`
    (`CheckedRecord.formValidity`), and a `rfl` lemma for each form, `Shape.valid'Circle`,
    is what the proofs use (`Eq.mp`/`Eq.mpr`, in `Soundness`). A variant type that contains
-   itself (`recursive`) has the recursive definition `Tree.valid'` behind its instance, and
-   `Ty.validity` leaves the type itself out while it looks at the forms, so it ends. Where
-   that makes every value valid, `Leafel.AllValid` says so, by induction.
+   itself (`recursive`), directly or in a list, has the recursive definition `Tree.valid'`
+   behind its instance, and `Ty.validity` leaves the type itself out while it looks at the
+   forms, so it ends. Where that makes every value valid, `Leafel.AllValid` says so, by the
+   recursive theorem `Tree.valid'all`. Lean doesn't derive `DecidableEq` for a type that
+   contains itself in a list, so `nestedDecEq` (in `Code`) writes it out.
 4. `Translator/Guard.lean`: which `requires` of the calls in a contract or law it may assume,
    and which it must show (the `Duty`s).
-5. `Translator/Check.lean`: type checking, and lowering source to `Core`.
-6. `Translator/Generate.lean`: `Code.lean`, `Theorems.lean` and `Soundness.lean` from a
+5. `Translator/Order.lean`: declarations may come in any order. `orderDecls` puts them in one
+   where each comes after what it relies on, keeping the source order where it can (so the
+   output doesn't change for a file already in order), or reports the circle. A record or
+   variant type is two `Step`s: its fields or forms, then its invariants, which routines and
+   quantifiers over it need; a predicate that only takes it apart needs only the first, so an
+   invariant can use a predicate about its own type. The parser learns the type names first
+   (`declaredTypes`).
+6. `Translator/Check.lean`: type checking, and lowering source to `Core`. `checkFile` checks the
+   steps in order, a record or variant type first without its invariants (`invariantAfter`
+   says where they go in the output). A predicate that uses itself (`recursive`) does so on a
+   part that `match` takes apart, and is a Lean `def` by structural recursion, never written out.
+7. `Translator/Generate.lean`: `Code.lean`, `Theorems.lean` and `Soundness.lean` from a
    `CheckedFile`, and the list of `Obligation`s that `leafel status` reports on. The parts
    are in `Translator/Generate/`, each importing the one before:
    - `Print`: expressions and types as Lean text.
@@ -89,7 +101,7 @@ routines at the end of a module.
    routines and predicates. `gen.record r` and `gen.routine f` look one up, and panic if there is none,
    since the checker has made sure there is. Helpers for writing text (`indent`, `applied`,
    `lines`, `conj`, `tuple`, ...) are in `Leafel.Text`, which only the generator opens.
-7. `Main.lean`: the commands. It writes temporary Lean files under `.lake/leafel/` to
+8. `Main.lean`: the commands. It writes temporary Lean files under `.lake/leafel/` to
    find out what is proved (`#leafel_report`, in `Leafel/Report.lean`), and what
    `Bridge/<Module>.lean` is missing or leaves as `sorry` (`#leafel_bridge`).
 
@@ -124,7 +136,7 @@ Leafel identifiers can't contain `'`, so names with `'` never clash with source 
 | `b'f` | that `f.Value` equals what the body of `f` says |
 | `y'f` | that the code of `f` yields the body's value (`Leafel.Yields`) |
 | `v'f` | that `f`, as a value, is defined wherever its arguments are valid and meet its `requires` |
-| `h'n` | a fact on the current path: a condition, an equation, a validity |
+| `h'n` | a fact on the current path: a condition, an equation, a validity; in `T.decEq'`, that field `n` is equal |
 | `v'n` | that the `n`th parameter that can be invalid is valid; `v'` is also the bound variable of validity lambdas |
 | `x'n` (in `Theorems.lean`) | argument `n` of a domain, the `fun` that says where a function given to a definition from Lean is defined |
 | `q'i` | part `i` of what `f` ensures |
@@ -132,6 +144,7 @@ Leafel identifiers can't contain `'`, so names with `'` never clash with source 
 | `R.valid'def` (in `Theorems.lean`) | what it takes for a value of the record `R` to be valid, for `grind` |
 | `T.valid'F` (in `Theorems.lean`) | what it takes for the form `F` of the variant type `T` to be valid |
 | `T.cases'`, `List.cases'`, `Option.cases'` | a `match` in a contract, law or predicate, with an argument for each form |
+| `T.valid'all`, `T.sizeOf'pos`, `T.decEq'`, `T.decEq'List` | that every value of a variant type that contains itself is valid where those of its type parameters are; that each has a positive size; its test for equality, where Lean doesn't derive one |
 | `T.valid'`, `T.repr'` | what it takes for a value of a variant type that contains itself to be valid, and how a value of a variant type prints |
 | `dom'f` (in `Theorems.lean`) | the domain of `f`, in the check that a definition from Lean has its declared type |
 | `a'n` (in `Theorems.lean`) | argument `n` of a function in `allows f`, which says that `f` is defined at every valid argument |

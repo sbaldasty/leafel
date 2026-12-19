@@ -1,4 +1,5 @@
 import Translator.Guard
+import Translator.Order
 
 /-! Type checking, and lowering to `Core`. -/
 
@@ -426,7 +427,6 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
       -- The parts are out of scope from here on, so something else may use their names.
       modify fun s => { s with used }
       if let some t := want then expectTy a.body.pos t body
-      expectValue a.body.pos body "a case of `match`"
       want := some body.ty
       out := out ++ [{ ctor, vars, body : Case Pure }]
     return .cases pxs out true
@@ -568,11 +568,11 @@ private partial def checkApp (place : Place) (env : Env) (want : Option Ty) (pos
   | .contract =>
     let s ← get
     let some sig := if f == s.self then none else s.sigs.find? (·.name == f)
-      | err pos s!"contracts can only call routines defined before this one, and `{f}` isn't"
+      | err pos (if f == s.self then s!"a contract can't call its own routine, `{f}`" else s!"unknown routine or predicate `{f}`")
     call sig
   | .law =>
     let some sig := (← get).sigs.find? (·.name == f)
-      | err pos s!"unknown routine or predicate `{f}` (both must be defined before they are used)"
+      | err pos s!"unknown routine or predicate `{f}`"
     call sig
 where
   /-- The arguments that the function `g` is defined for: those that are valid, and, if it is
@@ -703,7 +703,7 @@ private partial def lower (env : Env) (want : Option Ty) (name : String) (e : Ex
     if (← get).bridged.any (·.name == f) then
       err pos s!"`{f}` comes from Lean, so it can only be used in contracts, laws and invariants"
     let some sig := (← get).sigs.find? (·.name == f)
-      | err pos s!"unknown routine `{f}` (routines must be defined before they are used)"
+      | err pos s!"unknown routine `{f}`"
     unless args.length == sig.params.length do
       err pos s!"`{f}` takes {sig.params.length} argument(s), but is given {args.length}"
     -- A routine can only call itself with the types it was given.
@@ -883,14 +883,44 @@ private def checkParams (pos : Pos) (f : String) (ps : List (Pos × String × Ty
     params := params ++ [(x, t)]
   return params
 
+/-- Where a predicate uses itself in `e`: for each use, the positions of the arguments that are
+parts of the parameter in the same position, which `match` took apart. `parts` says which
+parameter each part comes from. -/
+private partial def recursion (p : String) (params : List String) (parts : List (String × Nat)) : Pure → List (List Nat)
+  | .holds q args =>
+    let here := (args.zipIdx.filter fun (a, i) => match a with
+      | .var y _ => parts.lookup y == some i
+      | _ => false).map (·.2)
+    (if q == p then [here] else []) ++ args.flatMap (recursion p params parts)
+  | .cases xs arms n =>
+    let from_ := match xs with
+      | .var x _ => (params.idxOf? x).orElse fun _ => parts.lookup x
+      | _ => none
+    recursion p params parts xs ++ arms.flatMap fun a =>
+      recursion p params ((match from_ with | some i => a.vars.map (·.1, i) | none => []) ++ parts) a.body
+  | e => e.children.flatMap (recursion p params parts)
+
 private def checkPredicate (p : Predicate) : M CheckedPredicate := do
   checkNewName p.pos p.name
   let types ← checkTypes p.name p.types p.params
   let params ← checkParams p.pos p.name p.params
   modify fun s => { s with used := params.map (·.1) }
+  -- It may use itself.
+  let self : CheckedPredicate := { name := p.name, types, params, body := .bool true }
+  modify fun s => { s with predicates := s.predicates ++ [self] }
   let body ← checkPure .predicate (params.map fun (x, t) => (x, .var x t)) none p.body
+  modify fun s => { s with predicates := s.predicates.filter (·.name != p.name) }
   expectTy p.body.pos .bool body
-  return { name := p.name, types, params, body }
+  let uses := recursion p.name (params.map (·.1)) [] body
+  let recursive := !uses.isEmpty
+  if recursive then
+    if params.any (·.2 matches .fn ..) then
+      err p.pos s!"`{p.name}` uses itself, so it can't have functions as parameters"
+    -- Lean then sees that it is defined, by structural recursion.
+    let common := (List.range params.length).filter fun i => uses.all (·.contains i)
+    if common.isEmpty then
+      err p.pos s!"`{p.name}` uses itself, so each use must be on a part of the same parameter, taken apart by `match`, as `below l k` is in `match t with | Node l v r => below l k`"
+  return { name := p.name, types, params, body, recursive }
 
 /-- A predicate or function that a Lean file defines. Only its type is checked here: Lean
 checks that the definition has that type when it builds the theorems. -/
@@ -991,8 +1021,8 @@ private def checkVariant (v : Variant) : M CheckedRecord := do
       if fields.any (·.1 == f) then err pos s!"`{f}` is already a field of `{c.name}`"
       -- Lean's lemmas about a type that contains itself inside another, as in
       -- `List Tree`, are harder to use, so that isn't supported yet.
-      if t != self && t.records.contains v.name then
-        err pos s!"`{v.name}` can contain itself only as a field of type `{self.show}`"
+      if t != self && t != .list self && t.records.contains v.name then
+        err pos s!"`{v.name}` can contain itself only as a field of type `{self.show}` or `{(Ty.list self).show}`"
       checkRuns pos t
       checkTy pos t
       fields := fields ++ [(f, t)]
@@ -1005,8 +1035,8 @@ private def checkVariant (v : Variant) : M CheckedRecord := do
       checkClauseName cl (invariant.map (·.name))
       invariant := invariant ++ [← checkSpec env cl]
     ctors := ctors ++ [{ name := c.name, fields, invariant }]
-  let recursive := ctors.any (·.fields.any (·.2 == self))
-  -- Otherwise it would have no values.
+  let recursive := ctors.any (·.fields.any fun (_, t) => t == self || t == .list self)
+  -- Otherwise it would have no values. A list can be empty.
   if recursive && ctors.all (·.fields.any (·.2 == self)) then
     err v.pos s!"`{v.name}` needs a form that doesn't contain a `{v.name}`"
   return { name := v.name, pos := v.pos, types, fields := [], invariant := [], after := s.sigs.length, ctors, recursive,
@@ -1055,7 +1085,25 @@ private def checkRoutine (module : String) (sigs : List Signature) (leanTypes : 
 
 def checkFile (module : String) (ds : List Decl) : Except SourceError CheckedFile := do
   let mut out : CheckedFile := { records := [optionRecord] }
-  for (d, index) in ds.zipIdx do
+  -- A record or variant type is checked twice: first without its invariants, so that what they
+  -- use can use its fields or forms, and then with them.
+  let noInvariant : Decl → Decl
+    | .record r => .record { r with invariant := [] }
+    | .variant v => .variant { v with ctors := v.ctors.map ({ · with invariant := [] }) }
+    | d => d
+  for (step, index) in (← orderDecls ds).zipIdx do
+    let sigs := out.routines.map (·.sig)
+    if step.invariant then
+      let state : State := { sigs, module, leanTypes := out.leanTypes, bridged := out.bridged, predicates := out.predicates,
+                             records := out.records.filter (·.name != step.decl.name) }
+      let checked ← match step.decl with
+        | .record r => (·.1) <$> (checkRecord r).run state
+        | .variant v => (·.1) <$> (checkVariant v).run state
+        | _ => continue
+      out := { out with records := out.records.map fun rd => if rd.name != checked.name then rd else
+        { checked with after := rd.after, index := rd.index, invariantAfter := sigs.length, invariantIndex := index } }
+      continue
+    let d := noInvariant step.decl
     let sigs := out.routines.map (·.sig)
     let state : State := { sigs, module, leanTypes := out.leanTypes, bridged := out.bridged, predicates := out.predicates,
                            records := out.records }

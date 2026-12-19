@@ -46,9 +46,17 @@ private def statement (doc name : String) (body : Array String) : String :=
   -- Source text quoted in the comment must not be able to end it.
   lines <| #[s!"/-- {doc.replace "-/" "- /"} -/", s!"def {name} : Prop :="] ++ indent body
 
+/-- A predicate that uses itself takes values apart with `match`, which Lean sees is recursion
+on smaller parts. `grind` unfolds it. -/
+private partial def Pure.matching : Pure → Pure
+  | .cases xs arms _ => .cases xs.matching (arms.map fun a => { a with body := a.body.matching }) false
+  | e => e.mapChildren matching
+
 private def CheckedPredicate.lean (p : CheckedPredicate) : String :=
   let valid := p.types.map fun x => s!"[Leafel.Valid {x}]"
-  lines #[s!"abbrev {applied s!"Predicate.{p.name}" (typeBinders p.types ++ valid)} {binders p.params} : Prop :=", s!"  {p.body.prop}"]
+  let head := s!"{applied s!"Predicate.{p.name}" (typeBinders p.types ++ valid)} {binders p.params} : Prop :="
+  if p.recursive then lines #[s!"def {head}", s!"  {p.body.matching.prop}", s!"attribute [grind] Predicate.{p.name}"]
+  else lines #[s!"abbrev {head}", s!"  {p.body.prop}"]
 
 /-- The parameters of something from Lean, as the Lean definition takes them: each function
 is followed by its domain, named with `domain`. Without `qualify`, types from Lean are
@@ -170,9 +178,9 @@ def generate (module : String) (source : CheckedFile) : Output := Id.run do
   -- a predicate may be about a record, and an invariant may use predicates and routines.
   let declaredBefore (i : Nat) : List String :=
     let ps := (source.predicates.filter (·.after == i)).map fun p => (p.index, p.lean)
-    let vs := (recordObligations.filter (·.1.after == i)).map fun (rd, os) =>
+    let vs := (recordObligations.filter (·.1.invariantAfter == i)).map fun (rd, os) =>
       let theorems := os.toList.map fun (o : Obligation) => statement o.description o.name o.statement
-      (rd.index, "\n\n".intercalate (rd.instance gen :: theorems))
+      (rd.invariantIndex, "\n\n".intercalate (rd.instance gen :: theorems))
     ((ps ++ vs).mergeSort (·.1 ≤ ·.1)).map (·.2)
   let combine (r : CheckedRoutine) (goal how : String) (os : List Obligation) (hs : List (String × String)) : String :=
     let self := s!"{gen.module}.{r.sig.name}"

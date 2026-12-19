@@ -76,23 +76,53 @@ def CheckedRoutine.code (gen : Gen) (r : CheckedRoutine) : Array String :=
   #[s!"def {applied sig.name (implicitTypes sig.typeNames ++ sig.params.map fun (x, t) => s!"({x} : {t.lean})")} : {runTy sig.result} := do"] ++
   indent (r.body.code gen sig.name) ++ (if r.recursive then #["partial_fixpoint"] else #[])
 
+/-- The test for equality of a variant type that contains itself in a list, which Lean doesn't
+derive: one for the type and one for lists of it, each calling the other. -/
+private def nestedDecEq (rd : CheckedRecord) (ty : Ty) : Array String :=
+  let r := rd.name
+  let insts := String.join (rd.types.map fun x => s!"\{{x} : Type} [DecidableEq {x}] ")
+  let cmp (f : String) (t : Ty) : String :=
+    if t == ty then s!"{r}.decEq' {f} {f}'" else if t == .list ty then s!"{r}.decEq'List {f} {f}'" else s!"decEq {f} {f}'"
+  -- The fields, compared in turn.
+  let chain (fields : List (String × Ty)) : Array String :=
+    if fields.isEmpty then #["    isTrue rfl"] else
+    (fields.zipIdx.toArray.flatMap fun ((f, t), i) => #[s!"    match {cmp f t} with",
+      s!"    | isFalse h'{i} => isFalse (by intro e'; cases e'; exact h'{i} rfl)", s!"    | isTrue h'{i} =>"]) ++
+    #[s!"    isTrue (by subst {" ".intercalate ((List.range fields.length).map (s!"h'{·}"))}; rfl)"]
+  let pattern (c : CheckedCtor) (mark : String) := applied s!".{c.name}" (c.fields.map (·.1 ++ mark))
+  let same := rd.ctors.toArray.flatMap fun c => #[s!"  | {pattern c ""}, {pattern c "'"} =>"] ++ chain c.fields
+  let others := rd.ctors.toArray.flatMap fun c => (rd.ctors.filter (·.name != c.name)).toArray.map fun d =>
+    s!"  | {applied s!".{c.name}" (c.fields.map fun _ => "_")}, {applied s!".{d.name}" (d.fields.map fun _ => "_")} => isFalse (by intro e'; cases e')"
+  #["mutual", s!"def {r}.decEq' {insts}(a b : {ty.lean}) : Decidable (a = b) :=", "  match a, b with"] ++ same ++ others ++
+    #[s!"def {r}.decEq'List {insts}(a b : List {ty.leanArg}) : Decidable (a = b) :=", "  match a, b with",
+      "  | [], [] => isTrue rfl", "  | x :: rest, x' :: rest' =>"] ++ chain [("x", ty), ("rest", .list ty)] ++
+    #["  | [], _ :: _ | _ :: _, [] => isFalse (by intro e'; cases e')", "end",
+      s!"instance {insts}: DecidableEq {ty.leanArg} := {r}.decEq'", ""]
+
 def CheckedRecord.code (rd : CheckedRecord) : Array String :=
   -- Functions have no test for equality.
   let derives := if rd.holdsFn then "  deriving Nonempty, Repr" else "  deriving Nonempty, DecidableEq, Repr"
   if rd.isVariant then
     let ty := Ty.record rd.name (rd.types.map .var)
-    let derives := if rd.holdsFn then "  deriving Nonempty" else "  deriving Nonempty, DecidableEq"
+    -- Lean doesn't derive a test for equality where the type contains itself in a list.
+    let nested := rd.ctors.any (·.fields.any (·.2 == .list ty))
+    let derives := if rd.holdsFn || nested then "  deriving Nonempty" else "  deriving Nonempty, DecidableEq"
     -- Values print as the source writes them, as in `Just Dot`.
     -- A part of the same type prints with the same function.
     let shown (c : CheckedCtor) : String :=
       if c.fields.isEmpty then s!"  | .{c.name}, _ => {c.name.quote}" else
       let parts := (s!"Std.Format.text {c.name.quote}" :: c.fields.map fun (f, t) =>
-        if t == ty then s!"{rd.name}.repr' {f} max_prec" else s!"reprArg {f}")
+        if t == ty then s!"{rd.name}.repr' {f} max_prec"
+        else if t == .list ty then
+          s!"Std.Format.bracket \"[\" (Std.Format.joinSep ({f}.map ({rd.name}.repr' · 0)) (\",\" ++ Std.Format.line)) \"]\""
+        else s!"reprArg {f}")
       s!"  | .{applied c.name (c.fields.map (·.1))}, prec => Repr.addAppParen (Std.Format.group (Std.Format.nest 2 (Std.Format.joinSep [{", ".intercalate parts}] Std.Format.line))) prec"
     let reprs := String.join (rd.types.map fun x => s!"\{{x} : Type} [Repr {x}] ")
     #[s!"inductive {applied rd.name (rd.types.map fun x => s!"({x} : Type)")} where"] ++
       rd.ctors.toArray.map (fun c => s!"  | {applied c.name (c.fields.map fun (f, t) => s!"({f} : {t.lean})")}") ++ #[derives, ""] ++
-      #[s!"protected def {rd.name}.repr' {reprs}: {ty.lean} → Nat → Std.Format"] ++
+      (if nested && !rd.holdsFn then nestedDecEq rd ty else #[]) ++
+      -- Through a list, the recursion isn't structural.
+      #[s!"protected {if nested then "partial " else ""}def {rd.name}.repr' {reprs}: {ty.lean} → Nat → Std.Format"] ++
       rd.ctors.toArray.map shown ++
       #[s!"instance {reprs}: Repr {ty.leanArg} := ⟨{rd.name}.repr'⟩", "",
         "/-- A `match` in a contract, law or predicate, which `grind` unfolds. -/",

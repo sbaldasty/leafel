@@ -57,6 +57,11 @@ private partial def selfValid (self : Ty) : Pure → Pure
   | .valid (.var x t) => .valid (.var (if t == self then s!"{x}'self" else x) t)
   | e => e.mapChildren (selfValid self)
 
+/-- The variables whose validity `selfValid` renames, as `x` in `∀ x ∈ kids, Leafel.valid x`. -/
+private partial def selfValids (self : Ty) : Pure → List String
+  | .valid (.var x t) => if t == self then [x] else []
+  | e => e.children.flatMap (selfValids self)
+
 /-- For a variant type that contains itself: `valid'`, the recursive definition of what it
 takes for a value to be valid, the instance, and the lemmas. Where every value of its fields is
 valid, so is every value of it, by induction: an instance of `Leafel.AllValid` says so. And
@@ -64,20 +69,31 @@ valid, so is every value of it, by induction: an instance of `Leafel.AllValid` s
 private def recursiveInstance (gen : Gen) (rd : CheckedRecord) (ty : Ty) (types : String)
     (arms : List (Bool × Case Pure)) (prop : String) (forms : Array String) : String :=
   let recurse (a : Case Pure) : String :=
-    a.vars.foldl (init := ((selfValid ty a.body).real gen).prop) fun s (x, t) =>
-      if t == ty then s.replace s!"Leafel.valid {x}'self" s!"{rd.name}.valid' {x}" else s
+    (selfValids ty a.body).foldl (init := ((selfValid ty a.body).real gen).prop) fun s x =>
+      s.replace s!"Leafel.valid {x}'self" s!"{rd.name}.valid' {x}"
   let cases := arms.toArray.map fun (_, a) => s!"  | {applied ("." ++ a.ctor) (a.vars.map (·.1))} => {recurse a}"
   -- With every value of the types it stands for valid.
   let allValid := (Ty.record rd.name (rd.types.map fun _ => .int)).validity gen.records (.var "x" ty) |>.isNone
   let allTypes := if rd.types.isEmpty then "" else
     s!"{" ".intercalate (typeBinders rd.types ++ rd.types.map (fun x => s!"[Leafel.Valid {x}]") ++ rd.types.map fun x => s!"[Leafel.AllValid {x}]")} "
+  -- By induction, as Lean can't do with `induction` for a type that contains itself in a list.
+  let induction := rd.ctors.toArray.map fun c =>
+    let haves := c.fields.filterMap fun (f, t) =>
+      if t == ty then some s!"have := {rd.name}.valid'all {f}; "
+      else if t == .list ty then some s!"have := fun x (_ : x ∈ {f}) => {rd.name}.valid'all x; "
+      else none
+    s!"  | .{applied c.name (c.fields.map (·.1))} => by {String.join haves}grind [Leafel.AllValid.all]"
   lines <| #[s!"/-- What it takes for a `{rd.name}` to be valid. -/",
     s!"noncomputable def {rd.name}.valid' {types}: {ty.lean} → Prop"] ++ cases ++
-    #[s!"noncomputable instance {types}: Leafel.Valid {ty.leanArg} := ⟨{rd.name}.valid'⟩",
-      s!"theorem {rd.name}.valid'def {types}(x : {ty.lean}) : Leafel.valid x = ({prop}) := by cases x <;> rfl"] ++
+    #[s!"noncomputable instance {types}: Leafel.Valid {ty.leanArg} := ⟨{rd.name}.valid'⟩"] ++
     forms ++
-    (if allValid then #[s!"instance {allTypes}: Leafel.AllValid {ty.leanArg} := ⟨fun x => by induction x <;> grind [Leafel.AllValid.all]⟩"] else #[]) ++
-    (rd.ctors.filter (!·.fields.isEmpty)).toArray.map fun c => s!"attribute [grind =] {rd.name}.{c.name}.sizeOf_spec"
+    #[s!"theorem {rd.name}.valid'def {types}(x : {ty.lean}) : Leafel.valid x = ({prop}) := by cases x <;> grind"] ++
+    (if allValid then #[s!"theorem {rd.name}.valid'all {allTypes}: (x : {ty.lean}) → Leafel.valid x"] ++ induction ++
+      #[s!"instance {allTypes}: Leafel.AllValid {ty.leanArg} := ⟨{rd.name}.valid'all⟩"] else #[]) ++
+    (rd.ctors.filter (!·.fields.isEmpty)).toArray.map (fun c => s!"attribute [grind =] {rd.name}.{c.name}.sizeOf_spec") ++
+    -- So that a list made of parts, as `[a]` from `Add a b`, is smaller than the whole.
+    #[s!"theorem {rd.name}.sizeOf'pos {typeBinders rd.types |> " ".intercalate}{if rd.types.isEmpty then "" else " "}(x : {ty.lean}) : 0 < sizeOf x := by cases x <;> simp <;> omega",
+      s!"grind_pattern {rd.name}.sizeOf'pos => sizeOf x"]
 
 /-- What it takes for a record to be valid, for type parameters that stand for it. With type
 parameters of its own, it depends on what it takes for values of those to be valid. A variant
@@ -96,7 +112,10 @@ def CheckedRecord.instance (gen : Gen) (rd : CheckedRecord) : String :=
     s!"{" ".intercalate (typeBinders rd.types ++ nonempty ++ rd.types.map fun x => s!"[Leafel.Valid {x}]")} "
   let forms := arms.toArray.map fun (_, a) =>
     let value := s!"({applied (leanCtor rd.name a.ctor) (a.vars.map (·.1))} : {ty.lean})"
-    s!"@[grind =] theorem {rd.name}.valid'{a.ctor} {types}{binders a.vars}{if a.vars.isEmpty then "" else " "}: Leafel.valid {value} = ({(a.body.real gen).prop}) := rfl"
+    -- Unfolding the recursive definition once.
+    let proof := if rd.recursive then
+      s!"by rw [show Leafel.valid {value} = {rd.name}.valid' {value} from rfl, {rd.name}.valid'] <;> rfl" else "rfl"
+    s!"@[grind =] theorem {rd.name}.valid'{a.ctor} {types}{binders a.vars}{if a.vars.isEmpty then "" else " "}: Leafel.valid {value} = ({(a.body.real gen).prop}) := {proof}"
   if rd.recursive then recursiveInstance gen rd ty types arms prop forms else
   lines <| #[s!"/-- What it takes for a `{rd.name}` to be valid. -/",
     s!"noncomputable instance {types}: Leafel.Valid {ty.leanArg} := ⟨fun x => {prop}⟩",
