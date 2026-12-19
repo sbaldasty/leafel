@@ -50,6 +50,33 @@ theorem _root_.Option.valid'def {α : Type} [Valid α] (x : Option α) :
 @[grind =] theorem _root_.Option.valid'None {α : Type} [Valid α] : valid (none : Option α) = True := rfl
 @[grind =] theorem _root_.Option.valid'Some {α : Type} [Valid α] (value : α) : valid (some value) = valid value := rfl
 
+/-- A `match` in a contract, law or predicate takes a list apart with this, and a value of
+`Option` with the next. Every theorem then has the same function, where it would have a
+`match` of its own, and Lean doesn't see that two `match`es agree. `grind` unfolds it. Code
+works out only the case it takes. -/
+@[macro_inline] def _root_.List.cases' {α : Type} {β : Sort u} (xs : List α) (nil : β) (cons : α → List α → β) : β :=
+  match xs with
+  | [] => nil
+  | x :: rest => cons x rest
+attribute [grind =] List.cases'.eq_def
+-- Code tests a contract when each case can be tested.
+instance {α : Type} {xs : List α} {nil : Prop} {cons : α → List α → Prop} [Decidable nil]
+    [∀ x rest, Decidable (cons x rest)] : Decidable (List.cases' xs nil cons) :=
+  match xs with
+  | [] => inferInstanceAs (Decidable nil)
+  | x :: rest => inferInstanceAs (Decidable (cons x rest))
+
+@[macro_inline] def _root_.Option.cases' {α : Type} {β : Sort u} (x : Option α) (None : β) (Some : α → β) : β :=
+  match x with
+  | none => None
+  | some value => Some value
+attribute [grind =] Option.cases'.eq_def
+instance {α : Type} {x : Option α} {None : Prop} {Some : α → Prop} [Decidable None]
+    [∀ value, Decidable (Some value)] : Decidable (Option.cases' x None Some) :=
+  match x with
+  | none => inferInstanceAs (Decidable None)
+  | some value => inferInstanceAs (Decidable (Some value))
+
 /-- Values of `Option` print as Leafel writes them, as in `Some 3`. -/
 instance (priority := high) {α : Type} [Repr α] : Repr (Option α) where
   reprPrec

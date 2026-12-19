@@ -205,7 +205,15 @@ def rejected : List (String × String) := [
   ("type Shape\n  | Circle (r : Int)\nroutine f (s : Shape) : Int := s.r", "3:34: `Shape` has no field `r`"),
   ("type Option\n  | None", "1:1: `Option` is reserved: choose another name"),
   ("type Maybe\n  | Some (x : Int)", "2:5: `Some` is already defined"),
-  ("routine f (x : Int) : Option Int := Some true", "1:42: expected type Int, but this has type Bool")]
+  ("routine f (x : Int) : Option Int := Some true", "1:42: expected type Int, but this has type Bool"),
+  -- `match` in contracts.
+  ("type Shape\n  | Circle (r : Int)\n  | Rect (w h : Int)\nroutine f (s : Shape) : Bool ensures a: match s with | Circle _ => true := true",
+    "4:41: a `match` outside of code needs a case for each form, and `Rect w h` has none"),
+  ("type Shape\n  | Circle (r : Int)\n  | Rect (w h : Int)\nroutine f (s : Shape) : Bool ensures a: match s with | Circle _ => ∀ x : Int, x = x | _ => true := true",
+    "4:68: a condition that can't be tested can't be a case of `match`"),
+  ("type Shape\n  | Circle (r : Int)\n  | Rect (w h : Int)\nroutine f (s : Shape) : Bool ensures a: match s with | Circle r => r | _ => true := true", "4:77: expected type Int, but this has type Bool"),
+  ("type Shape\n  | Circle (r : Int)\n  | Rect (w h : Int)\npredicate p (s : Shape) := match s with | Square r => true | _ => true", "4:41: `Shape` has no form `Square`: its forms are `Circle`, `Rect`"),
+  ("routine f (x : Int) : Int ensures a: let y := 1; y = result := x", "1:38: `let` and `assert` can't be used in a contract")]
 
 def errorFor (src : String) : String :=
   match parseFile src >>= checkFile "Test" with
@@ -304,6 +312,8 @@ def main : IO UInt32 := do
       ("Variants", "match Just 1 with | Nothing => 0 | Just x => x", "1"),
       ("Variants", "insert (insert Leaf 2) 1", "Node (Node Leaf 1 Leaf) 2 Leaf"),
       ("Variants", "size (mirror (insert (insert Leaf 2) 1))", "2"),
+      ("Variants", "halfOf (Just 6)", "3"), ("Variants", "isCircle Dot", "false"),
+      ("Variants", "halfOf (Just (-2))", "contract violation: halfOf requires nonneg: match m with | Just v => v ≥ 0 | Nothing => true"),
       ("Variants", "Join Empty (-1) Empty", "contract violation: the expression makes a Join, which requires nonneg: count ≥ 0"),
       ("Records", "swapPair (pairUp 1 (point 2))", "{ first := { start := 2, stop := 2 }, second := 1 }"),
       ("Records", "Tagged { tag := \"t\", items := [2], main := 1 }", "contract violation: the expression makes a Tagged, which requires member: main ∈ items"),
@@ -367,9 +377,10 @@ def main : IO UInt32 := do
   f.expectPart "omitted case" "`forgetful` omits the case `[]`, so it must be impossible\n        Matches.forgetful.omits.nil\n        not automatic: the `match` at" status
   f.expectPart "omitted form" "`width` omits the case `Dot`, so it must be impossible\n        Variants.width.omits.Dot" status
   f.expectPart "form invariant" "unproved: `badCircle` makes a `Circle`, which requires `positive: r > 0`" status
-  f.expectPart "form invariant calls" "23 of 27 routines and 1 of 2 types verified" status
+  f.expectPart "form invariant calls" "29 of 34 routines and 1 of 2 types verified" status
   f.expectPart "form invariant calls" "✗ type Careless (0/1 theorems)" status
   f.expectPart "size measure" "✓ treePerimeter (" status
+  f.expectPart "call in a case" "unproved: `carelessHalf` calls `half`, which requires `nonneg: x ≥ 0`" status
   f.expectPart "no smaller part" "`spin` terminates: some measure of its arguments gets smaller whenever it calls itself" status
 
   -- The example verifies, and stops verifying when someone meddles with it.

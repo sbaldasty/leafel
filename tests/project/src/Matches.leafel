@@ -74,3 +74,16 @@ routine everything (x : Int) : Int
     cases: ∀ x : Int, nested [x] [] = nested [x] [] ∧ inline [x] [] = inline [x] []
     omitted: ∀ xs : List String, forgetful xs = forgetful xs
   := x
+
+-- `match` in a contract, at a type parameter and then at a type.
+routine headOr {T} (xs : List T) (d : T) : T
+  ensures
+    first: result = (match xs with | [] => d | x :: _ => x)
+  := match xs with
+     | [] => d
+     | x :: _ => x
+
+routine headOfOne (x : Int) : Int
+  ensures
+    same: result = x
+  := headOr [x] 0

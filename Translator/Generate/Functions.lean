@@ -29,7 +29,7 @@ partial def Core.value (σ : List (String × Pure)) : Core → Pure
   | .letIn x p k => k.value ((x, p.subst σ) :: σ)
   | .assert _ k => k.value σ
   | .ite c a b => .ite (c.subst σ) (a.value σ) (b.value σ)
-  | .cases xs arms => .cases (xs.subst σ) (arms.map fun a => { a with body := a.body.value σ })
+  | .cases xs arms => .cases (xs.subst σ) (arms.map fun a => { a with body := a.body.value σ }) false
   | .omitted _ _ _ t => .default t
   | .join x _ m k => k.value ((x, m.value σ) :: σ)
   | .make _ x r c ts args k => k.value ((x, .make r c ts (args.map (·.subst σ))) :: σ)

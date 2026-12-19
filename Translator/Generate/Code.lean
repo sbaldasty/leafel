@@ -94,7 +94,19 @@ def CheckedRecord.code (rd : CheckedRecord) : Array String :=
       rd.ctors.toArray.map (fun c => s!"  | {applied c.name (c.fields.map fun (f, t) => s!"({f} : {t.lean})")}") ++ #[derives, ""] ++
       #[s!"protected def {rd.name}.repr' {reprs}: {ty.lean} → Nat → Std.Format"] ++
       rd.ctors.toArray.map shown ++
-      #[s!"instance {reprs}: Repr {ty.leanArg} := ⟨{rd.name}.repr'⟩"]
+      #[s!"instance {reprs}: Repr {ty.leanArg} := ⟨{rd.name}.repr'⟩", "",
+        "/-- A `match` in a contract, law or predicate, which `grind` unfolds. -/",
+        s!"@[macro_inline] def {rd.name}.cases' {String.join (rd.types.map fun x => s!"\{{x} : Type} ")}\{α : Sort u} (x : {ty.lean}) {" ".intercalate (rd.ctors.map fun c => s!"({c.name} : {String.join (c.fields.map fun (_, t) => s!"{t.lean} → ")}α)")} : α :="] ++
+      #["  match x with"] ++ rd.ctors.toArray.map (fun c =>
+        s!"  | .{applied c.name (c.fields.map (·.1))} => {applied c.name (c.fields.map (·.1))}") ++
+      #[s!"attribute [grind =] {rd.name}.cases'.eq_def",
+        "-- Code tests a contract when each case can be tested.",
+        s!"instance {String.join (rd.types.map fun x => s!"\{{x} : Type} ")}\{x : {ty.lean}} {" ".intercalate (rd.ctors.map fun c => s!"\{{c.name} : {String.join (c.fields.map fun (_, t) => s!"{t.lean} → ")}Prop}")} " ++
+          " ".intercalate (rd.ctors.map fun c => if c.fields.isEmpty then s!"[Decidable {c.name}]" else
+            s!"[∀ {" ".intercalate (c.fields.map (·.1))}, Decidable ({applied c.name (c.fields.map (·.1))})]") ++
+          s!" : Decidable ({applied s!"{rd.name}.cases'" ("x" :: rd.ctors.map (·.name))}) :=",
+        "  match x with"] ++ rd.ctors.toArray.map (fun c =>
+        s!"  | .{applied c.name (c.fields.map (·.1))} => inferInstanceAs (Decidable {applied c.name (c.fields.map (·.1)) |> fun s => if c.fields.isEmpty then s else s!"({s})"})")
   else
   #[s!"structure {applied rd.name (rd.types.map fun x => s!"({x} : Type)")} where"] ++
     rd.fields.toArray.map (fun (f, t) => s!"  {f} : {t.lean}") ++ #[derives]

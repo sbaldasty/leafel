@@ -136,7 +136,21 @@ private partial def Pure.anchored : Pure → Bool
     a.anchored || b.anchored
   | _ => true
 
+/-- The function that takes a value of type `t` apart, with an argument for each form. -/
+def Ty.casesFn : Ty → String
+  | .list _ => "List.cases'"
+  | .record r _ => s!"{r}.cases'"
+  | _ => "cases'"
+
 mutual
+
+/-- A `match` from a contract, law or predicate, with the function that takes the value apart:
+the case of each form is its value, or a `fun` of its parts. -/
+partial def Pure.named (xs : Pure) (arms : List (Case Pure)) (prop : Bool) : String :=
+  let body (a : Case Pure) := if prop then a.body.prop else a.body.term
+  let arm (a : Case Pure) := if a.vars.isEmpty then s!"({body a})" else
+    s!"(fun {" ".intercalate (a.vars.map (·.1))} => {body a})"
+  " ".intercalate (xs.ty.casesFn :: xs.term 1024 :: arms.map arm)
 
 /-- Print as a Lean value. A `Bool` comes out as a `Bool`. -/
 partial def Pure.term (prec : Nat := 0) (e : Pure) : String :=
@@ -152,7 +166,8 @@ partial def Pure.term (prec : Nat := 0) (e : Pure) : String :=
   | .default t => s!"(Leafel.arbitrary : {t.lean})"
   | .length a => s!"({a.term 1024}.length : Int)"
   | .ite c a b => s!"(if {c.prop} then {a.term} else {b.term} : {a.ty.lean})"
-  | .cases xs arms =>
+  | .cases xs arms true => s!"({Pure.named xs arms false} : {e.ty.lean})"
+  | .cases xs arms false =>
     let cases := arms.map fun a => s!" | {xs.ty.leanPattern a.ctor (a.vars.map (·.1))} => {a.body.term}"
     s!"(match {xs.term} with{String.join cases} : {e.ty.lean})"
   -- The arguments have to say what their types are, in case the routine is generic.
@@ -195,7 +210,8 @@ partial def Pure.prop (prec : Nat := 0) (e : Pure) : String :=
   | .holds p args => paren (prec > 1023) (" ".intercalate (s!"Predicate.{p}" :: args.map (·.typed 1024)))
   | .bridged f args none => paren (prec > 1023) (" ".intercalate (s!"Bridge.{f}" :: args.map (·.bridgedArg)))
   | .forallTypes xs body => paren (prec > 0) s!"∀ {typeBinder xs}, {body.prop}"
-  | .cases xs arms =>
+  | .cases xs arms true => s!"({Pure.named xs arms true} : Prop)"
+  | .cases xs arms false =>
     let cases := arms.map fun a => s!" | {xs.ty.leanPattern a.ctor (a.vars.map (·.1))} => {a.body.prop}"
     -- Every copy of it must be the same, whatever hypotheses mention `xs`.
     s!"(match (generalizing := false) {xs.term} with{String.join cases} : Prop)"

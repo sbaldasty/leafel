@@ -122,6 +122,12 @@ end of `examples/demo/Proofs/Demo.lean`.
 - A `match` can omit a case that is impossible, which then has to be proved. Cases on
   separate lines must line up. On one line, a case belongs to the innermost `match` that
   doesn't have it yet. A last case `_ => e` is the case of every form that has none of its own.
+- Contracts, laws and predicates can use `match` too, as in
+  `ensures a: match result with | None => true | Some x => x > 0`, with a case for every form,
+  each of which can be tested. A call in a case may rely on which form the value has there,
+  as in `match m with | Just v => half v | Nothing => 0`, where `half` requires `v ≥ 0`.
+  Theorems write it with the type's function `cases'`, as in `Maybe.cases' m 0 (fun v => half v)`,
+  which `grind` unfolds.
 - `requires`, `ensures` and `satisfies` each take one or more `name: condition` clauses, on separate
   lines or separated by `;`. A name has to be unique only within its own block, except that
   `assert`, `ensures` and `satisfies` share their names.
@@ -352,8 +358,8 @@ a sandbox. `verify` isn't hardened against proof files written to deceive it.
 
 Type inference for parameters, loops, mutable state, input and output, mutual recursion,
 functions that take functions, partial application, anonymous functions, records that contain
-themselves, variant types that contain themselves inside other types, `match` in contracts,
-and imports between source files.
+themselves, variant types that contain themselves inside other types, and imports between
+source files.
 
 ## This repository
 

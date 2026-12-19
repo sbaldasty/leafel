@@ -269,6 +269,36 @@ private def leanValue (place : Place) (pos : Pos) (b : CheckedBridged) (want : O
   unless b.types.all (τ.lookup · |>.isSome) do err pos s!"can't tell which types `{b.name}` is used with here"
   return .leanFn b.name (ty.inst τ) true
 
+/-- The forms of a value of type `t` that a `match` takes apart, as `Ty.ctors` gives them, after
+checking that each case names one of them, with as many parts as it has, and that `_` is the
+case of some form. Also, for each form that has a case, the case and the names of its parts. -/
+private def checkArms {α : Type} (pos xsPos : Pos) (t : Ty) (arms : List (Arm α)) :
+    M (List (String × List (String × Ty) × Option (Arm α × List String))) := do
+  for a in arms do for x in a.vars do unless x == "_" do checkName pos x
+  let forms := t.ctors (← get).records
+  if forms.isEmpty then
+    err xsPos s!"`match` needs a list or a variant type, but this has type {t.show}"
+  for a in arms do
+    if a.ctor == "_" then continue
+    let some parts := forms.lookup a.ctor | match t with
+      | .list _ => err a.pos "this is a list, so its cases are `[]` and `x :: rest`"
+      | t =>
+        let shown := match a.ctor, a.vars with
+          | "nil", _ => "[]"
+          | "cons", [x, rest] => s!"{x} :: {rest}"
+          | c, _ => c
+        err a.pos s!"`{t.show}` has no form `{shown}`: its forms are {", ".intercalate (forms.map fun (c, _) => s!"`{c}`")}"
+    unless a.vars.length == parts.length do
+      err a.pos s!"`{a.ctor}` has {parts.length} part(s), but this case names {a.vars.length}"
+  let rest := arms.find? (·.ctor == "_")
+  if let some r := rest then
+    if forms.all fun (c, _) => arms.any (·.ctor == c) then
+      err r.pos "every form already has a case, so `_` would never be used"
+  -- `_` is the case of each form that has none of its own, and doesn't name the parts.
+  return forms.map fun (ctor, parts) =>
+    let found := (arms.find? (·.ctor == ctor)).orElse fun _ => rest
+    (ctor, parts, found.map fun a => (a, if a.ctor == "_" then parts.map (·.1) else a.vars))
+
 mutual
 
 /-- Check an expression that can't fail. Outside of code, division is the total
@@ -377,8 +407,31 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
     let pf ← checkPure place env none f
     unless pf.ty matches .fn .. do err f.pos s!"this has type {pf.ty.show}, which isn't a function"
     checkApp place ((f.headText, pf) :: env) want pos f.headText args
-  | .letIn pos .. | .assert pos .. | .cases pos .. =>
-    err pos "`let`, `assert` and `match` can't be used in a contract"
+  | .cases pos xs arms => do
+    let pxs ← checkPure place env none xs
+    expectValue xs.pos pxs "what `match` takes apart"
+    let forms ← checkArms pos xs.pos pxs.ty arms
+    -- There is no value for a case that is left out, unlike in code, where it can't happen.
+    let mut out := []
+    let mut want := want
+    for (ctor, parts, found) in forms do
+      let some (a, names) := found
+        | err pos s!"a `match` outside of code needs a case for each form, and `{pxs.ty.pattern ctor (parts.map (·.1))}` has none"
+      let used := (← get).used
+      let ys ← names.mapM fresh
+      let vars := ys.zip (parts.map (·.2))
+      let bound := if a.ctor == "_" then [] else
+        ((a.vars.zip vars).reverse.map fun (x, (y, t)) => (x, Pure.var y t))
+      let body ← checkPure place (bound ++ env) want a.body
+      -- The parts are out of scope from here on, so something else may use their names.
+      modify fun s => { s with used }
+      if let some t := want then expectTy a.body.pos t body
+      expectValue a.body.pos body "a case of `match`"
+      want := some body.ty
+      out := out ++ [{ ctor, vars, body : Case Pure }]
+    return .cases pxs out true
+  | .letIn pos .. | .assert pos .. =>
+    err pos "`let` and `assert` can't be used in a contract"
 
 /-- Check the fields of a new record, or of a copy of `old`. Fields such as `[]` come last,
 because the others may settle their types. -/
@@ -761,35 +814,14 @@ private partial def lowerTail (env : Env) (want : Option Ty) : Expr → M Core
     let spec ← checkGoal env { pos, name := x, text, expr := p }
     return .assert spec (← lowerTail env want body)
   | .cases pos xs arms => do
-    for a in arms do for x in a.vars do unless x == "_" do checkName pos x
     lower env none "xs" xs fun pxs => do
-      let forms := pxs.ty.ctors (← get).records
-      if forms.isEmpty then
-        err xs.pos s!"`match` needs a list or a variant type, but this has type {pxs.ty.show}"
-      for a in arms do
-        if a.ctor == "_" then continue
-        let some parts := forms.lookup a.ctor | match pxs.ty with
-          | .list _ => err a.pos "this is a list, so its cases are `[]` and `x :: rest`"
-          | t =>
-            let shown := match a.ctor, a.vars with
-              | "nil", _ => "[]"
-              | "cons", [x, rest] => s!"{x} :: {rest}"
-              | c, _ => c
-            err a.pos s!"`{t.show}` has no form `{shown}`: its forms are {", ".intercalate (forms.map fun (c, _) => s!"`{c}`")}"
-        unless a.vars.length == parts.length do
-          err a.pos s!"`{a.ctor}` has {parts.length} part(s), but this case names {a.vars.length}"
-      let rest := arms.find? (·.ctor == "_")
-      if let some r := rest then
-        if forms.all fun (c, _) => arms.any (·.ctor == c) then
-          err r.pos "every form already has a case, so `_` would never be used"
-      -- The cases that are there, in the order of the forms. The first settles the type. `_`
-      -- is the case of each form that has none of its own, and doesn't name the parts.
+      let forms ← checkArms pos xs.pos pxs.ty arms
+      -- The cases that are there, in the order of the forms. The first settles the type.
       let mut given : List (String × Case Core) := []
       let mut want := want
       let mut first : Option Core := none
-      for (ctor, parts) in forms do
-        let some a := (arms.find? (·.ctor == ctor)).orElse fun _ => rest | continue
-        let names := if a.ctor == "_" then parts.map (·.1) else a.vars
+      for (ctor, parts, found) in forms do
+        let some (a, names) := found | continue
         let ys ← names.mapM fresh
         let vars := ys.zip (parts.map (·.2))
         let bound := if a.ctor == "_" then [] else
@@ -805,7 +837,7 @@ private partial def lowerTail (env : Env) (want : Option Ty) : Expr → M Core
       let some f := first | err pos "`match` needs at least one case"
       -- The cases that are left out. Nothing else sees their names, so they can be used again.
       let mut out := []
-      for (ctor, parts) in forms do
+      for (ctor, parts, _) in forms do
         if let some a := given.lookup ctor then out := out ++ [a]; continue
         let used := (← get).used
         let ys ← parts.mapM (fresh ·.1)

@@ -84,8 +84,10 @@ inductive Pure where
   /-- A `Bool` value put in place of a variable. It is printed the way Lean sees it. -/
   | value (a : Pure)
   | quant (all : Bool) (x : String) (over : Ty ⊕ Pure) (body : Pure)
-  /-- A `match`, with a case for each form that `xs` can take, in the order of `Ty.ctors`. -/
-  | cases (xs : Pure) (arms : List (Case Pure))
+  /-- A `match`, with a case for each form that `xs` can take, in the order of `Ty.ctors`.
+  One from a contract, law or predicate is `named`: theorems write it with the type's
+  `cases'`, since Lean doesn't see that two `match`es made at different types agree. -/
+  | cases (xs : Pure) (arms : List (Case Pure)) (named : Bool := false)
   /-- Some value, where it doesn't matter which: for a case that can't happen. -/
   | default (ty : Ty)
   /-- A routine as a function. Other functions are variables. -/
@@ -119,7 +121,7 @@ def Pure.children : Pure → List Pure
   | .bin _ a b => [a, b]
   | .not a | .neg a | .length a | .value a | .forallTypes _ a | .field a .. | .valid a | .lam _ a => [a]
   | .ite c a b => [c, a, b]
-  | .cases xs arms => xs :: arms.map (·.body)
+  | .cases xs arms _ => xs :: arms.map (·.body)
   | .quant _ _ over body => (match over with | .inl _ => [] | .inr xs => [xs]) ++ [body]
   | .app f _ args _ | .allows f args => f :: args
   | _ => []
@@ -135,7 +137,7 @@ def Pure.mapChildren (f : Pure → Pure) : Pure → Pure
   | .value a => .value (f a)
   | .ite c a b => .ite (f c) (f a) (f b)
   | .quant all x over body => .quant all x (match over with | .inl t => .inl t | .inr xs => .inr (f xs)) (f body)
-  | .cases xs arms => .cases (f xs) (arms.map fun a => { a with body := f a.body })
+  | .cases xs arms n => .cases (f xs) (arms.map fun a => { a with body := f a.body }) n
   | .app g t args pos => .app (f g) t (args.map f) pos
   | .holds p args => .holds p (args.map f)
   | .forallTypes xs body => .forallTypes xs (f body)
@@ -159,7 +161,7 @@ partial def Pure.ty : Pure → Ty
   | app _ t .. => t
   | make r _ ts _ => .record r ts
   | field _ _ _ t => t
-  | cases _ arms => match arms with | a :: _ => a.body.ty | [] => .bool
+  | cases _ arms _ => match arms with | a :: _ => a.body.ty | [] => .bool
   | string _ => .string
   | list t _ => .list t
   | ite _ a _ => a.ty
@@ -192,13 +194,15 @@ partial def Pure.instTypes (τ : Types) : Pure → Pure
   | field e r f t => field (e.instTypes τ) r f (t.inst τ)
   | bridged p args t => bridged p (args.map (instTypes τ)) (t.map (·.inst τ))
   | lam xs body => lam (xs.map fun (x, t) => (x, t.inst τ)) (body.instTypes τ)
+  | cases xs arms n => (cases (xs.instTypes τ) · n) <| arms.map fun a =>
+    { a with vars := a.vars.map fun (x, t) => (x, t.inst τ), body := a.body.instTypes τ }
   | e => e.mapChildren (instTypes τ)
 
 partial def Pure.mentions (x : String) : Pure → Bool
   | var y _ | routine y _ => x == y
   | quant _ y over body =>
     (match over with | .inl _ => false | .inr xs => xs.mentions x) || (x != y && body.mentions x)
-  | cases xs arms => xs.mentions x || arms.any fun a => !a.vars.any (·.1 == x) && a.body.mentions x
+  | cases xs arms _ => xs.mentions x || arms.any fun a => !a.vars.any (·.1 == x) && a.body.mentions x
   | lam xs body => !xs.any (·.1 == x) && body.mentions x
   | e => e.children.any (mentions x)
 
@@ -327,8 +331,8 @@ partial def Pure.subst (σ : List (String × Pure)) : Pure → Pure
     | none => var x t
   | app f t args pos => (f.subst σ).applied t (args.map (subst σ)) pos
   | allows f args => (f.subst σ).allowing (args.map (subst σ))
-  | cases xs arms =>
-    cases (xs.subst σ) <| arms.map fun a =>
+  | cases xs arms n =>
+    (cases (xs.subst σ) · n) <| arms.map fun a =>
       let names := a.vars.map (·.1)
       let ys := a.vars.foldl (init := []) fun ys (x, _) => ys ++ [fresh names ys a.body x]
       { a with vars := ys.zip (a.vars.map (·.2)),

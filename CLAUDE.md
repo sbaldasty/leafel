@@ -40,7 +40,10 @@ routines at the end of a module.
    patterns and as a value. A variant type (`type Shape | Circle (r : Int) ...`) is a
    `CheckedRecord` with `ctors` (`CheckedCtor`, each with its fields and invariant) and no
    fields of its own, and its type is `Ty.record`; `rd.forms` treats a record as a type with
-   one form. `Pure.make` and `Core.make` carry the form (`ctor`). `Option` is the built-in
+   one form. `Pure.make` and `Core.make` carry the form (`ctor`). A `match` from a contract,
+   law or predicate is `named` (the last argument of `Pure.cases`), and is printed with the
+   type's `cases'` (`Pure.named`), not as a Lean `match`, for the same reason as validity
+   below; calls in its cases assume what form the value has (`guardValue`). `Option` is the built-in
    `optionRecord`, which is Lean's `Option` (`leanCtor`) and isn't generated.
    Contracts and laws are `Spec`s, and their `Duty`s are the calls in them
    that must be allowed. `Pure.bridged` is a use of a predicate or function from Lean
@@ -128,6 +131,7 @@ Leafel identifiers can't contain `'`, so names with `'` never clash with source 
 | `measure'`, `main'`, `k'`, `ih'`, `k'lt` | the induction for a recursive routine |
 | `R.valid'def` (in `Theorems.lean`) | what it takes for a value of the record `R` to be valid, for `grind` |
 | `T.valid'F` (in `Theorems.lean`) | what it takes for the form `F` of the variant type `T` to be valid |
+| `T.cases'`, `List.cases'`, `Option.cases'` | a `match` in a contract, law or predicate, with an argument for each form |
 | `T.valid'`, `T.repr'` | what it takes for a value of a variant type that contains itself to be valid, and how a value of a variant type prints |
 | `dom'f` (in `Theorems.lean`) | the domain of `f`, in the check that a definition from Lean has its declared type |
 | `a'n` (in `Theorems.lean`) | argument `n` of a function in `allows f`, which says that `f` is defined at every valid argument |

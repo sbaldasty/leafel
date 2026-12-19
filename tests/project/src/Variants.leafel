@@ -213,3 +213,58 @@ routine badJoin (a : Sized) (c : Int) : Sized := Join a c Empty
 routine spin (t : Tree Int) : Int := match t with
   | Leaf => 0
   | Node l v r => spin (Node r v l)
+
+-- `match` in contracts, laws and predicates.
+routine isCircle (s : Shape) : Bool
+  ensures
+    exactly: result = (match s with | Circle _ => true | _ => false)
+  := match s with
+     | Circle _ => true
+     | _ => false
+
+-- A contract with a `match` at a type parameter, used at a type.
+routine hasValue {T} (m : Maybe T) : Bool
+  ensures
+    exactly: result = (match m with | Nothing => false | Just _ => true)
+  := match m with
+     | Nothing => false
+     | Just _ => true
+
+routine hasShape (s : Shape) : Bool
+  ensures
+    yes: result
+  := hasValue (Just s)
+
+-- A call in a case, allowed by what the case knows.
+routine halfOf (m : Maybe Int) : Int
+  requires
+    nonneg: match m with | Just v => v ≥ 0 | Nothing => true
+  ensures
+    halved: result = (match m with | Just v => half v | Nothing => 0)
+  := match m with
+     | Just v => half v
+     | Nothing => 0
+
+-- ✗ Wrong: nothing says that the value isn't negative.
+routine carelessHalf (m : Maybe Int) : Int
+  ensures
+    halved: result ≥ (match m with | Just v => half v | Nothing => 0)
+  := 100
+
+predicate round (s : Shape) := match s with | Circle _ => true | _ => false
+
+routine circles (r : Int) : List Shape
+  requires
+    positive: r > 0
+  ensures
+    allRound: ∀ s ∈ result, round s
+  satisfies
+    lengths: ∀ m : Maybe Int, orElse m 0 = (match m with | Nothing => 0 | Just v => v)
+  := [Circle r, Circle (r + 1)]
+
+routine firstPositive (xs : List Int) : Option Int
+  ensures
+    positive: match result with | None => true | Some x => x > 0
+  := match xs with
+     | [] => None
+     | x :: rest => if x > 0 then Some x else firstPositive rest

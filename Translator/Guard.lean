@@ -130,7 +130,7 @@ private partial def guardProp (scope : List Bound) (positive : Bool) (known : Li
 /-- Go through an operand, which is neither asserted nor denied. -/
 private partial def guardValue (scope : List Bound) (known : List Pure) (e : Pure) : M (Guarded Pure) := do
   match e with
-  | .var .. | .routine .. | .leanFn .. | .int _ | .bool _ | .string _ | .cases .. | .default _ => return { val := e }
+  | .var .. | .routine .. | .leanFn .. | .int _ | .bool _ | .string _ | .default _ => return { val := e }
   -- A domain is a routine's `requires`, whose calls are allowed wherever it holds.
   | .valid _ | .lam .. => return { val := e }
   | .bridged p args t => return (← guardValues scope known args).map (.bridged p · t)
@@ -148,6 +148,19 @@ private partial def guardValue (scope : List Bound) (known : List Pure) (e : Pur
     let b ← guardValue scope known b
     let branches := (a.under (.bin .imp c.val)).and Prod.mk (b.under (.bin .imp (.not c.val)))
     return c.and (fun c (a, b) => .ite c a b) branches
+  -- In a case, as in a branch of `if`, it is known which form the value has. The law doesn't
+  -- choose the parts, so it can't assume anything about them: it must show it.
+  | .cases xs arms n =>
+    let gx ← guardValue scope known xs
+    let mut out : Guarded (List (Case Pure)) := { val := [] }
+    for a in arms do
+      let parts := a.vars.map fun (y, t) => Pure.var y t
+      let inner := a.vars.reverse.map (fun (y, _) => ({ name := y, all := true, positive := true, given := false } : Bound))
+      let form := Pure.bin .eq gx.val (xs.ty.ctorValue a.ctor parts)
+      let body ← guardValue (inner ++ scope) ((known.filter fun k => !a.vars.any (k.mentions ·.1)) ++ [form]) a.body
+      let close (p : Pure) : Pure := a.vars.foldr (init := .bin .imp form p) fun (y, t) p => .quant true y (.inl t) p
+      out := out.and (fun cs b => cs ++ [{ a with body := b }]) (body.under close)
+    return gx.and (.cases · · n) out
   | .not _ | .bin .and .. | .bin .or .. | .bin .imp .. | .quant .. | .holds .. | .forallTypes .. =>
     guardProp (scope.map ({ · with outside := true })) true known e
   | .bin op a b => return (← guardValue scope known a).and (.bin op) (← guardValue scope known b)
