@@ -139,7 +139,14 @@ private def isEmptyList : Expr → Bool
   | .list _ [] => true
   | _ => false
 
-/-- What type an operand must have, given the other operand. Only `[]` needs this. -/
+/-- Is this a value whose type the context must settle, such as `[]`, or `Nothing` of a
+generic variant type? -/
+private def needsType (e : Expr) : M Bool := do
+  if isEmptyList e then return true
+  let .ident _ c := e | return false
+  return (← get).records.any fun rd => !rd.types.isEmpty && rd.ctors.any fun f => f.name == c && f.fields.isEmpty
+
+/-- What type an operand must have, given the other operand. Only `[]` and the like need this. -/
 private def hintFrom (op : Op) (other : Ty) (otherIsLeft : Bool) : Option Ty :=
   match op, otherIsLeft with
   | .cons, true | .mem, true => some (.list other)
@@ -155,7 +162,7 @@ private def bindTypes (pos : Pos) (τ : Types) (pattern : Ty) (e : Pure) : M Typ
 /-- Is this an argument whose type can't be told yet, such as `[]` or a generic routine? -/
 private def mustWait (env : Env) (τ : Types) (t : Ty) (a : Expr) : M Bool := do
   if (t.known τ).isSome then return false
-  if isEmptyList a then return true
+  if ← needsType a then return true
   let .ident _ g := a | return false
   let s ← get
   return (env.lookup g).isNone &&
@@ -167,6 +174,14 @@ private def recordOf (pos : Pos) (e : Pure) (f : String) : M (CheckedRecord × T
   let some rd := (← get).records.find? (·.name == r) | err pos s!"unknown record `{r}`"
   let some (_, t) := rd.fields.find? (·.1 == f) | err pos s!"`{r}` has no field `{f}`"
   return (rd, t.inst (rd.types.zip args))
+
+/-- The variant type that has the form `c`, and the form. -/
+private def findCtor (c : String) : M (Option (CheckedRecord × CheckedCtor)) := do
+  return (← get).records.findSome? fun rd => (rd.ctors.find? (·.name == c)).map (rd, ·)
+
+/-- Why `{ ... }` can't make a value of the variant type `rd`. -/
+private def notRecord (rd : CheckedRecord) : String :=
+  s!"`{rd.name}` isn't a record: its values are made by its forms, as in `{(rd.ctors.head?.map (·.name)).getD rd.name} ...`"
 
 /-- What the type parameters of a record stand for, as far as `want` says. -/
 private def recordTypes (rd : CheckedRecord) (want : Option Ty) : Types :=
@@ -217,6 +232,12 @@ private def orderFields (pos : Pos) (rd : CheckedRecord) (τ : Types) (supplied 
     | none => err pos s!"can't tell what `{x}` stands for in this `{rd.name}`"
   return (out, types)
 
+/-- What the type parameters of a variant type stand for, in a value of the form `c`. -/
+private def ctorTypes (pos : Pos) (rd : CheckedRecord) (c : CheckedCtor) (τ : Types) : M (List Ty) :=
+  rd.types.mapM fun x => match τ.lookup x with
+    | some t => pure t
+    | none => err pos s!"can't tell what `{x}` stands for in this `{c.name}`"
+
 /-- A routine as a value. If it is generic, `want` must say what its types stand for. -/
 private def routineValue (place : Place) (pos : Pos) (sig : Signature) (want : Option Ty) : M Pure := do
   let g := sig.name
@@ -258,6 +279,7 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
     if (← get).predicates.any (·.name == x) then err pos s!"`{x}` is a predicate and needs arguments"
     if let some b := (← get).bridged.find? (·.name == x) then return ← leanValue place pos b want
     if let some sig := (← get).sigs.find? (·.name == x) then return ← routineValue place pos sig want
+    if let some (rd, c) ← findCtor x then return ← checkCtor place env want pos rd c []
     if x == "result" then err pos "`result` can only be used in `ensures`"
     if x == "allows" then err pos "`allows` needs a function, as in `allows f` or `allows f x`"
     if place == .law then err pos s!"unknown name `{x}` (a law can't use the parameters, but it can begin with `∀ {x} : ...`)"
@@ -279,7 +301,7 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
     | none => err pos "can't tell what type of list `[]` is here"
   | .bin pos op a b => do
     let want := match op with | .append | .cons => want | _ => none
-    if isEmptyList a then
+    if ← needsType a then
       let pb ← checkPure place env want b
       let pa ← checkPure place env (hintFrom op pb.ty false) a
       mkBin place pos a.pos b.pos op pa pb
@@ -301,6 +323,7 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
     return .neg p
   | .call pos f args => do
     if f == "allows" then return ← checkAllows place env pos args
+    if let some (rd, c) ← findCtor f then return ← checkCtor place env want pos rd c args
     unless f == "length" do return ← checkApp place env want pos f args
     let [a] := args | err pos "`length` takes one argument"
     let p ← checkPure place env none a
@@ -317,6 +340,7 @@ private partial def checkPure (place : Place) (env : Env) (want : Option Ty) : E
     return .ite pc pa pb
   | .make pos r fields => do
     let some rd := (← get).records.find? (·.name == r) | err pos s!"unknown record `{r}`"
+    if rd.isVariant then err pos (notRecord rd)
     checkFields place env want pos rd fields none
   | .field pos e f => do
     let pe ← checkPure place env none e
@@ -365,14 +389,31 @@ private partial def checkFields (place : Place) (env : Env) (want : Option Ty) (
   let mut out := []
   for last in [false, true] do
     for (p, f, e) in fields do
-      if isEmptyList e != last then continue
+      if (← needsType e) != last then continue
       let t := (rd.fields.lookup f).getD .int
       let v ← checkPure place env (t.known τ) e
       τ ← bindTypes e.pos τ t v
       expectValue e.pos v "a field"
       out := out ++ [(e.pos, p, f, v)]
   let (es, types) ← orderFields pos rd τ out old
-  return .make rd.name types es
+  return .make rd.name none types es
+
+/-- Check a value of a variant type, as in `Circle 3`, made with the form `c` of `rd`. -/
+private partial def checkCtor (place : Place) (env : Env) (want : Option Ty) (pos : Pos) (rd : CheckedRecord)
+    (c : CheckedCtor) (args : List Expr) : M Pure := do
+  unless args.length == c.fields.length do
+    err pos s!"`{c.name}` takes {c.fields.length} argument(s), but is given {args.length}"
+  let mut τ := recordTypes rd want
+  let mut out : Array (Option Pure) := args.toArray.map fun _ => none
+  -- Arguments such as `[]` come last, because the others may settle their types.
+  for last in [false, true] do
+    for ((a, (_, t)), i) in (args.zip c.fields).zipIdx do
+      if (← needsType a) != last then continue
+      let v ← checkPure place env (t.known τ) a
+      τ ← bindTypes a.pos τ t v
+      expectValue a.pos v
+      out := out.set! i (some v)
+  return .make rd.name (some c.name) (← ctorTypes pos rd c τ) (out.toList.filterMap id)
 
 /-- Check `allows f x`, that the function `f` is defined at `x`, or `allows f`, that it is
 defined at every valid argument. -/
@@ -573,7 +614,7 @@ private partial def lower (env : Env) (want : Option Ty) (name : String) (e : Ex
   match e with
   | .list pos es => do
     let elem := match want with | some (.list t) => some t | _ => none
-    lowerAll env (es.map fun e => (e, elem)) fun ps => do
+    lowerElems env elem es fun ps => do
       let t := (ps.head?.map (·.ty)).getD .int
       for (e, p) in es.zip ps do expectTy e.pos t p
       if es.isEmpty then err pos "can't tell what type of list `[]` is here"
@@ -592,6 +633,13 @@ private partial def lower (env : Env) (want : Option Ty) (name : String) (e : Ex
       return ← lower env none "r" a fun p => do
         let .list _ := p.ty | err a.pos s!"`length` needs a list, but this has type {p.ty.show}"
         k (.length p)
+    if let some (rd, c) ← findCtor f then
+      unless args.length == c.fields.length do
+        err pos s!"`{c.name}` takes {c.fields.length} argument(s), but is given {args.length}"
+      return ← lowerArgs env (recordTypes rd want) (args.zip (c.fields.map (·.2))) fun ps τ => do
+        let types ← ctorTypes pos rd c τ
+        let x ← fresh (if name == "r" then c.name.decapitalize else name)
+        return .make pos x rd.name (some c.name) types ps (← k (.var x (.record rd.name types)))
     if let some (.var g t@(.fn params result)) := env.lookup f then
       unless args.length == params.length do
         err pos s!"`{f}` takes {params.length} argument(s), but is given {args.length}"
@@ -628,6 +676,7 @@ private partial def lower (env : Env) (want : Option Ty) (name : String) (e : Ex
     k (.field p rd.name f t)
   | .make pos r fields => do
     let some rd := (← get).records.find? (·.name == r) | err pos s!"unknown record `{r}`"
+    if rd.isVariant then err pos (notRecord rd)
     makeRecord pos rd fields none
   | .update pos e fields => lower env none "r" e fun old => do
     let .record r _ := old.ty | err e.pos s!"expected a record, but this has type {old.ty.show}"
@@ -658,12 +707,18 @@ where
       let supplied := (fields.zip vs).map fun ((p, f, e), v) => (e.pos, p, f, v)
       let (args, types) ← orderFields pos rd τ supplied old
       let x ← fresh (if name == "r" then rd.name.decapitalize else name)
-      return .make pos x rd.name types args (← k (.var x (.record rd.name types)))
+      return .make pos x rd.name none types args (← k (.var x (.record rd.name types)))
 
 private partial def bindLet (x : String) (p : Pure) (k : Env → M Core) : M Core := do
   if let .var .. := p then return ← k [(x, p)]
   let y ← fresh x
   return .letIn y p (← k [(x, .var y p.ty)])
+
+/-- Lower the elements of a list. Each settles the type of those after it, for `[]` and the like. -/
+private partial def lowerElems (env : Env) (elem : Option Ty) (es : List Expr) (k : List Pure → M Core) : M Core :=
+  match es with
+  | [] => k []
+  | e :: es => lower env elem "r" e fun p => lowerElems env (elem.orElse fun _ => some p.ty) es fun ps => k (p :: ps)
 
 private partial def lowerAll (env : Env) (es : List (Expr × Option Ty)) (k : List Pure → M Core) :
     M Core :=
@@ -708,16 +763,37 @@ private partial def lowerTail (env : Env) (want : Option Ty) : Expr → M Core
   | .cases pos xs arms => do
     for a in arms do for x in a.vars do unless x == "_" do checkName pos x
     lower env none "xs" xs fun pxs => do
-      let .list _ := pxs.ty | err xs.pos s!"`match` needs a list, but this has type {pxs.ty.show}"
-      let forms := pxs.ty.ctors
-      -- The cases that are there, in the order of the forms. The first settles the type.
-      let mut given : List (String × Arm Core) := []
+      let forms := pxs.ty.ctors (← get).records
+      if forms.isEmpty then
+        err xs.pos s!"`match` needs a list or a variant type, but this has type {pxs.ty.show}"
+      for a in arms do
+        if a.ctor == "_" then continue
+        let some parts := forms.lookup a.ctor | match pxs.ty with
+          | .list _ => err a.pos "this is a list, so its cases are `[]` and `x :: rest`"
+          | t =>
+            let shown := match a.ctor, a.vars with
+              | "nil", _ => "[]"
+              | "cons", [x, rest] => s!"{x} :: {rest}"
+              | c, _ => c
+            err a.pos s!"`{t.show}` has no form `{shown}`: its forms are {", ".intercalate (forms.map fun (c, _) => s!"`{c}`")}"
+        unless a.vars.length == parts.length do
+          err a.pos s!"`{a.ctor}` has {parts.length} part(s), but this case names {a.vars.length}"
+      let rest := arms.find? (·.ctor == "_")
+      if let some r := rest then
+        if forms.all fun (c, _) => arms.any (·.ctor == c) then
+          err r.pos "every form already has a case, so `_` would never be used"
+      -- The cases that are there, in the order of the forms. The first settles the type. `_`
+      -- is the case of each form that has none of its own, and doesn't name the parts.
+      let mut given : List (String × Case Core) := []
       let mut want := want
       let mut first : Option Core := none
       for (ctor, parts) in forms do
-        let some a := arms.find? (·.ctor == ctor) | continue
-        let ys ← a.vars.mapM fresh
-        let bound := ((a.vars.zip ys).zip (parts.map (·.2))).reverse.map fun ((x, y), t) => (x, Pure.var y t)
+        let some a := (arms.find? (·.ctor == ctor)).orElse fun _ => rest | continue
+        let names := if a.ctor == "_" then parts.map (·.1) else a.vars
+        let ys ← names.mapM fresh
+        let vars := ys.zip (parts.map (·.2))
+        let bound := if a.ctor == "_" then [] else
+          ((a.vars.zip vars).reverse.map fun (x, (y, t)) => (x, Pure.var y t))
         let c ← lowerTail (bound ++ env) want a.body
         if let some f := first then
           unless f.resultTy == c.resultTy do
@@ -725,7 +801,7 @@ private partial def lowerTail (env : Env) (want : Option Ty) : Expr → M Core
         else
           first := some c
           want := some c.resultTy
-        given := given ++ [(ctor, { ctor, vars := ys, body := c })]
+        given := given ++ [(ctor, { ctor, vars, body := c })]
       let some f := first | err pos "`match` needs at least one case"
       -- The cases that are left out. Nothing else sees their names, so they can be used again.
       let mut out := []
@@ -734,7 +810,7 @@ private partial def lowerTail (env : Env) (want : Option Ty) : Expr → M Core
         let used := (← get).used
         let ys ← parts.mapM (fresh ·.1)
         modify fun s => { s with used }
-        out := out ++ [{ ctor, vars := ys, body := .omitted pos pxs.ty ctor f.resultTy }]
+        out := out ++ [{ ctor, vars := ys.zip (parts.map (·.2)), body := .omitted pos pxs.ty ctor f.resultTy }]
       return .cases pxs out
   | e => lower env want "r" e fun p => do
       if let some t := want then expectTy e.pos t p
@@ -743,7 +819,7 @@ private partial def lowerTail (env : Env) (want : Option Ty) : Expr → M Core
 private partial def Core.resultTy : Core → Ty
   | .ret _ p => p.ty
   | .omitted _ _ _ t => t
-  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .join _ _ _ k | .ite _ k _ | .make _ _ _ _ _ k => k.resultTy
+  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .join _ _ _ k | .ite _ k _ | .make _ _ _ _ _ _ k => k.resultTy
   | .cases _ (a :: _) => a.body.resultTy
   | .cases _ [] => .bool
 
@@ -804,6 +880,11 @@ private def checkRuns (pos : Pos) (t : Ty) : M Unit := do
   if let some x := t.leanName then
     err pos s!"`{x}` comes from Lean, so it can only be used in contracts, laws and invariants"
 
+/-- Is this name a type already, or a form of one? -/
+private def typeTaken (s : State) (x : String) : Bool :=
+  -- A built-in type's name is reserved, which `checkTypeName` says.
+  s.records.any (fun rd => (rd.name == x && !rd.builtin) || rd.ctors.any (·.name == x)) || s.leanTypes.any (·.name == x)
+
 /-- A type that a Lean file defines. Lean checks, when it builds the theorems, that there is
 one, and that it has a value. -/
 private def checkLeanType (t : LeanType) : M CheckedLeanType := do
@@ -812,8 +893,7 @@ private def checkLeanType (t : LeanType) : M CheckedLeanType := do
   -- The parser reads these as Leafel's own, and the theorems name things `Bridge.f`.
   if ["Int", "Bool", "String", "List", "Bridge"].contains t.name then
     err t.pos s!"`{t.name}` is reserved: choose another name"
-  if s.records.any (·.name == t.name) || s.leanTypes.any (·.name == t.name) then
-    err t.pos s!"`{t.name}` is already defined"
+  if typeTaken s t.name then err t.pos s!"`{t.name}` is already defined"
   for (pos, x) in t.types do
     if x == t.name then err pos s!"`{x}` is the name of the type: choose another name"
   return { pos := t.pos, name := t.name, types := ← checkTypeNames t.types }
@@ -822,12 +902,17 @@ private def checkLeanType (t : LeanType) : M CheckedLeanType := do
 private def structureNames : List String :=
   "mk rd recOn casesOn noConfusion noConfusionType below brecOn ibelow binductionOn ctorIdx toCtorIdx inj injEq ext ext_iff eta".splitOn " "
 
+/-- Check the name of a new record or variant type. -/
+private def checkTypeName (pos : Pos) (x : String) : M Unit := do
+  let s ← get
+  if typeTaken s x then err pos s!"`{x}` is already defined"
+  unless x.front.isUpper do err pos s!"`{x}` must start with a capital letter, because it is a type"
+  if (s.module :: "Int Bool String List Nat Type Prop Sort True False Leafel Predicate Bridge Nonempty Option Unit Except Valid".splitOn " ").contains x then
+    err pos s!"`{x}` is reserved: choose another name"
+
 private def checkRecord (r : Record) : M CheckedRecord := do
   let s ← get
-  if s.records.any (·.name == r.name) || s.leanTypes.any (·.name == r.name) then err r.pos s!"`{r.name}` is already defined"
-  unless r.name.front.isUpper do err r.pos s!"`{r.name}` must start with a capital letter, because it is a type"
-  if (s.module :: "Int Bool String List Nat Type Prop Sort True False Leafel Predicate Bridge Nonempty Option Unit Except Valid".splitOn " ").contains r.name then
-    err r.pos s!"`{r.name}` is reserved: choose another name"
+  checkTypeName r.pos r.name
   if r.fields.isEmpty then err r.pos s!"`{r.name}` needs at least one field"
   for (pos, x) in r.types do
     if x == r.name then err pos s!"`{x}` is the name of the record: choose another name"
@@ -851,6 +936,41 @@ private def checkRecord (r : Record) : M CheckedRecord := do
     invariant := invariant ++ [← checkSpec env c]
   return { name := r.name, pos := r.pos, types, fields, invariant, after := s.sigs.length,
            holdsFn := fields.any (·.2.holdsFn (fnRecords s.records)) }
+
+/-- Check a variant type and its forms. The invariant of each form is about its fields. -/
+private def checkVariant (v : Variant) : M CheckedRecord := do
+  let s ← get
+  checkTypeName v.pos v.name
+  for (pos, x) in v.types do
+    if x == v.name then err pos s!"`{x}` is the name of the type: choose another name"
+  let types ← checkTypeNames v.types
+  for (pos, x) in v.types do
+    unless v.ctors.any (·.fields.any (·.2.2.vars.contains x)) do
+      err pos s!"`{v.name}` needs a field whose type mentions `{x}`"
+  let mut ctors : List CheckedCtor := []
+  for c in v.ctors do
+    unless c.name.front.isUpper do err c.pos s!"`{c.name}` must start with a capital letter, because it is a form of a type"
+    if ctors.any (·.name == c.name) then err c.pos s!"`{c.name}` is already a form of `{v.name}`"
+    if c.name != v.name && typeTaken s c.name then err c.pos s!"`{c.name}` is already defined"
+    let mut fields := []
+    for (pos, f, t) in c.fields do
+      checkName pos f
+      if fields.any (·.1 == f) then err pos s!"`{f}` is already a field of `{c.name}`"
+      if t.records.contains v.name then err pos s!"`{v.name}` can't contain itself"
+      checkRuns pos t
+      checkTy pos t
+      fields := fields ++ [(f, t)]
+    if fields.isEmpty && !c.invariant.isEmpty then
+      err c.invariant.head!.pos s!"`{c.name}` has no fields, so it can't have an invariant"
+    modify fun s => { s with used := fields.map (·.1) }
+    let env : Env := fields.map fun (f, t) => (f, .var f t)
+    let mut invariant := []
+    for cl in c.invariant do
+      checkClauseName cl (invariant.map (·.name))
+      invariant := invariant ++ [← checkSpec env cl]
+    ctors := ctors ++ [{ name := c.name, fields, invariant }]
+  return { name := v.name, pos := v.pos, types, fields := [], invariant := [], after := s.sigs.length, ctors,
+           holdsFn := ctors.any (·.fields.any (·.2.holdsFn (fnRecords s.records))) }
 
 private def checkRoutine (module : String) (sigs : List Signature) (leanTypes : List CheckedLeanType)
     (bridged : List CheckedBridged) (predicates : List CheckedPredicate) (records : List CheckedRecord) (r : Routine) :
@@ -894,7 +1014,7 @@ private def checkRoutine (module : String) (sigs : List Signature) (leanTypes : 
   (·.1) <$> go.run { sigs, leanTypes, bridged, predicates, records, module, self := r.name }
 
 def checkFile (module : String) (ds : List Decl) : Except SourceError CheckedFile := do
-  let mut out : CheckedFile := {}
+  let mut out : CheckedFile := { records := [optionRecord] }
   for (d, index) in ds.zipIdx do
     let sigs := out.routines.map (·.sig)
     let state : State := { sigs, module, leanTypes := out.leanTypes, bridged := out.bridged, predicates := out.predicates,
@@ -915,6 +1035,9 @@ def checkFile (module : String) (ds : List Decl) : Except SourceError CheckedFil
     | .record r =>
       let (r, _) ← (checkRecord r).run state
       out := { out with records := out.records ++ [{ r with index }] }
+    | .variant v =>
+      let (v, _) ← (checkVariant v).run state
+      out := { out with records := out.records ++ [{ v with index }] }
   return out
 
 /-- Check an expression to be evaluated on its own. -/

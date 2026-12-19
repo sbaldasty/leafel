@@ -18,9 +18,9 @@ in `examples/demo` and commit the result. `tests/project/Generated/` is not comm
 `Tests.lean` matches the text that `leafel status` prints.
 
 `tests/project/src/` has one module per topic: `Basics`, `Laws`, `Functions`, `Matches`,
-`Generics`, `Records` and `Bridged`. `Bridged` uses definitions from Lean, in
+`Generics`, `Records`, `Bridged` and `Variants`. `Bridged` uses definitions from Lean, in
 `tests/project/Bridge/Bridged.lean`, which is committed. Modules can't import each other,
-so one that needs a routine from another has a copy at the top. Every routine and record there must verify, unless one of the
+so one that needs a routine from another has a copy at the top. Every routine, record and variant type there must verify, unless one of the
 comment lines just above it starts with `-- ✗` (wrong on purpose, or not automatic); the test
 checks both ways. So a new test is a new routine, with `-- ✗` if it shouldn't verify. A test
 that names a position, as in `at 139:30`, has to change when lines above it move: add new
@@ -33,9 +33,15 @@ routines at the end of a module.
    not `Int → Int → Int`. A call is by name (`Expr.call`), or to a field (`Expr.apply`).
 2. `Translator/Checked.lean`: the checked program. `Pure` is a checked expression, and
    `Core` is a routine's body, where each step that can fail (a call, `/`, `%`) is a step
-   of its own. A `match` (`Pure.cases`, `Core.cases`) has an `Arm` for each form of its value,
+   of its own. A `match` (`Pure.cases`, `Core.cases`) has a `Case` for each form of its value,
    in the order of `Ty.ctors` (for a list, `nil` and `cons`); one the source leaves out is
-   `Core.omitted`. `Ty.pattern` and `Ty.ctorValue` write a form as a pattern and as a value.
+   `Core.omitted`, and `_` (an `Arm` of the source) is lowered once for each form it covers.
+   `Ty.pattern`, `Ty.leanPattern` and `Ty.ctorValue` write a form as Leafel and Lean
+   patterns and as a value. A variant type (`type Shape | Circle (r : Int) ...`) is a
+   `CheckedRecord` with `ctors` (`CheckedCtor`, each with its fields and invariant) and no
+   fields of its own, and its type is `Ty.record`; `rd.forms` treats a record as a type with
+   one form. `Pure.make` and `Core.make` carry the form (`ctor`). `Option` is the built-in
+   `optionRecord`, which is Lean's `Option` (`leanCtor`) and isn't generated.
    Contracts and laws are `Spec`s, and their `Duty`s are the calls in them
    that must be allowed. `Pure.bridged` is a use of a predicate or function from Lean
    (`predicate ... from Lean`, `function ... from Lean`); each function among its arguments is
@@ -48,7 +54,11 @@ routines at the end of a module.
    valid if it has no type parameters; otherwise `Bridge/<Module>.lean` says which are, with
    instances of `Leafel.Valid` and `Leafel.AllValid`.
 3. `Translator/Validity.lean`: what it takes for a value to be valid (every record in it
-   satisfies its invariant), and writing that out once types are known.
+   satisfies its invariant), and writing that out once types are known. A value of a variant
+   type is the exception: its validity stays `Leafel.valid x`, because Lean can't tell that
+   `match`es made at different types agree. Its instance has the `match`
+   (`CheckedRecord.formValidity`), and a `rfl` lemma for each form, `Shape.valid'Circle`,
+   is what the proofs use (`Eq.mp`/`Eq.mpr`, in `Soundness`).
 4. `Translator/Guard.lean`: which `requires` of the calls in a contract or law it may assume,
    and which it must show (the `Duty`s).
 5. `Translator/Check.lean`: type checking, and lowering source to `Core`.

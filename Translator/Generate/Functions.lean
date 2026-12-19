@@ -32,7 +32,7 @@ partial def Core.value (σ : List (String × Pure)) : Core → Pure
   | .cases xs arms => .cases (xs.subst σ) (arms.map fun a => { a with body := a.body.value σ })
   | .omitted _ _ _ t => .default t
   | .join x _ m k => k.value ((x, m.value σ) :: σ)
-  | .make _ x r ts args k => k.value ((x, .make r ts (args.map (·.subst σ))) :: σ)
+  | .make _ x r c ts args k => k.value ((x, .make r c ts (args.map (·.subst σ))) :: σ)
 
 def paramNames (sig : Signature) : List String := sig.params.map (·.1)
 
@@ -168,12 +168,12 @@ private partial def Core.yields (gen : Gen) (σ : List (String × Pure)) : Core 
     if k.returns x then #[s!"exact {call}"]
     else #[s!"refine Leafel.Yields.bind {call} ?_"] ++ k.yields gen ((x, f.value (args.map (·.subst σ))) :: σ)
   | .letIn x p k => #["yields_let"] ++ k.yields gen ((x, p.subst σ) :: σ)
-  | .make _ x r ts args k => #["yields_let"] ++ k.yields gen ((x, .make r ts (args.map (·.subst σ))) :: σ)
+  | .make _ x r c ts args k => #["yields_let"] ++ k.yields gen ((x, .make r c ts (args.map (·.subst σ))) :: σ)
   | .assert _ k => k.yields gen σ
   | .ite _ a b => #["refine Leafel.Yields.ite ?_ ?_"] ++ bullet (a.yields gen σ) ++ bullet (b.yields gen σ)
   | .cases _ arms =>
     #["yields_match"] ++ arms.toArray.flatMap fun a =>
-      bullet ((if a.vars.isEmpty then #[] else #[s!"intro {" ".intercalate a.vars}"]) ++ a.body.yields gen σ)
+      bullet ((if a.vars.isEmpty then #[] else #[s!"intro {" ".intercalate (a.vars.map (·.1))}"]) ++ a.body.yields gen σ)
   | .join x _ m k =>
     if k.returns x then m.yields gen σ else
     let v := m.value σ

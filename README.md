@@ -114,14 +114,14 @@ end of `examples/demo/Proofs/Demo.lean`.
 
 ## The language
 
-- Types: `Int`, `Bool`, `String`, `List T`, records and functions, such as `Int → Int`. Type errors are reported at once, and
+- Types: `Int`, `Bool`, `String`, `List T`, `Option T`, records, variant types and functions, such as `Int → Int`. Type errors are reported at once, and
   a program with type errors doesn't run. Anything finer is a contract: there are no
   natural numbers, only `requires n ≥ 0`.
 - Expressions: `if`, `let x := e`, `match xs with | [] => a | x :: rest => b`,
   `assert name: p`, and calls such as `gcd a (b - 1)`. A call's arguments stay on its line.
 - A `match` can omit a case that is impossible, which then has to be proved. Cases on
   separate lines must line up. On one line, a case belongs to the innermost `match` that
-  doesn't have it yet.
+  doesn't have it yet. A last case `_ => e` is the case of every form that has none of its own.
 - `requires`, `ensures` and `satisfies` each take one or more `name: condition` clauses, on separate
   lines or separated by `;`. A name has to be unique only within its own block, except that
   `assert`, `ensures` and `satisfies` share their names.
@@ -216,6 +216,27 @@ end of `examples/demo/Proofs/Demo.lean`.
   say so, such as `Demo.Scores.calls_largest.nonempty`, which are about any fields that are
   valid and satisfy the invariant. Nothing else relies on them, so `leafel status` lists the
   record beside the routines, and `leafel verify` checks them on their own.
+- A variant type lists its forms, each with its fields, and each may have an `invariant`
+  about its own fields:
+  ```
+  type Shape
+    | Circle (r : Int)
+      invariant
+        positive: r > 0
+    | Rect (w h : Int)
+    | Dot
+  ```
+  Forms start with a capital letter. `Circle 3` and `Dot` make values, and
+  `match s with | Circle r => ... | Rect w h => ... | Dot => ...` takes them apart. Making one
+  has to prove the invariant of its form, as `Demo.f.makes_Circle.positive`, and each case
+  of a `match` knows it. A form without fields has no invariant. A variant type can have type
+  parameters, as in `type Maybe {T}` with forms `Nothing` and `Just (value : T)`, and can't
+  contain itself yet.
+- `Option T`, with the forms `None` and `Some (value : T)`, is built in. It is Lean's
+  `Option`.
+- Theorems say that a value of a variant type is valid with `Leafel.valid s`, and for each
+  form there is a lemma such as `Shape.valid'Circle r : Leafel.valid (Shape.Circle r) = (r > 0)`,
+  which `grind` uses.
 - A type parameter can stand for a record, so theorems about a generic routine say which
   values are valid with `Leafel.valid x`, and a quantifier over a `T`, in a contract, law
   or predicate, counts only valid values. For `Int`, `Bool` and `String`, every value is
@@ -326,8 +347,8 @@ a sandbox. `verify` isn't hardened against proof files written to deceive it.
 ## Not supported yet
 
 Type inference for parameters, loops, mutable state, input and output, mutual recursion,
-functions that take functions, partial application, anonymous functions, records that contain
-themselves, and imports between source files.
+functions that take functions, partial application, anonymous functions, records and variant
+types that contain themselves, `match` in contracts, and imports between source files.
 
 ## This repository
 

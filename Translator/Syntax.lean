@@ -26,9 +26,11 @@ inductive Ty where
   | bridged (name : String) (args : List Ty)
   deriving Inhabited, BEq, Repr
 
-/-- A case of a `match`: the form a value takes, as in `[]` or `x :: rest`, names for its parts,
-and what the case is. The forms of a list are `nil` and `cons`. -/
+/-- A case of a `match`: the form a value takes, as in `[]`, `x :: rest` or `Circle r`, names
+for its parts, and what the case is. The forms of a list are `nil` and `cons`, and `_` stands
+for the forms that no other case has. -/
 structure Arm (α : Type) where
+  pos : Pos
   ctor : String
   vars : List String
   body : α
@@ -132,6 +134,24 @@ structure Record where
   invariant : List Clause
   deriving Inhabited
 
+/-- A form of a variant type, as in `| Circle (r : Int)`: its constructor, its fields, and
+an invariant about them. -/
+structure Ctor where
+  pos : Pos
+  name : String
+  fields : List (Pos × String × Ty)
+  invariant : List Clause
+  deriving Inhabited
+
+/-- A variant type, whose values take one of several forms. -/
+structure Variant where
+  pos : Pos
+  name : String
+  /-- The type parameters. -/
+  types : List (Pos × String)
+  ctors : List Ctor
+  deriving Inhabited
+
 /-- A type that a Lean file defines. Only contracts, laws and invariants can use it. -/
 structure LeanType where
   pos : Pos
@@ -156,6 +176,7 @@ inductive Decl where
   | routine (r : Routine)
   | predicate (p : Predicate)
   | record (r : Record)
+  | variant (v : Variant)
   | bridged (b : Bridged)
   | leanType (t : LeanType)
   deriving Inhabited
@@ -257,8 +278,9 @@ private structure Ctx where
   columns : List Nat := []
   /-- The type parameters in scope. -/
   types : List String := []
-  /-- The records declared so far, and how many type parameters each has. -/
-  records : List (String × Nat) := []
+  /-- The records and variant types declared so far, and how many type parameters each has.
+  `Option` is built in. -/
+  records : List (String × Nat) := [("Option", 1)]
   /-- The same for the types from Lean. -/
   leanTypes : List (String × Nat) := []
 
@@ -482,20 +504,38 @@ private partial def cases : P (List (Arm Expr)) := do
       if outer.contains bar.pos.col then break
       unless bar.pos.col == start.pos.col do
         throw ⟨bar.pos, "this case doesn't line up with the others of its `match`"⟩
-    let ctor := if (← read).toks[(← get) + 1]?.any (·.tok == .sym "[") then "nil" else "cons"
-    if arms.any (·.ctor == ctor) then
+    let toks := (← read).toks
+    let here ← get
+    let at_ (i : Nat) := toks[here + i]?.map (·.tok)
+    let ctor := match at_ 1, at_ 2 with
+      | some (.sym "["), _ => "nil"
+      | some (.ident "_"), some (.sym "=>") => "_"
+      | some (.ident c), some t => if c.front.isUpper && t != .sym "::" then c else "cons"
+      | _, _ => "cons"
+    if arms.any (·.ctor == ctor) || arms.any (·.ctor == "_") then
       if !bar.first && !outer.isEmpty then break
-      throw ⟨bar.pos, s!"there is already a case for `{if ctor == "nil" then "[]" else "x :: rest"}`"⟩
+      let shown := match ctor with | "nil" => "[]" | "cons" => "x :: rest" | c => c
+      if arms.any (·.ctor == "_") then throw ⟨bar.pos, s!"the case `_` already covers this one"⟩
+      throw ⟨bar.pos, s!"there is already a case for `{shown}`"⟩
     advance
     if ← accept "[" then
       expect "]"; expect "=>"
-      arms := arms ++ [{ ctor, vars := [], body := ← inside expr }]
-    else
-      let (_, head) ← ident "`[]` or a name for the first element"
+      arms := arms ++ [{ pos := bar.pos, ctor, vars := [], body := ← inside expr }]
+    else if ctor == "_" then
+      advance; expect "=>"
+      arms := arms ++ [{ pos := bar.pos, ctor, vars := [], body := ← inside expr }]
+    else if ctor == "cons" then
+      let (_, head) ← ident "`[]`, a form such as `Circle r`, or a name for the first element"
       expect "::"
       let (_, tail) ← ident "a name for the rest of the list"
       expect "=>"
-      arms := arms ++ [{ ctor, vars := [head, tail], body := ← inside expr }]
+      arms := arms ++ [{ pos := bar.pos, ctor, vars := [head, tail], body := ← inside expr }]
+    else
+      advance
+      let mut vars := []
+      while (← peek).tok != .sym "=>" do vars := vars ++ [(← ident "a name for a part, or `=>`").2]
+      expect "=>"
+      arms := arms ++ [{ pos := bar.pos, ctor, vars, body := ← inside expr }]
   return arms
 
 /-- Parse operators of at least the given precedence. -/
@@ -615,13 +655,23 @@ private def routine : P Routine := do
     failHere "`requires`, `ensures`, `satisfies` (in that order, and once each) or `:=`"
   return { pos, name, types, params, result, resultPos, requires, ensures, satisfies, body := ← expr }
 
-private def leanType : P LeanType := do
+/-- A type from Lean, or a variant type and its forms. -/
+private def typeDecl : P (LeanType ⊕ Variant) := do
   let pos := (← peek).pos
   expect "type"
   let (_, name) ← ident "a type name"
   let types ← typeParameters
-  unless ← fromLean do failHere "`from Lean` (a type is defined in Lean)"
-  return { pos, name, types }
+  if ← fromLean then return .inl { pos, name, types }
+  unless (← peek).tok == .sym "|" do failHere "`from Lean`, or the forms of the type, as in `| Circle (r : Int)`"
+  -- The fields may be of this type.
+  withReader (fun c => { c with types := types.map (·.2), records := c.records ++ [(name, types.length)] }) do
+  let mut ctors := []
+  while ← accept "|" do
+    let (cpos, c) ← ident "the name of a form, as in `| Circle (r : Int)`"
+    let fields ← parameters paramType
+    let invariant ← block "invariant"
+    ctors := ctors ++ [{ pos := cpos, name := c, fields, invariant }]
+  return .inr { pos, name, types, ctors }
 
 private def record : P Record := do
   let pos := (← peek).pos
@@ -647,8 +697,9 @@ private partial def decls : P (List Decl) := do
     return d :: (← decls)
   | .sym "function" => let b ← function; return .bridged b :: (← decls)
   | .sym "type" =>
-    let t ← leanType
-    return .leanType t :: (← withReader (fun c => { c with leanTypes := c.leanTypes ++ [(t.name, t.types.length)] }) decls)
+    match ← typeDecl with
+    | .inl t => return .leanType t :: (← withReader (fun c => { c with leanTypes := c.leanTypes ++ [(t.name, t.types.length)] }) decls)
+    | .inr v => return .variant v :: (← withReader (fun c => { c with records := c.records ++ [(v.name, v.types.length)] }) decls)
   | .sym "routine" => let r ← routine; return .routine r :: (← decls)
   | .sym "record" =>
     let r ← record

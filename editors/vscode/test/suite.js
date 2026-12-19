@@ -25,6 +25,9 @@ async function tests() {
   assert.strictEqual(report.definitionAt(bridged, bridged.indexOf('twice x')), 9)
   const leanType = 'type Nat from Lean\nfunction f (n : Nat) : Int from Lean\n'
   assert.strictEqual(report.definitionAt(leanType, leanType.indexOf(': Nat') + 2), 5)
+  const variant = 'type Shape\n  | Circle (r : Int)\n  | Dot\nroutine f (s : Shape) : Int := match s with\n  | Dot => 0\n  | Circle r => r\n'
+  assert.strictEqual(report.definitionAt(variant, variant.indexOf('Dot =>')), variant.indexOf('Dot'))
+  assert.strictEqual(report.definitionAt(variant, variant.indexOf('Circle r')), variant.indexOf('Circle'))
 
   const root = vscode.workspace.workspaceFolders[0].uri.fsPath
   const source = path.join(root, 'src', 'Demo.leafel')

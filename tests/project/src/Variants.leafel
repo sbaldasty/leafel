@@ -1,0 +1,156 @@
+-- Variant types: values that take one of several forms, and `match` on them.
+-- A routine or type marked ✗ is wrong on purpose, or can't be proved automatically: its
+-- theorems needn't be proved, but the generated files must still compile and the code must
+-- still run.
+
+type Shape
+  | Circle (r : Int)
+    invariant
+      positive: r > 0
+  | Rect (w h : Int)
+    invariant
+      positive: w > 0 ∧ h > 0
+  | Dot
+
+-- Each case knows the invariant of its form.
+routine perimeter (s : Shape) : Int
+  ensures
+    nonneg: result ≥ 0
+  := match s with
+     | Circle r => 6 * r
+     | Rect w h => 2 * (w + h)
+     | Dot => 0
+
+routine circle (r : Int) : Shape
+  requires
+    positive: r > 0
+  ensures
+    made: result = Circle r
+  := Circle r
+
+-- ✗ Wrong: nothing says that `r` is positive.
+routine badCircle (r : Int) : Shape
+  := Circle r
+
+-- `_` stands for the forms that have no case of their own.
+routine isRound (s : Shape) : Bool
+  ensures
+    round: result → (∃ r : Int, s = Circle r)
+    other: ¬result → (∀ r : Int, s ≠ Circle r)
+  := match s with
+     | Circle _ => true
+     | _ => false
+
+-- Cases that are left out, because they can't happen.
+routine radius (s : Shape) : Int
+  requires
+    round: ∃ r : Int, s = Circle r
+  ensures
+    positive: result > 0
+  := match s with
+     | Circle r => r
+
+-- ✗ Wrong: `s` may be a `Dot`.
+routine width (s : Shape) : Int
+  := match s with
+     | Rect w _ => w
+     | Circle r => 2 * r
+
+type Maybe {T}
+  | Nothing
+  | Just (value : T)
+
+routine orElse {T} (m : Maybe T) (d : T) : T
+  ensures
+    either: m = Just result ∨ result = d
+  := match m with
+     | Nothing => d
+     | Just v => v
+
+routine firstShape (ss : List Shape) : Maybe Shape
+  ensures
+    empty: ss = [] → result = Nothing
+  := match ss with
+     | [] => Nothing
+     | s :: _ => Just s
+
+-- What is inside a valid `Maybe Shape` is valid.
+routine perimeterOr (m : Maybe Shape) : Int
+  ensures
+    nonneg: result ≥ 0
+  := match m with
+     | Nothing => 0
+     | Just s => perimeter s
+
+routine total (ss : List Shape) : Int
+  ensures
+    nonneg: result ≥ 0
+  := match ss with
+     | [] => 0
+     | s :: rest => perimeter s + total rest
+
+routine sameShape (a b : Shape) : Bool
+  ensures
+    meaning: result → a = b
+  := a = b
+
+routine perimeters (r : Int) : Int
+  requires
+    positive: r > 0
+  satisfies
+    ofCircle: ∀ r : Int, r > 0 → perimeter (Circle r) = 6 * r
+  := perimeter (circle r)
+
+-- `Option` is built in: it is Lean's.
+routine find (xs : List Int) (x : Int) : Option Int
+  ensures
+    found: ∀ y : Int, result = Some y → y = x ∧ y ∈ xs
+  := match xs with
+     | [] => None
+     | y :: rest => if y = x then Some y else find rest x
+
+routine perimeterOf (m : Option Shape) : Int
+  ensures
+    nonneg: result ≥ 0
+  := match m with
+     | None => 0
+     | Some s => perimeter s
+
+-- A generic routine, at a type whose forms have invariants.
+routine defaultShape (m : Option Shape) : Shape
+  ensures
+    nonneg: perimeter result ≥ 0
+  := orElse (match m with | None => Nothing | Some s => Just s) Dot
+
+routine half (x : Int) : Int
+  requires
+    nonneg: x ≥ 0
+  ensures
+    nonneg: result ≥ 0
+  := x / 2
+
+-- An invariant that calls a routine whose `requires` the earlier clauses meet.
+type Halved
+  | Halves (whole part : Int)
+    invariant
+      nonneg: whole ≥ 0
+      halved: part = half whole
+  | Nought
+
+routine halves (x : Int) : Halved
+  requires
+    nonneg: x ≥ 0
+  := Halves x (half x)
+
+routine partOf (h : Halved) : Int
+  ensures
+    nonneg: result ≥ 0
+  := match h with
+     | Halves _ p => p
+     | Nought => 0
+
+-- ✗ Wrong: nothing says that `x` isn't negative.
+type Careless
+  | Halving (x y : Int)
+    invariant
+      halved: y = half x

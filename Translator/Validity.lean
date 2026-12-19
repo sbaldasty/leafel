@@ -27,6 +27,10 @@ partial def Ty.validity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option
   | .record r args => do
     let some rd := recs.find? (·.name == r) | none
     let τ := rd.types.zip args
+    -- A variant type: its `Leafel.Valid` instance says what each form needs, which is what
+    -- a record of its fields would. Lean can't always see that two `match`es are the same.
+    if rd.isVariant then
+      return ← if (rd.formValidity recs args).all (·.1) then none else some (.valid e)
     let fields := rd.fields.map fun (f, ft) => (f, Pure.field e r f (ft.inst τ))
     -- A part for each field whose declared type can be invalid, so that this has the shape
     -- that `Leafel.Valid` gives the record whatever its type parameters stand for. Where the
@@ -41,6 +45,35 @@ partial def Ty.validity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option
     if invariant.isEmpty && fieldParts.all (·.2) then none else
     let parts := fieldParts.map (·.1) ++ invariant
     parts.getLast?.map fun last => parts.dropLast.foldr (.bin .and) last
+
+/-- The parts of what it takes for a value of the form `c` to be valid, where `vars` are its
+fields and `τ` says what the type parameters stand for: for each field whose declared type can be
+invalid, its validity, and then each clause of the invariant. A field's part comes with its
+index, and whether it is `True` because the field's type is always valid. -/
+partial def CheckedCtor.validParts (recs : List CheckedRecord) (τ : Types) (c : CheckedCtor)
+    (vars : List (String × Ty)) : List (Pure × Option (Nat × Bool)) :=
+  let fields := (c.fields.zip vars).zipIdx.filterMap fun (((f, ft), (x, t)), i) =>
+    if (ft.validity recs (.var f ft)).isNone then none else
+    some <| match t.validity recs (.var x t) with
+      | some p => (p, some (i, false))
+      | none => (if t.trivialValid recs then .bool true else .valid (.var x t), some (i, true))
+  let σ := (c.fields.map (·.1)).zip (vars.map fun (x, t) => Pure.var x t)
+  fields ++ c.invariant.map fun cl => ((cl.prop.instTypes τ).subst σ, none)
+
+/-- What it takes for a value of each form of the variant type `rd` to be valid, where its type
+parameters stand for `args`, with the fields named as declared: whether there is nothing to
+it, and the case of a `match`. -/
+partial def CheckedRecord.formValidity (recs : List CheckedRecord) (rd : CheckedRecord) (args : List Ty) :
+    List (Bool × Case Pure) :=
+  let τ := rd.types.zip args
+  rd.ctors.map fun c =>
+    let vars := c.fields.map fun (f, ft) => (f, ft.inst τ)
+    let parts := c.validParts recs τ vars
+    let all := parts.map (·.1)
+    let body := match all.getLast? with
+      | some last => all.dropLast.foldr (.bin .and) last
+      | none => .bool true
+    (parts.all (·.2.any (·.2)), { ctor := c.name, vars, body })
 
 /-- Is every value of this type valid, by definition? Then `Leafel.valid` means `True` for it.
 For a list, it means that each element is valid, and for a type from Lean with type

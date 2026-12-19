@@ -69,6 +69,13 @@ partial def Ty.leanArg (t : Ty) : String :=
 
 end
 
+/-- The case `ctor` of a `match` on a value of type `t`, as Lean writes it, with `vars` as the
+names of the parts. -/
+def Ty.leanPattern (t : Ty) (ctor : String) (vars : List String) : String :=
+  match t with
+  | .record r _ => " ".intercalate (leanCtor r ctor :: vars)
+  | _ => t.pattern ctor vars
+
 /-- The routine `g`, of type `t`, as a value. -/
 def fnValue (g : String) (t : Ty) : String := s!"(Leafel.Fn{t.uncurry.1.length}.mk {g})"
 
@@ -146,7 +153,7 @@ partial def Pure.term (prec : Nat := 0) (e : Pure) : String :=
   | .length a => s!"({a.term 1024}.length : Int)"
   | .ite c a b => s!"(if {c.prop} then {a.term} else {b.term} : {a.ty.lean})"
   | .cases xs arms =>
-    let cases := arms.map fun a => s!" | {xs.ty.pattern a.ctor a.vars} => {a.body.term}"
+    let cases := arms.map fun a => s!" | {xs.ty.leanPattern a.ctor (a.vars.map (·.1))} => {a.body.term}"
     s!"(match {xs.term} with{String.join cases} : {e.ty.lean})"
   -- The arguments have to say what their types are, in case the routine is generic.
   | .app f _ args _ => paren (prec > 1023) (" ".intercalate (f.term 1024 :: args.map fun a =>
@@ -161,8 +168,8 @@ partial def Pure.term (prec : Nat := 0) (e : Pure) : String :=
   -- Something from Lean has a namespace of its own, as predicates do.
   | .bridged f args (some _) => paren (prec > 1023) (" ".intercalate (s!"Bridge.{f}" :: args.map (·.bridgedArg)))
   | .lam xs body => s!"(fun {binders xs} => {body.prop})"
-  | .make r ts es =>
-    let made := " ".intercalate (s!"{r}.mk" :: es.map (·.term 1024))
+  | .make r c ts es =>
+    let made := " ".intercalate ((match c with | some c => leanCtor r c | none => s!"{r}.mk") :: es.map (·.term 1024))
     -- Lean can't always tell the type parameters from the fields, as with `1` or `[]`.
     if ts.isEmpty then paren (prec > 1023) made else s!"({made} : {(Ty.record r ts).lean})"
   | .field a _ f _ => s!"{a.term 1024}.{f}"
@@ -188,6 +195,10 @@ partial def Pure.prop (prec : Nat := 0) (e : Pure) : String :=
   | .holds p args => paren (prec > 1023) (" ".intercalate (s!"Predicate.{p}" :: args.map (·.typed 1024)))
   | .bridged f args none => paren (prec > 1023) (" ".intercalate (s!"Bridge.{f}" :: args.map (·.bridgedArg)))
   | .forallTypes xs body => paren (prec > 0) s!"∀ {typeBinder xs}, {body.prop}"
+  | .cases xs arms =>
+    let cases := arms.map fun a => s!" | {xs.ty.leanPattern a.ctor (a.vars.map (·.1))} => {a.body.prop}"
+    -- Every copy of it must be the same, whatever hypotheses mention `xs`.
+    s!"(match (generalizing := false) {xs.term} with{String.join cases} : Prop)"
   | .valid a => paren (prec > 1023) s!"Leafel.valid {a.term 1024}"
   | .allows f args => paren (prec > 1023) (" ".intercalate (s!"{f.term 1024}.allows" :: args.map (·.typed 1024)))
   | .quant all x over body =>

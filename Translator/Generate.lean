@@ -159,13 +159,13 @@ def generate (module : String) (source : CheckedFile) : Output := Id.run do
        "\n".intercalate (imports.map ("import " ++ ·)), s!"namespace {gen.module}",
        "\n".intercalate ("set_option linter.unusedVariables false" :: options)] ++ body ++ [s!"end {gen.module}\n"]
   let proved := gen.routines.map fun r => (r, r.prove gen)
-  let recordObligations := gen.records.map fun rd => (rd, rd.obligations gen)
+  let recordObligations := (gen.records.filter (!·.builtin)).map fun rd => (rd, rd.obligations gen)
   let functions := gen.routines.flatMap (fun r => (r.subjects gen ++ r.lawSubjects gen r.laws).map (·.routine.sig.name)) ++
     gen.records.flatMap fun rd => (Ty.record rd.name (rd.types.map .var)).invariantRoutines gen
   let laws (r : CheckedRoutine) : List Obligation := r.laws.map (r.lawObligation gen)
   -- Records go where they were declared, among the routines.
   let code := (List.range (gen.routines.length + 1)).flatMap fun i =>
-    (gen.records.filter (·.after == i)).map (lines ·.code) ++ (gen.routines[i]?.map fun r => lines (r.code gen)).toList
+    (gen.records.filter fun rd => rd.after == i && !rd.builtin).map (lines ·.code) ++ (gen.routines[i]?.map fun r => lines (r.code gen)).toList
   -- Predicates and the validity of records go where they were declared, before routine `i`:
   -- a predicate may be about a record, and an invariant may use predicates and routines.
   let declaredBefore (i : Nat) : List String :=

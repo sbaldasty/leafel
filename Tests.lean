@@ -75,7 +75,7 @@ def rejected : List (String × String) := [
   ("routine g (x : Int) : Int requires a: x > 0 := x\nroutine h (f : Int → Int) : Int := f 1\nroutine f (x : Int) : Int := h 3", "3:32: expected type Int → Int, but this has type Int"),
   ("routine g (x : Int) : Int requires a: x > 0 := x\nroutine h (f : Int → Int) : Int := f 1\nroutine f (x : Int) : Int := h h", "3:32: expected type Int → Int, but this has type (Int → Int) → Int"),
   ("routine f (xs : List Int) : Int := match xs with", "1:49: expected a case, such as `| [] => ...`, found the end of the file"),
-  ("routine f (xs : List Int) : Int := match xs with | 0 => 1", "1:52: expected `[]` or a name for the first element, found `0`"),
+  ("routine f (xs : List Int) : Int := match xs with | 0 => 1", "1:52: expected `[]`, a form such as `Circle r`, or a name for the first element, found `0`"),
   ("routine f (xs : List Int) : Int := match xs with | [] => 1 | [] => 2", "1:60: there is already a case for `[]`"),
   ("routine f (xs : List Int) : Int := match xs with | [] => match xs with | x :: _ => 1 | x :: _ => 2 | x :: _ => 3", "1:100: there is already a case for `x :: rest`"),
   ("routine f (xs : List Int) : Int := match xs with\n  | [] => 1\n  | [] => 2", "3:3: there is already a case for `[]`"),
@@ -174,12 +174,35 @@ def rejected : List (String × String) := [
   ("type num from Lean", "1:1: `num` must start with a capital letter, because it is a type"),
   ("type Num from Lean\ntype Num from Lean", "2:1: `Num` is already defined"),
   ("type Num from Lean\nrecord Num\n  x : Int", "2:1: `Num` is already defined"),
-  ("type Num := Int", "1:10: expected `from Lean` (a type is defined in Lean), found `:=`"),
+  ("type Num := Int", "1:10: expected `from Lean`, or the forms of the type, as in `| Circle (r : Int)`, found `:=`"),
   ("type Set {T} from Lean\nfunction f (s : Set) : Int from Lean", "2:20: expected a type: `Set` takes 1 type, as in `Set Int`, found `)`"),
   ("type Num from Lean\nfunction z (x : Int) : Num from Lean\nroutine f (x : Int) : Int ensures a: [z x = z x] = [true] := x",
     "3:43: a condition that can't be tested can't be in a list"),
   ("type Num from Lean\nfunction z (x : Int) : Num from Lean\nroutine f (x : Int) : Int ensures a: z x = x := x",
-    "3:44: expected type Num, but this has type Int")]
+    "3:44: expected type Num, but this has type Int"),
+  -- Variant types.
+  ("type Shape\n  | Circle (r : Int)\nroutine f (s : Shape) : Int := match s with | Square x => x", "3:45: `Shape` has no form `Square`: its forms are `Circle`"),
+  ("type Shape\n  | Circle (r : Int)\nroutine f (s : Shape) : Int := match s with | [] => 0", "3:45: `Shape` has no form `[]`: its forms are `Circle`"),
+  ("type Shape\n  | Circle (r : Int)\nroutine f (s : Shape) : Int := match s with | Circle x y => x", "3:45: `Circle` has 1 part(s), but this case names 2"),
+  ("type Shape\n  | Circle (r : Int)\nroutine f (s : Shape) : Int := match s with | Circle x => x | _ => 0", "3:61: every form already has a case, so `_` would never be used"),
+  ("type Shape\n  | Circle (r : Int)\nroutine f (s : Shape) : Int := match s with | _ => 0 | Circle x => x", "3:54: the case `_` already covers this one"),
+  ("routine f (xs : List Int) : Int := match xs with | Circle x => x", "1:50: this is a list, so its cases are `[]` and `x :: rest`"),
+  ("routine f (x : Int) : Int := match x with | _ => 0", "1:36: `match` needs a list or a variant type, but this has type Int"),
+  ("type Shape\n  | Dot\n    invariant\n      never: false", "4:7: `Dot` has no fields, so it can't have an invariant"),
+  ("type Shape\n  | circle (r : Int)", "2:5: `circle` must start with a capital letter, because it is a form of a type"),
+  ("type Shape\n  | Circle (r : Int)\n  | Circle (x : Int)", "3:5: `Circle` is already a form of `Shape`"),
+  ("record Circle\n  r : Int\ntype Shape\n  | Circle (r : Int)\n", "4:5: `Circle` is already defined"),
+  ("type Shape\n  | Circle (r : Int)\nrecord Circle\n  r : Int", "3:1: `Circle` is already defined"),
+  ("type Shape\n  | Circle (s : Shape)", "2:13: `Shape` can't contain itself"),
+  ("type Maybe {T}\n  | Nothing", "1:13: `Maybe` needs a field whose type mentions `T`"),
+  ("type Maybe {T}\n  | Nothing\n  | Just (value : T)\nroutine f (x : Int) : Int := match Nothing with | _ => 0",
+    "4:36: can't tell what `T` stands for in this `Nothing`"),
+  ("type Shape\n  | Circle (r : Int)\nroutine f (x : Int) : Shape := Circle x x", "3:32: `Circle` takes 1 argument(s), but is given 2"),
+  ("type Shape\n  | Circle (r : Int)\nroutine f (x : Int) : Shape := Shape { r := x }", "3:32: `Shape` isn't a record: its values are made by its forms, as in `Circle ...`"),
+  ("type Shape\n  | Circle (r : Int)\nroutine f (s : Shape) : Int := s.r", "3:34: `Shape` has no field `r`"),
+  ("type Option\n  | None", "1:1: `Option` is reserved: choose another name"),
+  ("type Maybe\n  | Some (x : Int)", "2:5: `Some` is already defined"),
+  ("routine f (x : Int) : Option Int := Some true", "1:42: expected type Int, but this has type Bool")]
 
 def errorFor (src : String) : String :=
   match parseFile src >>= checkFile "Test" with
@@ -229,6 +252,7 @@ def markedWrong (src : String) : List String := Id.run do
       match line.splitOn " " with
       | "routine" :: name :: _ => out := out ++ [name]
       | "record" :: name :: _ => out := out ++ [s!"record {name}"]
+      | "type" :: name :: _ => out := out ++ [s!"type {name}"]
       | _ => pure ()
     comments := []
   return out
@@ -268,6 +292,13 @@ def main : IO UInt32 := do
       ("Records", "posValue (Pos { value := 2 })", "2"), ("Records", "points [1, 2] = [point 1, point 2]", "true"),
       ("Records", "densities [span 1 3, point 2]", "[33, 100]"), ("Records", "longest [span 1 3, span 9 0]", "{ start := 0, stop := 9 }"),
       ("Records", "pointSpan 4", "0"),
+      ("Variants", "perimeter (Rect 2 3)", "10"), ("Variants", "Rect 1 2", "Rect 1 2"),
+      ("Variants", "Circle 0", "contract violation: the expression makes a Circle, which requires positive: r > 0"),
+      ("Variants", "width Dot", "contract violation: width has no case for Dot"),
+      ("Variants", "firstShape [Dot]", "Just Dot"), ("Variants", "[Just (Rect 1 2), Nothing]", "[Just (Rect 1 2), Nothing]"),
+      ("Variants", "orElse Nothing 3", "3"), ("Variants", "isRound (Circle 1)", "true"), ("Variants", "sameShape Dot (Rect 1 1)", "false"),
+      ("Variants", "find [1, 2] 2", "Some 2"), ("Variants", "find [1, 2] 3", "None"), ("Variants", "halves 5", "Halves 5 2"),
+      ("Variants", "match Just 1 with | Nothing => 0 | Just x => x", "1"),
       ("Records", "swapPair (pairUp 1 (point 2))", "{ first := { start := 2, stop := 2 }, second := 1 }"),
       ("Records", "Tagged { tag := \"t\", items := [2], main := 1 }", "contract violation: the expression makes a Tagged, which requires member: main ∈ items"),
       ("Records", "relabel (Pair { first := true, second := [\"a\"] }) 5", "{ first := 5, second := [\"a\"] }"),
@@ -328,6 +359,10 @@ def main : IO UInt32 := do
   f.expectPart "invariant calls" "∀ atMost' : Int,\n  ∀ span : Span," (← IO.FS.readFile s!"{odd}/Generated/Records/Theorems.lean")
 
   f.expectPart "omitted case" "`forgetful` omits the case `[]`, so it must be impossible\n        Matches.forgetful.omits.nil\n        not automatic: the `match` at" status
+  f.expectPart "omitted form" "`width` omits the case `Dot`, so it must be impossible\n        Variants.width.omits.Dot" status
+  f.expectPart "form invariant" "unproved: `badCircle` makes a `Circle`, which requires `positive: r > 0`" status
+  f.expectPart "form invariant calls" "16 of 18 routines and 1 of 2 types verified" status
+  f.expectPart "form invariant calls" "✗ type Careless (0/1 theorems)" status
 
   -- The example verifies, and stops verifying when someone meddles with it.
   let demo := "examples/demo-copy"

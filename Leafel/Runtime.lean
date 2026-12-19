@@ -42,6 +42,19 @@ instance : Valid String := ⟨fun _ => True⟩
 instance {α : Type} [Valid α] : Valid (List α) := ⟨fun xs => ∀ x ∈ xs, valid x⟩
 /-- A function is valid if it takes valid arguments to valid results. -/
 instance {α β : Type} [Valid α] [Valid β] : Valid (α → β) := ⟨fun f => ∀ x, valid x → valid (f x)⟩
+/-- Leafel's `Option`, a variant type with the forms `None` and `Some`, is Lean's. -/
+instance {α : Type} [Valid α] : Valid (Option α) := ⟨fun x => match x with | none => True | some value => valid value⟩
+
+theorem _root_.Option.valid'def {α : Type} [Valid α] (x : Option α) :
+    valid x = (match x with | none => True | some value => valid value) := rfl
+@[grind =] theorem _root_.Option.valid'None {α : Type} [Valid α] : valid (none : Option α) = True := rfl
+@[grind =] theorem _root_.Option.valid'Some {α : Type} [Valid α] (value : α) : valid (some value) = valid value := rfl
+
+/-- Values of `Option` print as Leafel writes them, as in `Some 3`. -/
+instance (priority := high) {α : Type} [Repr α] : Repr (Option α) where
+  reprPrec
+    | none, _ => "None"
+    | some value, prec => Repr.addAppParen (Std.Format.group (Std.Format.nest 2 (Std.Format.joinSep [Std.Format.text "Some", reprArg value] Std.Format.line))) prec
 
 /-- Every value of the type is valid: it has no records in it, or it comes from Lean and has
 no type parameters. -/

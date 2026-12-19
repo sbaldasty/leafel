@@ -216,6 +216,8 @@ structure Owner where
   name : String
   pos : Pos
   isRecord : Bool
+  /-- How `status` names it: `record R`, `type T` for a variant type, or a routine's name. -/
+  label : String
   /-- The routines that it relies on. -/
   reliesOn : List String
 
@@ -223,9 +225,10 @@ structure Owner where
 def Module.owners (m : Module) : List Owner :=
   let records (i : Nat) := (m.records.filter (·.after == i)).filterMap fun rd =>
     if (rd.obligations m.gen).isEmpty then none
-    else some { name := rd.name, pos := rd.pos, isRecord := true, reliesOn := rd.reliesOn m.gen }
+    else some { name := rd.name, pos := rd.pos, isRecord := true, reliesOn := rd.reliesOn m.gen,
+                label := s!"{if rd.isVariant then "type" else "record"} {rd.name}" }
   (m.routines.zipIdx.flatMap fun (r, i) => records i ++
-    [{ name := r.sig.name, pos := r.pos, isRecord := false, reliesOn := r.reliesOn m.gen }]) ++
+    [{ name := r.sig.name, pos := r.pos, isRecord := false, reliesOn := r.reliesOn m.gen, label := r.sig.name }]) ++
   records m.routines.length
 
 /-- A routine or record is verified when its theorems are proved and the routines it relies
@@ -270,13 +273,15 @@ def printStatus (ms : List (Module × BridgeStatus)) : IO Unit := do
     let verified := report.verified
     let (records, routines) := m.owners.partition (·.isRecord)
     let count (os : List Owner) := (os.filter (verified.contains ·.name)).length
-    let records := if records.isEmpty then "" else s!" and {count records} of {records.length} records"
+    let (types, records) := records.partition (·.label.startsWith "type ")
+    let some_ (os : List Owner) (what : String) := if os.isEmpty then "" else s!" and {count os} of {os.length} {what}"
+    let records := some_ records "records" ++ some_ types "types"
     IO.println s!"{m.source}: {count routines} of {routines.length} routines{records} verified"
     for d in bridge.sorried do IO.println s!"  {m.source}:{d.pos.line}:{d.pos.col}: {m.sorryNote d}"
     for r in m.owners do
       let own := report.theorems.filter (·.theorem_.owner == r.name)
       let mark := if verified.contains r.name then "✓" else "✗"
-      IO.println s!"  {mark} {if r.isRecord then "record " else ""}{r.name} ({(own.filter (·.proved)).size}/{own.size} theorems)"
+      IO.println s!"  {mark} {r.label} ({(own.filter (·.proved)).size}/{own.size} theorems)"
       for t in own do
         let o := t.theorem_
         unless t.proved do

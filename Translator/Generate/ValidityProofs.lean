@@ -21,9 +21,24 @@ def Signature.paramValidity (gen : Gen) (sig : Signature) : List (String × Pure
 def Signature.resultValidity (gen : Gen) (sig : Signature) (result : Pure) : Option Pure :=
   sig.result.validity gen.records result
 
+/-- The variant types whose values a value of type `t` may contain. Their validity isn't
+written out, so their invariants don't show in it. -/
+partial def Ty.variants (gen : Gen) (t : Ty) (seen : List String := []) : List CheckedRecord :=
+  match t with
+  | .list u => u.variants gen seen
+  | .bridged _ args => args.flatMap (·.variants gen seen)
+  | .record r args =>
+    if seen.contains r then [] else
+    let rd := gen.record r
+    let τ := rd.types.zip args
+    let inner := (rd.forms.flatMap (·.fields)).flatMap fun (_, ft) => (ft.inst τ).variants gen (r :: seen)
+    (if rd.isVariant then [rd] else []) ++ inner ++ args.flatMap (·.variants gen (r :: seen))
+  | _ => []
+
 /-- The routines that the invariants of a type call. -/
 def Ty.invariantRoutines (gen : Gen) (t : Ty) : List String :=
-  ((t.validity gen.records (.var "x" t)).map (·.routines)).getD []
+  (((t.validity gen.records (.var "x" t)).map (·.routines)).getD [] ++
+    (t.variants gen).flatMap fun rd => rd.ctors.flatMap (·.invariant.flatMap (·.prop.routines))).eraseDups
 
 /-- The types of the values that the code of a routine works with. -/
 private def Core.tys (c : Core) : List Ty :=
@@ -31,7 +46,7 @@ private def Core.tys (c : Core) : List Ty :=
     | .ret _ p | .letIn _ p _ | .cases p .. => [p.ty]
     | .call _ _ (.routine sig) _ _ => [sig.result]
     | .call _ _ (.param _ _ t) _ _ | .join _ t _ _ => [t]
-    | .make _ _ r ts _ _ => [.record r ts]
+    | .make _ _ r _ ts _ _ => [.record r ts]
     | _ => []
 
 /-- The routines that the invariants of the values in a routine call. -/
@@ -52,6 +67,8 @@ partial def trivialProof (gen : Gen) : Ty → String
   -- its fields.
   | .record r args =>
     let rd := gen.record r
+    -- A variant type: each form is valid, whatever it is.
+    if rd.isVariant then s!"(by first | trivial | (rw [{r}.valid'def]; split <;> trivial))" else
     let parts := rd.fields.filterMap fun (_, t) =>
       if !gen.canBeInvalid t then none else some (trivialProof gen (t.inst (rd.types.zip args)))
     match parts with
@@ -63,7 +80,7 @@ partial def trivialProof (gen : Gen) : Ty → String
   | _ => "trivial"
 
 /-- Part `i` of a proof `p` of `n` things joined by `∧`. -/
-private def part (p : String) (i n : Nat) : String :=
+def part (p : String) (i n : Nat) : String :=
   if n ≤ 1 then p else
   s!"({p}){String.join (List.replicate i ".2")}{if i + 1 == n then "" else ".1"}"
 
@@ -85,6 +102,8 @@ partial def validProof (gen : Gen) (known : Array Known) (e : Pure) : String :=
   | .bin .cons a b => s!"(Leafel.valid_cons (P := {lam elem}) {vp a} {vp b})"
   | .bin .append a b => s!"(Leafel.valid_append (P := {lam elem}) {vp a} {vp b})"
   | .ite _ a b => s!"(Leafel.valid_ite (P := {lam e.ty}) {vp a} {vp b})"
+  -- A form without fields, which has no invariant.
+  | .make _ (some _) _ [] => "trivial"
   | _ => "(by assumption)"
 
 end Leafel

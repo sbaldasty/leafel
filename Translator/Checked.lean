@@ -53,12 +53,6 @@ def Ty.element : Ty → Ty
   | .list t => t.element
   | t => t
 
-/-- The forms that a value of this type can take, which a `match` has cases for: each with
-its parts, named as they are when the source doesn't name them, and their types. -/
-def Ty.ctors : Ty → List (String × List (String × Ty))
-  | .list t => [("nil", []), ("cons", [("x", t), ("rest", .list t)])]
-  | _ => []
-
 /-- Type parameters that stand for themselves. -/
 def Ty.rigid (ts : List Ty) : Types := ts.flatMap fun t => t.vars.map fun x => (x, .var x)
 
@@ -67,6 +61,13 @@ def Ty.known (τ : Types) (t : Ty) : Option Ty :=
   if t.vars.all (τ.lookup · |>.isSome) then some (t.inst τ) else none
 
 /-! ## Expressions -/
+
+/-- A case of a checked `match`: the form, its parts with their types, and what the case is. -/
+structure Case (α : Type) where
+  ctor : String
+  vars : List (String × Ty)
+  body : α
+  deriving Inhabited, BEq
 
 /-- Type-checked expressions that can't fail. Contracts are made of these. -/
 inductive Pure where
@@ -84,7 +85,7 @@ inductive Pure where
   | value (a : Pure)
   | quant (all : Bool) (x : String) (over : Ty ⊕ Pure) (body : Pure)
   /-- A `match`, with a case for each form that `xs` can take, in the order of `Ty.ctors`. -/
-  | cases (xs : Pure) (arms : List (Arm Pure))
+  | cases (xs : Pure) (arms : List (Case Pure))
   /-- Some value, where it doesn't matter which: for a case that can't happen. -/
   | default (ty : Ty)
   /-- A routine as a function. Other functions are variables. -/
@@ -98,8 +99,8 @@ inductive Pure where
   /-- For all types: the type parameters of a law. -/
   | forallTypes (names : List String) (body : Pure)
   /-- A new record, with what its type parameters stand for, and its fields in the order
-  they were declared. -/
-  | make (record : String) (types : List Ty) (fields : List Pure)
+  they were declared. For a variant type, `ctor` is its form. -/
+  | make (record : String) (ctor : Option String) (types : List Ty) (fields : List Pure)
   | field (e : Pure) (record name : String) (ty : Ty)
   /-- That a value whose type is a type parameter is valid, whatever that means for the type. -/
   | valid (e : Pure)
@@ -114,7 +115,7 @@ inductive Pure where
 
 /-- The expressions directly inside this one, in order. -/
 def Pure.children : Pure → List Pure
-  | .list _ es | .holds _ es | .make _ _ es | .bridged _ es _ => es
+  | .list _ es | .holds _ es | .make _ _ _ es | .bridged _ es _ => es
   | .bin _ a b => [a, b]
   | .not a | .neg a | .length a | .value a | .forallTypes _ a | .field a .. | .valid a | .lam _ a => [a]
   | .ite c a b => [c, a, b]
@@ -138,7 +139,7 @@ def Pure.mapChildren (f : Pure → Pure) : Pure → Pure
   | .app g t args pos => .app (f g) t (args.map f) pos
   | .holds p args => .holds p (args.map f)
   | .forallTypes xs body => .forallTypes xs (f body)
-  | .make r ts es => .make r ts (es.map f)
+  | .make r c ts es => .make r c ts (es.map f)
   | .field e r n t => .field (f e) r n t
   | .valid e => .valid (f e)
   | .bridged p args t => .bridged p (args.map f) t
@@ -156,7 +157,7 @@ partial def Pure.ty : Pure → Ty
   | bridged _ _ (some t) => t
   | lam xs _ => .fn (xs.map (·.2)) .bool
   | app _ t .. => t
-  | make r ts _ => .record r ts
+  | make r _ ts _ => .record r ts
   | field _ _ _ t => t
   | cases _ arms => match arms with | a :: _ => a.body.ty | [] => .bool
   | string _ => .string
@@ -173,6 +174,7 @@ def Ty.ctorValue (t : Ty) (ctor : String) (parts : List Pure) : Pure :=
   match t, ctor, parts with
   | .list _, "cons", [x, rest] => .bin .cons x rest
   | .list e, _, _ => .list e []
+  | .record r ts, c, parts => .make r (some c) ts parts
   | t, _, _ => .default t
 
 /-- Replace type parameters. The cases are those that hold a type. -/
@@ -186,7 +188,7 @@ partial def Pure.instTypes (τ : Types) : Pure → Pure
   | forallTypes xs body => forallTypes xs (body.instTypes (τ.filter (!xs.contains ·.1)))
   | quant all x over body =>
     quant all x (match over with | .inl t => .inl (t.inst τ) | .inr xs => .inr (xs.instTypes τ)) (body.instTypes τ)
-  | make r ts es => make r (ts.map (·.inst τ)) (es.map (instTypes τ))
+  | make r c ts es => make r c (ts.map (·.inst τ)) (es.map (instTypes τ))
   | field e r f t => field (e.instTypes τ) r f (t.inst τ)
   | bridged p args t => bridged p (args.map (instTypes τ)) (t.map (·.inst τ))
   | lam xs body => lam (xs.map fun (x, t) => (x, t.inst τ)) (body.instTypes τ)
@@ -196,7 +198,7 @@ partial def Pure.mentions (x : String) : Pure → Bool
   | var y _ | routine y _ => x == y
   | quant _ y over body =>
     (match over with | .inl _ => false | .inr xs => xs.mentions x) || (x != y && body.mentions x)
-  | cases xs arms => xs.mentions x || arms.any fun a => !a.vars.contains x && a.body.mentions x
+  | cases xs arms => xs.mentions x || arms.any fun a => !a.vars.any (·.1 == x) && a.body.mentions x
   | lam xs body => !xs.any (·.1 == x) && body.mentions x
   | e => e.children.any (mentions x)
 
@@ -326,11 +328,11 @@ partial def Pure.subst (σ : List (String × Pure)) : Pure → Pure
   | app f t args pos => (f.subst σ).applied t (args.map (subst σ)) pos
   | allows f args => (f.subst σ).allowing (args.map (subst σ))
   | cases xs arms =>
-    let forms := xs.ty.ctors
     cases (xs.subst σ) <| arms.map fun a =>
-      let tys := ((forms.lookup a.ctor).getD []).map (·.2)
-      let ys := a.vars.foldl (init := []) fun ys x => ys ++ [fresh a.vars ys a.body x]
-      { a with vars := ys, body := a.body.subst (((a.vars.zip ys).zip tys).reverse.map (fun ((x, y), t) => (x, var y t)) ++ σ) }
+      let names := a.vars.map (·.1)
+      let ys := a.vars.foldl (init := []) fun ys (x, _) => ys ++ [fresh names ys a.body x]
+      { a with vars := ys.zip (a.vars.map (·.2)),
+               body := a.body.subst (((a.vars.zip ys).reverse.map fun ((x, t), y) => (x, var y t)) ++ σ) }
   | quant all x over body =>
     let elemTy := match over with
       | .inl t => t
@@ -431,6 +433,14 @@ structure CheckedPredicate where
   index : Nat := 0
   deriving Inhabited
 
+/-- A form of a variant type: its constructor, its fields, and its invariant, which is about
+the fields, as variables named after them. -/
+structure CheckedCtor where
+  name : String
+  fields : List (String × Ty)
+  invariant : List Spec
+  deriving Inhabited
+
 structure CheckedRecord where
   name : String
   pos : Pos := ⟨0, 0⟩
@@ -446,7 +456,36 @@ structure CheckedRecord where
   /-- Does it hold a function, in a field or in a record inside it? Then it has no test for
   equality. -/
   holdsFn : Bool := false
+  /-- For a variant type, its forms. It then has no `fields` and no `invariant` of its own. -/
+  ctors : List CheckedCtor := []
+  /-- Is this built in, as `Option` is? Then Lean has it already. -/
+  builtin : Bool := false
   deriving Inhabited
+
+/-- `Option T`, with the forms `None` and `Some`, which every module has. It is Lean's `Option`. -/
+def optionRecord : CheckedRecord :=
+  { name := "Option", types := ["T"], fields := [], invariant := [], after := 0, builtin := true,
+    ctors := [{ name := "None", fields := [], invariant := [] }, { name := "Some", fields := [("value", .var "T")], invariant := [] }] }
+
+/-- The name of the form `c` of the type `r` in Lean. Lean's `Option` has `none` and `some`. -/
+def leanCtor (r c : String) : String := if r == "Option" then s!"Option.{c.decapitalize}" else s!"{r}.{c}"
+
+/-- Is this a variant type, rather than a record? -/
+def CheckedRecord.isVariant (rd : CheckedRecord) : Bool := !rd.ctors.isEmpty
+
+/-- The forms of a type: those of a variant type, or the record itself as its only form. -/
+def CheckedRecord.forms (rd : CheckedRecord) : List CheckedCtor :=
+  if rd.isVariant then rd.ctors else [{ name := rd.name, fields := rd.fields, invariant := rd.invariant }]
+
+/-- The forms that a value of this type can take, which a `match` has cases for: each with
+its parts, named as they are when the source doesn't name them, and their types. -/
+def Ty.ctors (recs : List CheckedRecord) : Ty → List (String × List (String × Ty))
+  | .list t => [("nil", []), ("cons", [("x", t), ("rest", .list t)])]
+  | .record r args => match recs.find? (·.name == r) with
+    | some rd => if rd.isVariant then rd.ctors.map fun c => (c.name, c.fields.map fun (f, t) => (f, t.inst (rd.types.zip args)))
+      else []
+    | none => []
+  | _ => []
 
 /-- The records that hold functions. -/
 def fnRecords (recs : List CheckedRecord) : List String := (recs.filter (·.holdsFn)).map (·.name)
@@ -503,15 +542,16 @@ inductive Core where
   | assert (p : Spec) (k : Core)
   | ite (c : Pure) (a b : Core)
   /-- A `match`, with a case for each form that `xs` can take, in the order of `Ty.ctors`. -/
-  | cases (xs : Pure) (arms : List (Arm Core))
+  | cases (xs : Pure) (arms : List (Case Core))
   /-- The case `ctor` of a value of type `of`, which was left out of the `match` at `pos`
   because it can't happen. `ty` is the type of the `match`. -/
   | omitted (pos : Pos) (of : Ty) (ctor : String) (ty : Ty)
   /-- `let x ← m`, where `m` branches. -/
   | join (x : String) (ty : Ty) (m k : Core)
   /-- `let x := R { ... }`, which has to satisfy the invariant of `R`. `types` are what the
-  type parameters of `R` stand for. -/
-  | make (pos : Pos) (x : String) (record : String) (types : List Ty) (fields : List Pure) (k : Core)
+  type parameters of `R` stand for. For a variant type, `ctor` is the form, as in
+  `let x := Circle 3`, which has to satisfy the invariant of the form. -/
+  | make (pos : Pos) (x : String) (record : String) (ctor : Option String) (types : List Ty) (fields : List Pure) (k : Core)
   deriving Inhabited
 
 structure CheckedRoutine where
@@ -537,7 +577,7 @@ partial def Pure.conjuncts : Pure → List Pure
 /-- What comes after this step: the rest of the body, or one for each branch. -/
 def Core.next : Core → List Core
   | .ret .. | .omitted .. => []
-  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .make _ _ _ _ _ k => [k]
+  | .call _ _ _ _ k | .letIn _ _ k | .assert _ k | .make _ _ _ _ _ _ k => [k]
   | .ite _ a b | .join _ _ a b => [a, b]
   | .cases _ arms => arms.map (·.body)
 
@@ -548,7 +588,7 @@ partial def Core.steps (c : Core) : List Core := c :: c.next.flatMap steps
 /-- The expressions in this step, not counting those in the steps after it. -/
 def Core.pures : Core → List Pure
   | .ret _ p | .letIn _ p _ => [p]
-  | .call _ _ _ args _ | .make _ _ _ _ args _ => args
+  | .call _ _ _ args _ | .make _ _ _ _ _ args _ => args
   | .assert p _ => p.prop :: p.duties.map (·.prop)
   | .ite c .. | .cases c .. => [c]
   | .omitted .. | .join .. => []

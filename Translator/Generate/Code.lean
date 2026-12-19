@@ -26,8 +26,8 @@ private def testLines (gen : Gen) (who kind : String) (s : Spec) (σ : List (Str
   if p.testable (fnRecords gen.records) then #[s!"Leafel.check ({p.prop}) {(s!"{who} {kind} {s.text}").quote}"] else #[]
 
 /-- The case `ctor` of a value of type `t`, as a message names it. -/
-def omittedCase (t : Ty) (ctor : String) : String :=
-  t.pattern ctor (((t.ctors.lookup ctor).getD []).map (·.1))
+def omittedCase (gen : Gen) (t : Ty) (ctor : String) : String :=
+  t.pattern ctor (((t.ctors gen.records |>.lookup ctor).getD []).map (·.1))
 
 /-- A value in the code, where a routine that is a value is wrapped as one. With `typed`, it
 says what its type is if Lean can't tell. -/
@@ -57,14 +57,15 @@ partial def Core.code (gen : Gen) (who : String) (test : Bool := false) : Core �
     #[s!"if {c.prop} then do"] ++ indent (a.code gen who test) ++ #["else do"] ++ indent (b.code gen who test)
   | .cases xs arms =>
     #[s!"match {xs.code 0} with"] ++ arms.toArray.flatMap fun a =>
-      #[s!"| {xs.ty.pattern a.ctor a.vars} => do"] ++ indent (a.body.code gen who test)
-  | .omitted _ t ctor _ => #[s!"Leafel.omitted {s!"{who} has no case for {omittedCase t ctor}".quote}"]
-  | .make _ x r ts args k =>
-    let value := Pure.make r ts args
+      #[s!"| {xs.ty.leanPattern a.ctor (a.vars.map (·.1))} => do"] ++ indent (a.body.code gen who test)
+  | .omitted _ t ctor _ => #[s!"Leafel.omitted {s!"{who} has no case for {omittedCase gen t ctor}".quote}"]
+  | .make _ x r c ts args k =>
+    let value := Pure.make r c ts args
     let tests := if !test then #[] else
       let rd := gen.record r
-      rd.invariant.toArray.flatMap fun c =>
-        testLines gen s!"{who} makes a {r}, which" "requires" (c.instTypes (rd.types.zip ts)) (rd.fields.map (·.1) |>.zip args)
+      let form := (rd.forms.find? fun f => c.all (· == f.name)).getD default
+      form.invariant.toArray.flatMap fun cl =>
+        testLines gen s!"{who} makes a {c.getD r}, which" "requires" (cl.instTypes (rd.types.zip ts)) (form.fields.map (·.1) |>.zip args)
     tests ++ #[s!"let {x} : {(Ty.record r ts).lean} := {value.code 0}"] ++ k.code gen who test
   | .join x t m k =>
     if !test && k.returns x then m.code gen who else
@@ -76,9 +77,23 @@ def CheckedRoutine.code (gen : Gen) (r : CheckedRoutine) : Array String :=
   indent (r.body.code gen sig.name) ++ (if r.recursive then #["partial_fixpoint"] else #[])
 
 def CheckedRecord.code (rd : CheckedRecord) : Array String :=
-  #[s!"structure {applied rd.name (rd.types.map fun x => s!"({x} : Type)")} where"] ++ rd.fields.toArray.map (fun (f, t) => s!"  {f} : {t.lean}") ++
-    -- Functions have no test for equality.
-    #[if rd.holdsFn then "  deriving Nonempty, Repr" else "  deriving Nonempty, DecidableEq, Repr"]
+  -- Functions have no test for equality.
+  let derives := if rd.holdsFn then "  deriving Nonempty, Repr" else "  deriving Nonempty, DecidableEq, Repr"
+  if rd.isVariant then
+    let ty := Ty.record rd.name (rd.types.map .var)
+    let derives := if rd.holdsFn then "  deriving Nonempty" else "  deriving Nonempty, DecidableEq"
+    -- Values print as the source writes them, as in `Just Dot`.
+    let shown (c : CheckedCtor) : String :=
+      if c.fields.isEmpty then s!"    | .{c.name}, _ => {c.name.quote}" else
+      let parts := (s!"Std.Format.text {c.name.quote}" :: c.fields.map fun (f, _) => s!"reprArg {f}")
+      s!"    | .{applied c.name (c.fields.map (·.1))}, prec => Repr.addAppParen (Std.Format.group (Std.Format.nest 2 (Std.Format.joinSep [{", ".intercalate parts}] Std.Format.line))) prec"
+    #[s!"inductive {applied rd.name (rd.types.map fun x => s!"({x} : Type)")} where"] ++
+      rd.ctors.toArray.map (fun c => s!"  | {applied c.name (c.fields.map fun (f, t) => s!"({f} : {t.lean})")}") ++ #[derives, ""] ++
+      #[s!"instance {String.join (rd.types.map fun x => s!"\{{x} : Type} [Repr {x}] ")}: Repr {ty.leanArg} where", "  reprPrec"] ++
+      rd.ctors.toArray.map shown
+  else
+  #[s!"structure {applied rd.name (rd.types.map fun x => s!"({x} : Type)")} where"] ++
+    rd.fields.toArray.map (fun (f, t) => s!"  {f} : {t.lean}") ++ #[derives]
 
 /-- A program that evaluates one expression, and tests the contracts of the calls in it. -/
 def generateEval (gen : Gen) (e : Core) (t : Ty) : String :=

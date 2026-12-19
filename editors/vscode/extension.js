@@ -198,7 +198,7 @@ function showStatusBar() {
   statusBar.show()
 }
 
-/** A line above each routine, and each record that has theorems, that says how far along it is. */
+/** A line above each routine, and each record and type that has theorems, that says how far along it is. */
 const lenses = {
   onDidChangeCodeLenses: lensesChanged.event,
   provideCodeLenses(document) {
@@ -207,7 +207,7 @@ const lenses = {
     const text = document.getText()
     return report.owners(file).flatMap(r => {
       // Look for it, since it may have moved since the last check.
-      const at = text.search(new RegExp(`^[^\\S\\n]*(?:routine|record)\\s+${r.name}\\b`, 'm'))
+      const at = text.search(new RegExp(`^[^\\S\\n]*(?:routine|record|type)\\s+${r.name}\\b`, 'm'))
       if (at < 0) return []
       const range = new vscode.Range(document.positionAt(at), document.positionAt(at))
       const title = report.summary(file, r)

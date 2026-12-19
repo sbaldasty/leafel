@@ -59,11 +59,9 @@ theorem ite {c : Prop} [Decidable c] {a b : Run β}
   · simpa [h] using ha h
   · simpa [h] using hb h
 
-theorem list {xs : List α} {m : List α → Run β} (ha : xs = [] → Returns (m []) Q)
-    (hb : ∀ x rest, xs = x :: rest → Returns (m (x :: rest)) Q) : Returns (m xs) Q := by
-  cases xs with
-  | nil => exact ha rfl
-  | cons x rest => exact hb x rest rfl
+/-- For a `match` on `xs`: each case knows what `xs` is. -/
+theorem split {xs : α} {m : α → Run β} (h : ∀ y, xs = y → Returns (m y) Q) : Returns (m xs) Q :=
+  h xs rfl
 
 theorem letValue {v : α} {k : α → Run β} (h : ∀ x, x = v → Returns (k x) Q) : Returns (k v) Q :=
   h v rfl
@@ -118,11 +116,9 @@ theorem ite {c : Prop} [Decidable c] {m n : Run β} {a b : β} (hm : Yields m a)
   · simpa [h] using hm
   · simpa [h] using hn
 
-theorem list {m : List α → Run β} {v : List α → β} (xs : List α) (hn : Yields (m []) (v []))
-    (hc : ∀ x rest, Yields (m (x :: rest)) (v (x :: rest))) : Yields (m xs) (v xs) :=
-  match xs with
-  | [] => hn
-  | x :: rest => hc x rest
+/-- For a `match` on `xs`, in the code and in the value. -/
+theorem split {m : α → Run β} {v : α → β} (xs : α) (h : ∀ y, Yields (m y) (v y)) : Yields (m xs) (v xs) :=
+  h xs
 
 end Yields
 
@@ -152,6 +148,9 @@ theorem valid_tail {α : Type} {P : α → Prop} {xs rest : List α} {x : α} (h
 /-- What is equal to a valid value is valid. -/
 theorem valid_eq {α : Type} {P : α → Prop} {x v : α} (h : x = v) (hv : P v) : P x := h ▸ hv
 
+/-- What is equal to a valid value is valid, the other way round: for the parts of a value. -/
+theorem valid_of_eq {α : Type} {P : α → Prop} {x v : α} (h : x = v) (hv : P x) : P v := h ▸ hv
+
 /-- A measure that gets smaller with every call can't get smaller forever. -/
 theorem measure_step {m m' k : Nat} (h : m' < m) (hk : m < k + 1) : m' < k := by omega
 
@@ -168,31 +167,46 @@ elab "returns_let" : tactic => liftMetaTactic fun goal => do
     goal.apply (mkAppN (mkConst ``Returns.letValue) #[ty, β, q, v, .lam x ty body .default])
   | _ => throwError "returns_let: unexpected goal{indentExpr target}"
 
+open Lean Meta in
+/-- `fun y => match y with ...`, from a `match` on something else. -/
+def matchOn (app : MatcherApp) : MetaM Expr := do
+  let xs := app.discrs[0]!
+  withLocalDeclD `xs (← inferType xs) fun ys => mkLambdaFVars #[ys] { app with discrs := #[ys] }.toExpr
+
+open Lean Meta in
+/-- The value of a `match`, in a case whose form is known. -/
+def reduceMatch (tactic : String) (e : Expr) : MetaM Expr := do
+  let .reduced e ← reduceMatcher? e.headBeta | throwError "{tactic}: stuck{indentExpr e}"
+  return e.headBeta
+
+open Lean Meta in
+/-- Split `goal`, which is `∀ y, ...`, into one goal for each form `y` can take, where `y` is
+that form, and its parts are reverted: with `eq`, after the hypothesis that follows `y`. -/
+def splitForms (goal : MVarId) (eq : Bool) (reduce : Expr → MetaM Expr) : MetaM (List MVarId) := do
+  let (y, goal) ← goal.intro `y
+  let (h, goal) ← if eq then (fun (h, g) => (some h, g)) <$> goal.intro `h else pure (none, goal)
+  let cases ← goal.cases y
+  cases.toList.mapM fun c => do
+    let g := c.mvarId
+    let g ← g.replaceTargetDefEq (← reduce (← instantiateMVars (← g.getType)))
+    let hs := match h with
+      | some h => match c.subst.get h with | .fvar h => #[h] | _ => #[]
+      | none => #[]
+    return (← g.revert (c.fields.filterMap (·.fvarId?) ++ hs)).2
+
 open Lean Meta Elab Tactic in
-/-- Split the goal `Returns (match xs with | [] => a | x :: rest => b) Q` into
-`xs = [] → Returns a Q` and `∀ x rest, xs = x :: rest → Returns b Q`. -/
+/-- Split the goal `Returns (match xs with ...) Q` into one for each form that `xs` can take,
+as in `xs = [] → Returns a Q` and `∀ x rest, xs = x :: rest → Returns b Q`. -/
 elab "returns_match" : tactic => liftMetaTactic fun goal => do
   let target ← instantiateMVars (← goal.getType)
-  let byList (m : Expr) : MetaM (Expr × Expr × Expr) := do
-    let some app ← matchMatcherApp? m.consumeMData | throwError "returns_match: no `match` in{indentExpr m}"
-    let xs := app.discrs[0]!
-    let_expr List α := ← whnf (← inferType xs) | throwError "returns_match: not a list{indentExpr xs}"
-    let f ← withLocalDeclD `xs (← inferType xs) fun ys =>
-      mkLambdaFVars #[ys] { app with discrs := #[ys] }.toExpr
-    return (α, xs, f)
-  let reduce (branch : Expr) : MetaM Expr := do
-    let .reduced branch ← reduceMatcher? branch.headBeta | throwError "returns_match: stuck{indentExpr branch}"
-    return branch.headBeta
-  match_expr target with
-  | Returns β m q =>
-    let (α, xs, f) ← byList m
-    let goals ← goal.apply (mkAppN (mkConst ``Returns.list) #[α, β, q, xs, f])
-    goals.mapM fun g => do
-      let type ← forallTelescope (← instantiateMVars (← g.getType)) fun vars body => do
-        let_expr Returns _ branch _ := body | throwError "returns_match: unexpected branch{indentExpr body}"
-        mkForallFVars vars (mkApp3 (mkConst ``Returns) β (← reduce branch) q)
-      g.replaceTargetDefEq type
-  | _ => throwError "returns_match: unexpected goal{indentExpr target}"
+  let_expr Returns β m q := target | throwError "returns_match: unexpected goal{indentExpr target}"
+  let some app ← matchMatcherApp? m.consumeMData | throwError "returns_match: no `match` in{indentExpr m}"
+  let xs := app.discrs[0]!
+  let [g] ← goal.apply (mkAppN (mkConst ``Returns.split) #[← inferType xs, β, q, xs, ← matchOn app])
+    | throwError "returns_match: unexpected goals"
+  splitForms g true fun body => do
+    let_expr Returns _ branch _ := body | throwError "returns_match: unexpected branch{indentExpr body}"
+    return mkApp3 (mkConst ``Returns) β (← reduceMatch "returns_match" branch) q
 
 open Lean Meta Elab Tactic in
 /-- Turn the goal `Yields (let x := v; k) b` into `Yields k b`, with `v` in place of `x`. -/
@@ -203,25 +217,18 @@ elab "yields_let" : tactic => liftMetaTactic fun goal => do
   return [← goal.replaceTargetDefEq (mkApp3 (mkConst ``Yields) β (body.instantiate1 v).headBeta b)]
 
 open Lean Meta Elab Tactic in
-/-- Split a goal `Yields m v`, where `m` and `v` match on the same list, into one for `[]`
-and one for `x :: rest`. -/
+/-- Split a goal `Yields m v`, where `m` and `v` match on the same value, into one for each
+form that it can take. -/
 elab "yields_match" : tactic => liftMetaTactic fun goal => do
   let target ← instantiateMVars (← goal.getType)
   let_expr Yields β m v := target | throwError "yields_match: unexpected goal{indentExpr target}"
   let some app ← matchMatcherApp? m.consumeMData | throwError "yields_match: no `match` in{indentExpr m}"
   let some app' ← matchMatcherApp? v.consumeMData | throwError "yields_match: no `match` in{indentExpr v}"
   let xs := app.discrs[0]!
-  let_expr List α := ← whnf (← inferType xs) | throwError "yields_match: not a list{indentExpr xs}"
-  let listTy ← inferType xs
-  let byList (app : MatcherApp) : MetaM Expr := withLocalDeclD `xs listTy fun ys =>
-    mkLambdaFVars #[ys] { app with discrs := #[ys] }.toExpr
-  let goals ← goal.apply (mkAppN (mkConst ``Yields.list) #[α, β, ← byList app, ← byList app', xs])
-  goals.mapM fun g => do
-    let type ← forallTelescope (← instantiateMVars (← g.getType)) fun vars body => do
-      let_expr Yields _ m v := body | throwError "yields_match: unexpected branch{indentExpr body}"
-      let .reduced m ← reduceMatcher? m.headBeta | throwError "yields_match: stuck{indentExpr m}"
-      let .reduced v ← reduceMatcher? v.headBeta | throwError "yields_match: stuck{indentExpr v}"
-      mkForallFVars vars (mkApp3 (mkConst ``Yields) β m.headBeta v.headBeta)
-    g.replaceTargetDefEq type
+  let [g] ← goal.apply (mkAppN (mkConst ``Yields.split) #[← inferType xs, β, ← matchOn app, ← matchOn app', xs])
+    | throwError "yields_match: unexpected goals"
+  splitForms g false fun body => do
+    let_expr Yields _ m v := body | throwError "yields_match: unexpected branch{indentExpr body}"
+    return mkApp3 (mkConst ``Yields) β (← reduceMatch "yields_match" m) (← reduceMatch "yields_match" v)
 
 end Leafel

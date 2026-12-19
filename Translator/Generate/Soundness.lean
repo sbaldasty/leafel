@@ -43,6 +43,24 @@ private def obligeCalls (r : CheckedRoutine) (known : Array Known) (p : Spec) : 
 that show it, and the facts. -/
 private def partsValid (gen : Gen) (known : Array Known) (xs : Pure) (ctor : String)
     (parts : List (String × Ty)) (h : Known) : G (Array String × Array Known) := do
+  -- A form of a variant type: the parts of its validity, each a fact of its own.
+  if let .record r args := xs.ty then
+    let rd := gen.record r
+    let some form := rd.ctors.find? (·.name == ctor) | return (#[], #[])
+    if !gen.canBeInvalid xs.ty then return (#[], #[])
+    let ps := form.validParts gen.records (rd.types.zip args) parts
+    let lemma := applied s!"{r}.valid'{ctor}" (parts.map (·.1))
+    let whole := s!"(Eq.mp ({lemma}) (Leafel.valid_of_eq (P := {validLambda gen xs.ty}) {h.name} {validProof gen known xs}))"
+    let mut steps := #[]
+    let mut facts := #[]
+    for ((p, field), i) in ps.zipIdx do
+      if field.any (·.2) then continue
+      let k ← match field with
+        | some (j, _) => freshValidity (parts[j]!.1) p
+        | none => freshFact ((p.real gen).prop 26)
+      steps := steps.push s!"have {k.name} : {(p.real gen).prop} := {part whole i ps.length}"
+      facts := facts.push k
+    return (steps, facts)
   let .list elem := xs.ty | return (#[], #[])
   let ("cons", [(x, tx), (rest, tr)]) := (ctor, parts) | return (#[], #[])
   let (some vx, some vr) := (tx.validity gen.records (.var x tx), tr.validity gen.records (.var rest tr))
@@ -82,10 +100,9 @@ private partial def walk (gen : Gen) (r : CheckedRoutine) (known : Array Known) 
       bullet (#[s!"intro {h.name}"] ++ (← walk (known.push h) a done)) ++
       bullet (#[s!"intro {h'.name}"] ++ (← walk (known.push h') b done))
   | .cases xs arms =>
-    let forms := xs.ty.ctors
     -- Each case knows the form of `xs`, and what its parts are.
     let arms ← arms.mapM fun a => do
-      let parts := (a.vars.zip ((forms.lookup a.ctor).getD [])).map fun (x, _, t) => (x, t)
+      let parts := a.vars
       let h ← freshFact (Pure.bin .eq xs (xs.ty.ctorValue a.ctor (parts.map fun (x, t) => .var x t))).prop
       return (a, parts, h)
     -- The parts of a valid value are valid.
@@ -93,12 +110,12 @@ private partial def walk (gen : Gen) (r : CheckedRoutine) (known : Array Known) 
       let (steps, valid) ← partsValid gen known xs a.ctor parts h
       return (a, parts, h, steps, valid)
     return #["returns_match"] ++ (← arms.toArray.flatMapM fun (a, parts, h, steps, valid) => do
-      let intro := s!"intro {" ".intercalate (a.vars ++ [h.name])}"
+      let intro := s!"intro {" ".intercalate (a.vars.map (·.1) ++ [h.name])}"
       let vars := parts.toArray.map fun (x, t) => Known.var x t
       return bullet (#[intro] ++ steps ++ (← walk (known ++ vars ++ #[h] ++ valid) a.body done)))
   | .omitted pos t ctor _ =>
     let proof ← oblige r s!"omits.{ctor}" .requires pos
-      s!"`{r.sig.name}` omits the case `{omittedCase t ctor}`, so it must be impossible" pos "the `match`" known "False"
+      s!"`{r.sig.name}` omits the case `{omittedCase gen t ctor}`, so it must be impossible" pos "the `match`" known "False"
     return #[s!"exact {proof}.elim"]
   | .join x t m k =>
     return #[s!"refine Leafel.Returns.{if k.returns x then "last" else "bind"}Join ?_"] ++ (← walk known m fun known _ p => do
@@ -106,23 +123,29 @@ private partial def walk (gen : Gen) (r : CheckedRoutine) (known : Array Known) 
       let (steps, v) ← sameAs known x t h.name p
       return #[s!"intro {x} {h.name}"] ++ steps ++
         (← walk (known ++ #[.var x t, h] ++ v) k done))
-  | .make pos x rec_ ts args k =>
+  | .make pos x rec_ ctor ts args k =>
     let rd := gen.record rec_
-    let σ := (rd.fields.map (·.1)).zip args
+    let form := (rd.forms.find? fun f => ctor.all (· == f.name)).getD default
+    let made := ctor.getD rec_
+    let σ := (form.fields.map (·.1)).zip args
     let mut proofs := []
-    for c in rd.invariant do
-      proofs := proofs ++ [← oblige r s!"makes_{rec_}.{c.name}" .requires pos
-        s!"`{r.sig.name}` makes a `{rec_}`, which requires `{c.text}`" pos s!"the new `{rec_}`" known
+    for c in form.invariant do
+      proofs := proofs ++ [← oblige r s!"makes_{made}.{c.name}" .requires pos
+        s!"`{r.sig.name}` makes a `{made}`, which requires `{c.text}`" pos s!"the new `{made}`" known
         ((c.prop.instTypes (rd.types.zip ts)).subst σ).prop]
     let ty := Ty.record rec_ ts
-    let h ← freshFact (equation x (.make rec_ ts args))
-    let fields := (rd.fields.zip args).filterMap fun ((_, t), a) =>
+    let h ← freshFact (equation x (.make rec_ ctor ts args))
+    let fields := (form.fields.zip args).filterMap fun ((_, t), a) =>
       if gen.canBeInvalid t then some (validProof gen known a) else none
     let (steps, valid) ← match ty.validity gen.records (.var x ty) with
       | some v =>
         let hv ← freshValidity x v
         let parts := fields ++ proofs
         let proof := if let [p] := parts then p else s!"⟨{", ".intercalate parts}⟩"
+        -- What a form of a variant type needs, which its lemma says.
+        let proof := match ctor with
+          | some c => s!"(Eq.mpr ({applied s!"{rec_}.valid'{c}" (args.map fun (a : Pure) => (a.real gen).term 1024)}) {proof})"
+          | none => proof
         pure (#[s!"have {hv.name} : {real v} := Leafel.valid_eq (P := {validLambda gen ty}) {h.name} {proof}"], #[hv])
       | none => pure (#[], #[])
     return #["returns_let", s!"intro {x} {h.name}"] ++ steps ++
