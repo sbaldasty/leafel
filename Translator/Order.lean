@@ -59,7 +59,7 @@ private partial def Expr.uses (bound : List String) : Expr → List Use
   | .letIn _ x v body => v.uses bound ++ body.uses (x :: bound)
   | .assert _ _ _ p body => p.uses bound ++ body.uses bound
   | .cases _ xs arms => xs.uses bound ++ arms.flatMap fun a =>
-    (if ["nil", "cons", "_"].contains a.ctor then [] else [(a.ctor, false)]) ++ a.body.uses (a.vars ++ bound)
+    a.pattern.forms.map (·, false) ++ a.body.uses (a.pattern.names.map (·.2) ++ bound)
   | .quant _ _ x over body =>
     (match over with | .inl t => t.names.map (·, true) | .inr xs => xs.uses bound) ++ body.uses (x :: bound)
   | .make _ r fields => (r, false) :: fields.flatMap (·.2.2.uses bound)

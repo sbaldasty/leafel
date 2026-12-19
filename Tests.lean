@@ -229,7 +229,19 @@ def rejected : List (String × String) := [
   ("type Shape\n  | Circle (r : Int)\n  | Rect (w h : Int)\nroutine f (s : Shape) : Bool ensures a: match s with | Circle _ => ∀ x : Int, x = x | _ => true := true", "accepted"),
   ("type Shape\n  | Circle (r : Int)\n  | Rect (w h : Int)\nroutine f (s : Shape) : Bool ensures a: match s with | Circle r => r | _ => true := true", "4:77: expected type Int, but this has type Bool"),
   ("type Shape\n  | Circle (r : Int)\n  | Rect (w h : Int)\npredicate p (s : Shape) := match s with | Square r => true | _ => true", "4:41: `Shape` has no form `Square`: its forms are `Circle`, `Rect`"),
-  ("routine f (x : Int) : Int ensures a: let y := 1; y = result := x", "1:38: `let` and `assert` can't be used in a contract")]
+  ("routine f (x : Int) : Int ensures a: let y := 1; y = result := x", "1:38: `let` and `assert` can't be used in a contract"),
+  -- Nested patterns.
+  ("routine f (xs : List Int) : Int := match xs with | a :: b :: rest => a + b | [a] => a | [] => 0", "accepted"),
+  ("routine f (xs : List Int) : Int := match xs with | a :: b :: rest => a | x :: [] => x | _ => 0", "accepted"),
+  ("routine f (xs : List Int) : Int := match xs with | x :: _ => 1 | [y] => 2 | [] => 0", "1:64: the case `x :: _` already covers this one"),
+  ("routine f (xs : List Int) : Int := match xs with | [x] => 1 | x :: y :: r => 2 | [] => 0 | x :: r => 3", "1:90: the cases before this one cover it, so it would never be used"),
+  ("routine f (xs : List Int) : Int := match xs with | x :: x :: r => x | _ => 0", "1:57: `x` names two parts of this case"),
+  ("type Shape\n  | Circle (r : Int)\nroutine f (s : Shape) : Int := match s with | Circle [] => 0", "3:54: `[]` is a pattern for a list or a variant type, but this part has type Int"),
+  ("routine f (xs : List Int) : Int := match xs with | (y :: ys) :: r => y | _ => 0", "1:53: `y :: ys` is a pattern for a list or a variant type, but this part has type Int"),
+  ("routine f (xs : List (Option Int)) : Int := match xs with | Some (Some x) :: _ => x | _ => 0", "1:67: `Some x` is a pattern for a list or a variant type, but this part has type Int"),
+  ("routine f (xs : List Int) : Bool ensures a: match xs with | [] => true | [x] => true := true", "1:45: a `match` outside of code needs a case for each form, and `_ :: x :: rest` has none"),
+  ("routine f (xs : List Int) : Int := match xs with | [] => 0 | [x, y => 1", "1:68: expected `]`, found `=>`"),
+  ("routine f (xs : List Int) : Int := match xs with | [] => 0 | x :: rest => match rest with | [] => x | y :: _ => y | [z] => z", "1:115: the case `x :: rest` already covers this one")]
 
 def errorFor (src : String) : String :=
   match parseFile src >>= checkFile "Test" with
@@ -307,7 +319,9 @@ def main : IO UInt32 := do
       ("Matches", "forgetful []", "contract violation: forgetful has no case for []"), ("Matches", "forgetful [\"b\"]", "\"ab\""),
       ("Matches", "match [1] with | [] => 2", "contract violation: the expression has no case for x :: rest"),
       ("Matches", "first []", "contract violation: first requires nonempty: xs ≠ []"),
-      ("Matches", "omissions 1 [2, 3]", "6"), ("Generics", "idents false 5", "false"), ("Generics", "appends true 0", "[true, true, false]"),
+      ("Matches", "omissions 1 [2, 3]", "6"),
+      ("Matches", "pairSum [1, 2, 3]", "5"), ("Matches", "secondOf [1]", "contract violation: secondOf has no case for []"),
+      ("Variants", "firstSome [None, Some 3]", "3"), ("Variants", "isLeafNode (Node Leaf 1 Leaf)", "true"), ("Generics", "idents false 5", "false"), ("Generics", "appends true 0", "[true, true, false]"),
       ("Generics", "flips [1, -1]", "[[true, false]]"), ("Generics", "containsFlag true [false]", "false"), ("Generics", "ident (1 - 2)", "-1"),
       ("Generics", "append [] [\"a\"]", "[\"a\"]"), ("Generics", "constant isPositive 1 2", "true"), ("Generics", "mapAny same [1, 2]", "[1, 2]"), ("Generics", "idents2 false 3", "[false]"),
       ("Generics", "guarded [true]", "1"), ("Matches", "nested [5] [6]", "1"), ("Matches", "inline [] [6]", "0"), ("Matches", "inline [5] []", "1"),
@@ -399,7 +413,7 @@ def main : IO UInt32 := do
   f.expectPart "omitted case" "`forgetful` omits the case `[]`, so it must be impossible\n        Matches.forgetful.omits.nil\n        not automatic: the `match` at" status
   f.expectPart "omitted form" "`width` omits the case `Dot`, so it must be impossible\n        Variants.width.omits.Dot" status
   f.expectPart "form invariant" "unproved: `badCircle` makes a `Circle`, which requires `positive: r > 0`" status
-  f.expectPart "form invariant calls" "38 of 43 routines and 1 of 2 types verified" status
+  f.expectPart "form invariant calls" "40 of 45 routines and 1 of 2 types verified" status
   f.expectPart "form invariant calls" "✗ type Careless (0/1 theorems)" status
   f.expectPart "size measure" "✓ treePerimeter (" status
   f.expectPart "size through a list" "✓ evalAll (" status

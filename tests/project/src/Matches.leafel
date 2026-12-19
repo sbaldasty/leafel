@@ -87,3 +87,36 @@ routine headOfOne (x : Int) : Int
   ensures
     same: result = x
   := headOr [x] 0
+
+-- Nested patterns: a case can take apart the parts of a form too.
+routine pairSum (xs : List Int) : Int
+  ensures
+    empty: xs = [] → result = 0
+  := match xs with
+     | a :: b :: rest => a * b + pairSum rest
+     | [a] => a
+     | [] => 0
+
+-- The cases `[]` and `[x]` can't happen.
+routine second (xs : List Int) : Int
+  requires
+    long: length xs ≥ 2
+  ensures
+    member: result ∈ xs
+  := match xs with
+     | _ :: y :: _ => y
+
+-- ✗ Wrong: `xs` may have one element.
+routine secondOf (xs : List Int) : Int
+  requires
+    nonempty: xs ≠ []
+  := match xs with
+     | _ :: y :: _ => y
+
+-- A nested pattern in a contract.
+routine startsTwice (xs : List Int) : Bool
+  ensures
+    meaning: result = (match xs with | a :: b :: _ => a = b | _ => false)
+  := match xs with
+     | a :: b :: _ => a = b
+     | _ => false

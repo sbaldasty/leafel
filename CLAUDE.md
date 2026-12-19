@@ -41,6 +41,9 @@ routines at the end of a module.
    of its own. A `match` (`Pure.cases`, `Core.cases`) has a `Case` for each form of its value,
    in the order of `Ty.ctors` (for a list, `nil` and `cons`); one the source leaves out is
    `Core.omitted`, and `_` (an `Arm` of the source) is lowered once for each form it covers.
+   A case's `Pattern` can take parts apart too; `compileMatch` (in `Check`) turns the cases
+   into a `match` on one value at a time, a part at a time, binding the names in the
+   patterns in the environment, so the checked program only ever has one-level `match`es.
    `Ty.pattern`, `Ty.leanPattern` and `Ty.ctorValue` write a form as Leafel and Lean
    patterns and as a value. A variant type (`type Shape | Circle (r : Int) ...`) is a
    `CheckedRecord` with `ctors` (`CheckedCtor`, each with its fields and invariant) and no

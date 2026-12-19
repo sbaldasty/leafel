@@ -335,3 +335,17 @@ routine mirrored (t : Tree Int) : Tree Int
     involution: ∀ t : Tree Int, mirror (mirror t) = t
     sameSize {T}: ∀ t : Tree T, size (mirror t) = size t
   := mirror (mirror t)
+
+-- Nested forms, in code and in a contract.
+routine isLeafNode {T} (t : Tree T) : Bool
+  ensures
+    meaning: result = (match t with | Node Leaf _ Leaf => true | _ => false)
+  := match t with
+     | Node Leaf _ Leaf => true
+     | _ => false
+
+routine firstSome (xs : List (Option Int)) : Int
+  := match xs with
+     | Some x :: _ => x
+     | None :: rest => firstSome rest
+     | [] => 0

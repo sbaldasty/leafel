@@ -26,15 +26,56 @@ inductive Ty where
   | bridged (name : String) (args : List Ty)
   deriving Inhabited, BEq, Repr
 
-/-- A case of a `match`: the form a value takes, as in `[]`, `x :: rest` or `Circle r`, names
-for its parts, and what the case is. The forms of a list are `nil` and `cons`, and `_` stands
-for the forms that no other case has. -/
+/-- What a case of a `match` takes apart: a name for the value, or `_`, or one of its forms with
+a pattern for each part, as in `[]`, `b :: a :: rest` or `Bin o (Num a) r`. The forms of a list
+are `nil` and `cons`. -/
+inductive Pattern where
+  | name (pos : Pos) (x : String)
+  | form (pos : Pos) (ctor : String) (parts : List Pattern)
+  deriving Inhabited, BEq
+
+def Pattern.pos : Pattern → Pos
+  | name p _ | form p .. => p
+
+def Pattern.isName : Pattern → Bool
+  | name .. => true
+  | form .. => false
+
+/-- Does `p` match every value that `q` does? -/
+partial def Pattern.covers : Pattern → Pattern → Bool
+  | name .., _ => true
+  | form _ c ps, form _ d qs => c == d && ps.length == qs.length && (ps.zip qs).all fun (p, q) => p.covers q
+  | form .., name .. => false
+
+/-- The names that the pattern gives to parts of the value. -/
+partial def Pattern.names : Pattern → List (Pos × String)
+  | name p x => if x == "_" then [] else [(p, x)]
+  | form _ _ ps => ps.flatMap names
+
+/-- The forms of variant types that the pattern names. -/
+partial def Pattern.forms : Pattern → List String
+  | name .. => []
+  | form _ c ps => (if c == "nil" || c == "cons" then [] else [c]) ++ ps.flatMap forms
+
+/-- A form, as source text, with `parts` as the text of its parts. -/
+def formText (ctor : String) (parts : List String) : String :=
+  let paren (s : String) := if s.contains ' ' then s!"({s})" else s
+  match ctor, parts with
+  | "nil", _ => "[]"
+  | "cons", [x, rest] => s!"{if (x.splitOn " :: ").length > 1 then s!"({x})" else x} :: {rest}"
+  | c, ps => " ".intercalate (c :: ps.map paren)
+
+/-- The pattern as source text. -/
+partial def Pattern.text : Pattern → String
+  | name _ x => x
+  | form _ c ps => formText c (ps.map text)
+
+/-- A case of a `match`: what it takes apart, and what the case is. -/
 structure Arm (α : Type) where
   pos : Pos
-  ctor : String
-  vars : List String
+  pattern : Pattern
   body : α
-  deriving Inhabited, BEq
+  deriving Inhabited
 
 /-- What the case `ctor` of a `match` on a value of type `t` looks like in the source, with
 `vars` as the names of its parts. -/
@@ -382,6 +423,21 @@ private def startsAtom : Tok → Bool
   | .sym s => ["(", "[", "{", "true", "false"].contains s
   | .eof => false
 
+/-- Can the token begin a part of a pattern? -/
+private def startsPart : Tok → Bool
+  | .ident _ | .sym "[" | .sym "(" => true
+  | _ => false
+
+/-- Why the case `q`, after `p`, can't be: `p` covers it. -/
+private def coveredBy (p q : Pattern) : String :=
+  let flat (p : Pattern) := match p with | .form _ _ ps => ps.all (·.isName) | _ => false
+  match p, q with
+  | .form _ c _, .form _ d _ =>
+    if flat p && flat q && c == d then
+      s!"there is already a case for `{match c with | "nil" => "[]" | "cons" => "x :: rest" | c => c}`"
+    else s!"the case `{p.text}` already covers this one"
+  | _, _ => s!"the case `{p.text}` already covers this one"
+
 mutual
 
 /-- An atom, and the fields taken from it, as in `r.low`. -/
@@ -487,8 +543,43 @@ private partial def operand : P Expr := do
     return if args.isEmpty then .ident t.pos f else .call t.pos f args
   | _ => atom
 
+/-- A pattern: parts joined by `::`, as in `b :: a :: rest`. -/
+private partial def pattern (what : String) : P Pattern := do
+  let head ← formPattern what
+  if ← accept "::" then return .form head.pos "cons" [head, ← pattern "a pattern for the rest of the list"]
+  return head
+
+/-- A form with patterns for its parts, as in `Bin o (Num a) r`, or a part. -/
+private partial def formPattern (what : String) : P Pattern := do
+  let t ← peek
+  if let .ident c := t.tok then
+    if c.front.isUpper then
+      advance
+      let mut parts := []
+      while startsPart (← peek).tok do parts := parts ++ [← partPattern "a pattern for a part, or `=>`"]
+      return .form t.pos c parts
+  partPattern what
+
+/-- A name, `_`, a form without parts, a list such as `[]` or `[x, y]`, or a pattern in
+parentheses. -/
+private partial def partPattern (what : String) : P Pattern := do
+  let t ← peek
+  match t.tok with
+  | .ident x => advance; return if x.front.isUpper then .form t.pos x [] else .name t.pos x
+  | .sym "[" =>
+    advance
+    let mut elems := []
+    unless ← accept "]" do
+      elems := [← pattern "a pattern for an element"]
+      while ← accept "," do elems := elems ++ [← pattern "a pattern for an element"]
+      expect "]"
+    return elems.foldr (init := .form t.pos "nil" []) fun e rest => .form e.pos "cons" [e, rest]
+  | .sym "(" => advance; let p ← pattern "a pattern"; expect ")"; return p
+  | _ => failHere what
+
 /-- The cases of a `match`. One that begins a line belongs to the `match` whose cases
-begin in that column, and any other to the innermost `match` that has no such case yet. -/
+begin in that column. Any other belongs to the innermost `match` whose cases don't already
+cover it. -/
 private partial def cases : P (List (Arm Expr)) := do
   let outer := (← read).columns
   let start ← peek
@@ -504,38 +595,14 @@ private partial def cases : P (List (Arm Expr)) := do
       if outer.contains bar.pos.col then break
       unless bar.pos.col == start.pos.col do
         throw ⟨bar.pos, "this case doesn't line up with the others of its `match`"⟩
-    let toks := (← read).toks
     let here ← get
-    let at_ (i : Nat) := toks[here + i]?.map (·.tok)
-    let ctor := match at_ 1, at_ 2 with
-      | some (.sym "["), _ => "nil"
-      | some (.ident "_"), some (.sym "=>") => "_"
-      | some (.ident c), some t => if c.front.isUpper && t != .sym "::" then c else "cons"
-      | _, _ => "cons"
-    if arms.any (·.ctor == ctor) || arms.any (·.ctor == "_") then
-      if !bar.first && !outer.isEmpty then break
-      let shown := match ctor with | "nil" => "[]" | "cons" => "x :: rest" | c => c
-      if arms.any (·.ctor == "_") then throw ⟨bar.pos, s!"the case `_` already covers this one"⟩
-      throw ⟨bar.pos, s!"there is already a case for `{shown}`"⟩
     advance
-    if ← accept "[" then
-      expect "]"; expect "=>"
-      arms := arms ++ [{ pos := bar.pos, ctor, vars := [], body := ← inside expr }]
-    else if ctor == "_" then
-      advance; expect "=>"
-      arms := arms ++ [{ pos := bar.pos, ctor, vars := [], body := ← inside expr }]
-    else if ctor == "cons" then
-      let (_, head) ← ident "`[]`, a form such as `Circle r`, or a name for the first element"
-      expect "::"
-      let (_, tail) ← ident "a name for the rest of the list"
-      expect "=>"
-      arms := arms ++ [{ pos := bar.pos, ctor, vars := [head, tail], body := ← inside expr }]
-    else
-      advance
-      let mut vars := []
-      while (← peek).tok != .sym "=>" do vars := vars ++ [(← ident "a name for a part, or `=>`").2]
-      expect "=>"
-      arms := arms ++ [{ pos := bar.pos, ctor, vars, body := ← inside expr }]
+    let p ← pattern "`[]`, a form such as `Circle r`, or a name for the first element"
+    if let some earlier := arms.find? (·.pattern.covers p) then
+      if !bar.first && !outer.isEmpty then set here; break
+      throw ⟨bar.pos, coveredBy earlier.pattern p⟩
+    expect "=>"
+    arms := arms ++ [{ pos := bar.pos, pattern := p, body := ← inside expr }]
   return arms
 
 /-- Parse operators of at least the given precedence. -/

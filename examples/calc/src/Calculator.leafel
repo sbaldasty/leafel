@@ -67,31 +67,26 @@ routine exec (p : List Instr) (m : Machine) : Option Machine
     append: ∀ p : List Instr, ∀ q : List Instr, ∀ m : Machine, exec (p ++ q) m = (match exec p m with | None => None | Some m2 => exec q m2)
   := match p with
      | [] => Some m
-     | i :: rest =>
-       match i with
-       | Push n => exec rest { m with stack := n :: m.stack }
-       | Load x =>
-         match lookup m.env x with
+     | Push n :: rest => exec rest { m with stack := n :: m.stack }
+     | Load x :: rest =>
+       match lookup m.env x with
+       | None => None
+       | Some v => exec rest { m with stack := v :: m.stack }
+     | Apply o :: rest =>
+       match m.stack with
+       | b :: a :: s =>
+         match operate o a b with
          | None => None
-         | Some v => exec rest { m with stack := v :: m.stack }
-       | Apply o =>
-         match m.stack with
-         | [] => None
-         | b :: s1 =>
-           match s1 with
-           | [] => None
-           | a :: s2 =>
-             match operate o a b with
-             | None => None
-             | Some v => exec rest { m with stack := v :: s2 }
-       | Bind x =>
-         match m.stack with
-         | [] => None
-         | v :: s => exec rest (Machine { env := Binding { name := x, value := v } :: m.env, stack := s })
-       | Unbind =>
-         match m.env with
-         | [] => None
-         | _ :: env => exec rest { m with env := env }
+         | Some v => exec rest { m with stack := v :: s }
+       | _ => None
+     | Bind x :: rest =>
+       match m.stack with
+       | v :: s => exec rest (Machine { env := Binding { name := x, value := v } :: m.env, stack := s })
+       | [] => None
+     | Unbind :: rest =>
+       match m.env with
+       | _ :: env => exec rest { m with env := env }
+       | [] => None
 
 routine compile (e : Expr) : List Instr
   satisfies

@@ -158,17 +158,17 @@ theorem exec.sound
       intro some h'3
       refine Leafel.Returns.ret ?_
       exact ⟨⟩
-    · intro i rest h'2
+    · intro x rest h'2
       returns_match
       · intro n h'4
         returns_let
         intro machine h'9
-        refine Leafel.Returns.last (ih' rest machine (Leafel.measure_step (o'terminates'1 i rest h'2 n h'4 machine h'9) k'lt)) ?_
+        refine Leafel.Returns.last (ih' rest machine (Leafel.measure_step (o'terminates'1 x rest h'2 n h'4 machine h'9) k'lt)) ?_
         intro r _
         refine Leafel.Returns.ret ?_
         exact ⟨⟩
-      · intro x h'5
-        refine Leafel.Returns.bind (c'lookup m.env x) ?_
+      · intro x_2 h'5
+        refine Leafel.Returns.bind (c'lookup m.env x_2) ?_
         intro xs _
         returns_match
         · intro h'10
@@ -177,7 +177,7 @@ theorem exec.sound
         · intro v h'11
           returns_let
           intro machine_2 h'12
-          refine Leafel.Returns.last (ih' rest machine_2 (Leafel.measure_step (o'terminates'2 i rest h'2 x h'5 xs v h'11 machine_2 h'12) k'lt)) ?_
+          refine Leafel.Returns.last (ih' rest machine_2 (Leafel.measure_step (o'terminates'2 x rest h'2 x_2 h'5 xs v h'11 machine_2 h'12) k'lt)) ?_
           intro r_2 _
           refine Leafel.Returns.ret ?_
           exact ⟨⟩
@@ -186,12 +186,12 @@ theorem exec.sound
         · intro h'13
           refine Leafel.Returns.ret ?_
           exact ⟨⟩
-        · intro b s1 h'14
+        · intro b rest_2 h'14
           returns_match
           · intro h'15
             refine Leafel.Returns.ret ?_
             exact ⟨⟩
-          · intro a s2 h'16
+          · intro a s h'16
             refine Leafel.Returns.bind (c'operate o a b) ?_
             intro xs_2 _
             returns_match
@@ -201,21 +201,21 @@ theorem exec.sound
             · intro v_2 h'18
               returns_let
               intro machine_3 h'19
-              refine Leafel.Returns.last (ih' rest machine_3 (Leafel.measure_step (o'terminates'3 i rest h'2 o h'6 b s1 h'14 a s2 h'16 xs_2 v_2 h'18 machine_3 h'19) k'lt)) ?_
+              refine Leafel.Returns.last (ih' rest machine_3 (Leafel.measure_step (o'terminates'3 x rest h'2 o h'6 b rest_2 h'14 a s h'16 xs_2 v_2 h'18 machine_3 h'19) k'lt)) ?_
               intro r_3 _
               refine Leafel.Returns.ret ?_
               exact ⟨⟩
-      · intro x_2 h'7
+      · intro x_3 h'7
         returns_match
         · intro h'20
           refine Leafel.Returns.ret ?_
           exact ⟨⟩
-        · intro v_3 s h'21
+        · intro v_3 s_2 h'21
           returns_let
           intro binding h'22
           returns_let
           intro machine_4 h'23
-          refine Leafel.Returns.last (ih' rest machine_4 (Leafel.measure_step (o'terminates'4 i rest h'2 x_2 h'7 v_3 s h'21 binding h'22 machine_4 h'23) k'lt)) ?_
+          refine Leafel.Returns.last (ih' rest machine_4 (Leafel.measure_step (o'terminates'4 x rest h'2 x_3 h'7 v_3 s_2 h'21 binding h'22 machine_4 h'23) k'lt)) ?_
           intro r_4 _
           refine Leafel.Returns.ret ?_
           exact ⟨⟩
@@ -227,7 +227,7 @@ theorem exec.sound
         · intro _unused env h'25
           returns_let
           intro machine_5 h'26
-          refine Leafel.Returns.last (ih' rest machine_5 (Leafel.measure_step (o'terminates'5 i rest h'2 h'8 _unused env h'25 machine_5 h'26) k'lt)) ?_
+          refine Leafel.Returns.last (ih' rest machine_5 (Leafel.measure_step (o'terminates'5 x rest h'2 h'8 _unused env h'25 machine_5 h'26) k'lt)) ?_
           intro r_5 _
           refine Leafel.Returns.ret ?_
           exact ⟨⟩
@@ -244,18 +244,18 @@ theorem exec.lawful
     fun env x => have h' := Leafel.Yields.value.returns (c'lookup env x); h'
   have e'exec : ∀ p : List Instr, ∀ m : Machine, Calculator.exec p m = pure (Calculator.exec.Value p m) ∧ True :=
     fun p m => have h' := Leafel.Yields.value.returns (c'exec p m); h'
-  have y'exec : ∀ p : List Instr, ∀ m : Machine, Leafel.Yields (Calculator.exec p m) (match p with | [] => (Option.some m : Option Machine) | i :: rest => (match i with | Instr.Push n => Calculator.exec.Value rest (Machine.mk m.env (n :: m.stack)) | Instr.Load x => (match Calculator.lookup.Value m.env x with | Option.none => (Option.none : Option Machine) | Option.some v => Calculator.exec.Value rest (Machine.mk m.env (v :: m.stack)) : Option Machine) | Instr.Apply o => (match m.stack with | [] => (Option.none : Option Machine) | b :: s1 => (match s1 with | [] => (Option.none : Option Machine) | a :: s2 => (match Calculator.operate.Value o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => Calculator.exec.Value rest (Machine.mk m.env (v_2 :: s2)) : Option Machine) : Option Machine) : Option Machine) | Instr.Bind x_2 => (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s => Calculator.exec.Value rest (Machine.mk (Binding.mk x_2 v_3 :: m.env) s) : Option Machine) | Instr.Unbind => (match m.env with | [] => (Option.none : Option Machine) | _unused :: env => Calculator.exec.Value rest (Machine.mk env m.stack) : Option Machine) : Option Machine) : Option Machine) := by
+  have y'exec : ∀ p : List Instr, ∀ m : Machine, Leafel.Yields (Calculator.exec p m) (match p with | [] => (Option.some m : Option Machine) | x :: rest => (match x with | Instr.Push n => Calculator.exec.Value rest (Machine.mk m.env (n :: m.stack)) | Instr.Load x_2 => (match Calculator.lookup.Value m.env x_2 with | Option.none => (Option.none : Option Machine) | Option.some v => Calculator.exec.Value rest (Machine.mk m.env (v :: m.stack)) : Option Machine) | Instr.Apply o => (match m.stack with | [] => (Option.none : Option Machine) | b :: rest_2 => (match rest_2 with | [] => (Option.none : Option Machine) | a :: s => (match Calculator.operate.Value o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => Calculator.exec.Value rest (Machine.mk m.env (v_2 :: s)) : Option Machine) : Option Machine) : Option Machine) | Instr.Bind x_3 => (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s_2 => Calculator.exec.Value rest (Machine.mk (Binding.mk x_3 v_3 :: m.env) s_2) : Option Machine) | Instr.Unbind => (match m.env with | [] => (Option.none : Option Machine) | _unused :: env => Calculator.exec.Value rest (Machine.mk env m.stack) : Option Machine) : Option Machine) : Option Machine) := by
     intro p m
     unfold Calculator.exec
     yields_match
     · yields_let
       exact Leafel.Yields.ret
-    · intro i rest
+    · intro x rest
       yields_match
       · intro n
         yields_let
         exact Leafel.Yields.value
-      · intro x
+      · intro x_2
         refine Leafel.Yields.bind Leafel.Yields.value ?_
         yields_match
         · exact Leafel.Yields.ret
@@ -265,20 +265,20 @@ theorem exec.lawful
       · intro o
         yields_match
         · exact Leafel.Yields.ret
-        · intro b s1
+        · intro b rest_2
           yields_match
           · exact Leafel.Yields.ret
-          · intro a s2
+          · intro a s
             refine Leafel.Yields.bind Leafel.Yields.value ?_
             yields_match
             · exact Leafel.Yields.ret
             · intro v_2
               yields_let
               exact Leafel.Yields.value
-      · intro x_2
+      · intro x_3
         yields_match
         · exact Leafel.Yields.ret
-        · intro v_3 s
+        · intro v_3 s_2
           yields_let
           yields_let
           exact Leafel.Yields.value
@@ -287,9 +287,9 @@ theorem exec.lawful
         · intro _unused env
           yields_let
           exact Leafel.Yields.value
-  have b'exec : ∀ p : List Instr, ∀ m : Machine, Calculator.exec.Value p m = (match p with | [] => (Option.some m : Option Machine) | i :: rest => (match i with | Instr.Push n => Calculator.exec.Value rest (Machine.mk m.env (n :: m.stack)) | Instr.Load x => (match Calculator.lookup.Value m.env x with | Option.none => (Option.none : Option Machine) | Option.some v => Calculator.exec.Value rest (Machine.mk m.env (v :: m.stack)) : Option Machine) | Instr.Apply o => (match m.stack with | [] => (Option.none : Option Machine) | b :: s1 => (match s1 with | [] => (Option.none : Option Machine) | a :: s2 => (match Calculator.operate.Value o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => Calculator.exec.Value rest (Machine.mk m.env (v_2 :: s2)) : Option Machine) : Option Machine) : Option Machine) | Instr.Bind x_2 => (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s => Calculator.exec.Value rest (Machine.mk (Binding.mk x_2 v_3 :: m.env) s) : Option Machine) | Instr.Unbind => (match m.env with | [] => (Option.none : Option Machine) | _unused :: env => Calculator.exec.Value rest (Machine.mk env m.stack) : Option Machine) : Option Machine) : Option Machine) :=
+  have b'exec : ∀ p : List Instr, ∀ m : Machine, Calculator.exec.Value p m = (match p with | [] => (Option.some m : Option Machine) | x :: rest => (match x with | Instr.Push n => Calculator.exec.Value rest (Machine.mk m.env (n :: m.stack)) | Instr.Load x_2 => (match Calculator.lookup.Value m.env x_2 with | Option.none => (Option.none : Option Machine) | Option.some v => Calculator.exec.Value rest (Machine.mk m.env (v :: m.stack)) : Option Machine) | Instr.Apply o => (match m.stack with | [] => (Option.none : Option Machine) | b :: rest_2 => (match rest_2 with | [] => (Option.none : Option Machine) | a :: s => (match Calculator.operate.Value o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => Calculator.exec.Value rest (Machine.mk m.env (v_2 :: s)) : Option Machine) : Option Machine) : Option Machine) | Instr.Bind x_3 => (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s_2 => Calculator.exec.Value rest (Machine.mk (Binding.mk x_3 v_3 :: m.env) s_2) : Option Machine) | Instr.Unbind => (match m.env with | [] => (Option.none : Option Machine) | _unused :: env => Calculator.exec.Value rest (Machine.mk env m.stack) : Option Machine) : Option Machine) : Option Machine) :=
     fun p m => y'exec p m _ (e'exec p m).1
-  exact o'append Calculator.operate.Value Calculator.lookup.Value Calculator.exec.Value (fun m => b'exec ([] : List Instr) m) (fun n rest m => b'exec (Instr.Push n :: rest) m) (fun x rest m => b'exec (Instr.Load x :: rest) m) (fun o rest m => b'exec (Instr.Apply o :: rest) m) (fun x_2 rest m => b'exec (Instr.Bind x_2 :: rest) m) (fun rest m => b'exec (Instr.Unbind :: rest) m)
+  exact o'append Calculator.operate.Value Calculator.lookup.Value Calculator.exec.Value (fun m => b'exec ([] : List Instr) m) (fun n rest m => b'exec (Instr.Push n :: rest) m) (fun x_2 rest m => b'exec (Instr.Load x_2 :: rest) m) (fun o rest m => b'exec (Instr.Apply o :: rest) m) (fun x_3 rest m => b'exec (Instr.Bind x_3 :: rest) m) (fun rest m => b'exec (Instr.Unbind :: rest) m)
 
 theorem compile.sound
     (o'terminates : Calculator.compile.terminates)
@@ -380,18 +380,18 @@ theorem compile.lawful
     fun env e => y'eval env e _ (e'eval env e).1
   have e'exec : ∀ p : List Instr, ∀ m : Machine, Calculator.exec p m = pure (Calculator.exec.Value p m) ∧ True :=
     fun p m => have h' := Leafel.Yields.value.returns (c'exec p m); h'
-  have y'exec : ∀ p : List Instr, ∀ m : Machine, Leafel.Yields (Calculator.exec p m) (match p with | [] => (Option.some m : Option Machine) | i :: rest => (match i with | Instr.Push n => Calculator.exec.Value rest (Machine.mk m.env (n :: m.stack)) | Instr.Load x => (match Calculator.lookup.Value m.env x with | Option.none => (Option.none : Option Machine) | Option.some v => Calculator.exec.Value rest (Machine.mk m.env (v :: m.stack)) : Option Machine) | Instr.Apply o => (match m.stack with | [] => (Option.none : Option Machine) | b :: s1 => (match s1 with | [] => (Option.none : Option Machine) | a :: s2 => (match Calculator.operate.Value o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => Calculator.exec.Value rest (Machine.mk m.env (v_2 :: s2)) : Option Machine) : Option Machine) : Option Machine) | Instr.Bind x_2 => (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s => Calculator.exec.Value rest (Machine.mk (Binding.mk x_2 v_3 :: m.env) s) : Option Machine) | Instr.Unbind => (match m.env with | [] => (Option.none : Option Machine) | _unused :: env => Calculator.exec.Value rest (Machine.mk env m.stack) : Option Machine) : Option Machine) : Option Machine) := by
+  have y'exec : ∀ p : List Instr, ∀ m : Machine, Leafel.Yields (Calculator.exec p m) (match p with | [] => (Option.some m : Option Machine) | x :: rest => (match x with | Instr.Push n => Calculator.exec.Value rest (Machine.mk m.env (n :: m.stack)) | Instr.Load x_2 => (match Calculator.lookup.Value m.env x_2 with | Option.none => (Option.none : Option Machine) | Option.some v => Calculator.exec.Value rest (Machine.mk m.env (v :: m.stack)) : Option Machine) | Instr.Apply o => (match m.stack with | [] => (Option.none : Option Machine) | b :: rest_2 => (match rest_2 with | [] => (Option.none : Option Machine) | a :: s => (match Calculator.operate.Value o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => Calculator.exec.Value rest (Machine.mk m.env (v_2 :: s)) : Option Machine) : Option Machine) : Option Machine) | Instr.Bind x_3 => (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s_2 => Calculator.exec.Value rest (Machine.mk (Binding.mk x_3 v_3 :: m.env) s_2) : Option Machine) | Instr.Unbind => (match m.env with | [] => (Option.none : Option Machine) | _unused :: env => Calculator.exec.Value rest (Machine.mk env m.stack) : Option Machine) : Option Machine) : Option Machine) := by
     intro p m
     unfold Calculator.exec
     yields_match
     · yields_let
       exact Leafel.Yields.ret
-    · intro i rest
+    · intro x rest
       yields_match
       · intro n
         yields_let
         exact Leafel.Yields.value
-      · intro x
+      · intro x_2
         refine Leafel.Yields.bind Leafel.Yields.value ?_
         yields_match
         · exact Leafel.Yields.ret
@@ -401,20 +401,20 @@ theorem compile.lawful
       · intro o
         yields_match
         · exact Leafel.Yields.ret
-        · intro b s1
+        · intro b rest_2
           yields_match
           · exact Leafel.Yields.ret
-          · intro a s2
+          · intro a s
             refine Leafel.Yields.bind Leafel.Yields.value ?_
             yields_match
             · exact Leafel.Yields.ret
             · intro v_2
               yields_let
               exact Leafel.Yields.value
-      · intro x_2
+      · intro x_3
         yields_match
         · exact Leafel.Yields.ret
-        · intro v_3 s
+        · intro v_3 s_2
           yields_let
           yields_let
           exact Leafel.Yields.value
@@ -423,7 +423,7 @@ theorem compile.lawful
         · intro _unused env
           yields_let
           exact Leafel.Yields.value
-  have b'exec : ∀ p : List Instr, ∀ m : Machine, Calculator.exec.Value p m = (match p with | [] => (Option.some m : Option Machine) | i :: rest => (match i with | Instr.Push n => Calculator.exec.Value rest (Machine.mk m.env (n :: m.stack)) | Instr.Load x => (match Calculator.lookup.Value m.env x with | Option.none => (Option.none : Option Machine) | Option.some v => Calculator.exec.Value rest (Machine.mk m.env (v :: m.stack)) : Option Machine) | Instr.Apply o => (match m.stack with | [] => (Option.none : Option Machine) | b :: s1 => (match s1 with | [] => (Option.none : Option Machine) | a :: s2 => (match Calculator.operate.Value o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => Calculator.exec.Value rest (Machine.mk m.env (v_2 :: s2)) : Option Machine) : Option Machine) : Option Machine) | Instr.Bind x_2 => (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s => Calculator.exec.Value rest (Machine.mk (Binding.mk x_2 v_3 :: m.env) s) : Option Machine) | Instr.Unbind => (match m.env with | [] => (Option.none : Option Machine) | _unused :: env => Calculator.exec.Value rest (Machine.mk env m.stack) : Option Machine) : Option Machine) : Option Machine) :=
+  have b'exec : ∀ p : List Instr, ∀ m : Machine, Calculator.exec.Value p m = (match p with | [] => (Option.some m : Option Machine) | x :: rest => (match x with | Instr.Push n => Calculator.exec.Value rest (Machine.mk m.env (n :: m.stack)) | Instr.Load x_2 => (match Calculator.lookup.Value m.env x_2 with | Option.none => (Option.none : Option Machine) | Option.some v => Calculator.exec.Value rest (Machine.mk m.env (v :: m.stack)) : Option Machine) | Instr.Apply o => (match m.stack with | [] => (Option.none : Option Machine) | b :: rest_2 => (match rest_2 with | [] => (Option.none : Option Machine) | a :: s => (match Calculator.operate.Value o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => Calculator.exec.Value rest (Machine.mk m.env (v_2 :: s)) : Option Machine) : Option Machine) : Option Machine) | Instr.Bind x_3 => (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s_2 => Calculator.exec.Value rest (Machine.mk (Binding.mk x_3 v_3 :: m.env) s_2) : Option Machine) | Instr.Unbind => (match m.env with | [] => (Option.none : Option Machine) | _unused :: env => Calculator.exec.Value rest (Machine.mk env m.stack) : Option Machine) : Option Machine) : Option Machine) :=
     fun p m => y'exec p m _ (e'exec p m).1
   have l'exec'1'1 := l'exec
   have e'compile : ∀ e : Expr, Calculator.compile e = pure (Calculator.compile.Value e) ∧ True :=
@@ -450,7 +450,7 @@ theorem compile.lawful
       exact Leafel.Yields.ret
   have b'compile : ∀ e : Expr, Calculator.compile.Value e = (match e with | Expr.Num n => ([Instr.Push n] : List Instr) | Expr.Var x => ([Instr.Load x] : List Instr) | Expr.Bin o l r => Calculator.compile.Value l ++ (Calculator.compile.Value r ++ ([Instr.Apply o] : List Instr)) | Expr.Let x_2 bound body => Calculator.compile.Value bound ++ (([Instr.Bind x_2] : List Instr) ++ (Calculator.compile.Value body ++ ([Instr.Unbind] : List Instr))) : List Instr) :=
     fun e => y'compile e _ (e'compile e).1
-  exact o'correct Calculator.operate.Value Calculator.lookup.Value Calculator.eval.Value (fun env n => b'eval env (Expr.Num n)) (fun env x => b'eval env (Expr.Var x)) (fun env o l r_2 => b'eval env (Expr.Bin o l r_2)) (fun env x_2 bound body => b'eval env (Expr.Let x_2 bound body)) Calculator.exec.Value (fun m => b'exec ([] : List Instr) m) (fun n rest m => b'exec (Instr.Push n :: rest) m) (fun x rest m => b'exec (Instr.Load x :: rest) m) (fun o rest m => b'exec (Instr.Apply o :: rest) m) (fun x_2 rest m => b'exec (Instr.Bind x_2 :: rest) m) (fun rest m => b'exec (Instr.Unbind :: rest) m) l'exec'1'1 Calculator.compile.Value (fun n => b'compile (Expr.Num n)) (fun x => b'compile (Expr.Var x)) (fun o l r => b'compile (Expr.Bin o l r)) (fun x_2 bound body => b'compile (Expr.Let x_2 bound body))
+  exact o'correct Calculator.operate.Value Calculator.lookup.Value Calculator.eval.Value (fun env n => b'eval env (Expr.Num n)) (fun env x => b'eval env (Expr.Var x)) (fun env o l r_2 => b'eval env (Expr.Bin o l r_2)) (fun env x_2 bound body => b'eval env (Expr.Let x_2 bound body)) Calculator.exec.Value (fun m => b'exec ([] : List Instr) m) (fun n rest m => b'exec (Instr.Push n :: rest) m) (fun x_2 rest m => b'exec (Instr.Load x_2 :: rest) m) (fun o rest m => b'exec (Instr.Apply o :: rest) m) (fun x_3 rest m => b'exec (Instr.Bind x_3 :: rest) m) (fun rest m => b'exec (Instr.Unbind :: rest) m) l'exec'1'1 Calculator.compile.Value (fun n => b'compile (Expr.Num n)) (fun x => b'compile (Expr.Var x)) (fun o l r => b'compile (Expr.Bin o l r)) (fun x_2 bound body => b'compile (Expr.Let x_2 bound body))
 
 theorem fold.sound
     (o'terminates : Calculator.fold.terminates)
@@ -713,18 +713,18 @@ theorem build.lawful
     fun env e => y'eval env e _ (e'eval env e).1
   have e'exec : ∀ p : List Instr, ∀ m : Machine, Calculator.exec p m = pure (Calculator.exec.Value p m) ∧ True :=
     fun p m => have h' := Leafel.Yields.value.returns (c'exec p m); h'
-  have y'exec : ∀ p : List Instr, ∀ m : Machine, Leafel.Yields (Calculator.exec p m) (match p with | [] => (Option.some m : Option Machine) | i :: rest => (match i with | Instr.Push n => Calculator.exec.Value rest (Machine.mk m.env (n :: m.stack)) | Instr.Load x => (match Calculator.lookup.Value m.env x with | Option.none => (Option.none : Option Machine) | Option.some v => Calculator.exec.Value rest (Machine.mk m.env (v :: m.stack)) : Option Machine) | Instr.Apply o => (match m.stack with | [] => (Option.none : Option Machine) | b :: s1 => (match s1 with | [] => (Option.none : Option Machine) | a :: s2 => (match Calculator.operate.Value o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => Calculator.exec.Value rest (Machine.mk m.env (v_2 :: s2)) : Option Machine) : Option Machine) : Option Machine) | Instr.Bind x_2 => (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s => Calculator.exec.Value rest (Machine.mk (Binding.mk x_2 v_3 :: m.env) s) : Option Machine) | Instr.Unbind => (match m.env with | [] => (Option.none : Option Machine) | _unused :: env => Calculator.exec.Value rest (Machine.mk env m.stack) : Option Machine) : Option Machine) : Option Machine) := by
+  have y'exec : ∀ p : List Instr, ∀ m : Machine, Leafel.Yields (Calculator.exec p m) (match p with | [] => (Option.some m : Option Machine) | x :: rest => (match x with | Instr.Push n => Calculator.exec.Value rest (Machine.mk m.env (n :: m.stack)) | Instr.Load x_2 => (match Calculator.lookup.Value m.env x_2 with | Option.none => (Option.none : Option Machine) | Option.some v => Calculator.exec.Value rest (Machine.mk m.env (v :: m.stack)) : Option Machine) | Instr.Apply o => (match m.stack with | [] => (Option.none : Option Machine) | b :: rest_2 => (match rest_2 with | [] => (Option.none : Option Machine) | a :: s => (match Calculator.operate.Value o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => Calculator.exec.Value rest (Machine.mk m.env (v_2 :: s)) : Option Machine) : Option Machine) : Option Machine) | Instr.Bind x_3 => (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s_2 => Calculator.exec.Value rest (Machine.mk (Binding.mk x_3 v_3 :: m.env) s_2) : Option Machine) | Instr.Unbind => (match m.env with | [] => (Option.none : Option Machine) | _unused :: env => Calculator.exec.Value rest (Machine.mk env m.stack) : Option Machine) : Option Machine) : Option Machine) := by
     intro p m
     unfold Calculator.exec
     yields_match
     · yields_let
       exact Leafel.Yields.ret
-    · intro i rest
+    · intro x rest
       yields_match
       · intro n
         yields_let
         exact Leafel.Yields.value
-      · intro x
+      · intro x_2
         refine Leafel.Yields.bind Leafel.Yields.value ?_
         yields_match
         · exact Leafel.Yields.ret
@@ -734,20 +734,20 @@ theorem build.lawful
       · intro o
         yields_match
         · exact Leafel.Yields.ret
-        · intro b s1
+        · intro b rest_2
           yields_match
           · exact Leafel.Yields.ret
-          · intro a s2
+          · intro a s
             refine Leafel.Yields.bind Leafel.Yields.value ?_
             yields_match
             · exact Leafel.Yields.ret
             · intro v_2
               yields_let
               exact Leafel.Yields.value
-      · intro x_2
+      · intro x_3
         yields_match
         · exact Leafel.Yields.ret
-        · intro v_3 s
+        · intro v_3 s_2
           yields_let
           yields_let
           exact Leafel.Yields.value
@@ -756,7 +756,7 @@ theorem build.lawful
         · intro _unused env
           yields_let
           exact Leafel.Yields.value
-  have b'exec : ∀ p : List Instr, ∀ m : Machine, Calculator.exec.Value p m = (match p with | [] => (Option.some m : Option Machine) | i :: rest => (match i with | Instr.Push n => Calculator.exec.Value rest (Machine.mk m.env (n :: m.stack)) | Instr.Load x => (match Calculator.lookup.Value m.env x with | Option.none => (Option.none : Option Machine) | Option.some v => Calculator.exec.Value rest (Machine.mk m.env (v :: m.stack)) : Option Machine) | Instr.Apply o => (match m.stack with | [] => (Option.none : Option Machine) | b :: s1 => (match s1 with | [] => (Option.none : Option Machine) | a :: s2 => (match Calculator.operate.Value o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => Calculator.exec.Value rest (Machine.mk m.env (v_2 :: s2)) : Option Machine) : Option Machine) : Option Machine) | Instr.Bind x_2 => (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s => Calculator.exec.Value rest (Machine.mk (Binding.mk x_2 v_3 :: m.env) s) : Option Machine) | Instr.Unbind => (match m.env with | [] => (Option.none : Option Machine) | _unused :: env => Calculator.exec.Value rest (Machine.mk env m.stack) : Option Machine) : Option Machine) : Option Machine) :=
+  have b'exec : ∀ p : List Instr, ∀ m : Machine, Calculator.exec.Value p m = (match p with | [] => (Option.some m : Option Machine) | x :: rest => (match x with | Instr.Push n => Calculator.exec.Value rest (Machine.mk m.env (n :: m.stack)) | Instr.Load x_2 => (match Calculator.lookup.Value m.env x_2 with | Option.none => (Option.none : Option Machine) | Option.some v => Calculator.exec.Value rest (Machine.mk m.env (v :: m.stack)) : Option Machine) | Instr.Apply o => (match m.stack with | [] => (Option.none : Option Machine) | b :: rest_2 => (match rest_2 with | [] => (Option.none : Option Machine) | a :: s => (match Calculator.operate.Value o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => Calculator.exec.Value rest (Machine.mk m.env (v_2 :: s)) : Option Machine) : Option Machine) : Option Machine) | Instr.Bind x_3 => (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s_2 => Calculator.exec.Value rest (Machine.mk (Binding.mk x_3 v_3 :: m.env) s_2) : Option Machine) | Instr.Unbind => (match m.env with | [] => (Option.none : Option Machine) | _unused :: env => Calculator.exec.Value rest (Machine.mk env m.stack) : Option Machine) : Option Machine) : Option Machine) :=
     fun p m => y'exec p m _ (e'exec p m).1
   have l'exec'1'1 := l'exec
   have e'compile : ∀ e : Expr, Calculator.compile e = pure (Calculator.compile.Value e) ∧ True :=
@@ -774,6 +774,6 @@ theorem build.lawful
     exact Leafel.Yields.value
   have b'build : ∀ e : Expr, Calculator.build.Value e = Calculator.compile.Value (Calculator.fold.Value e) :=
     fun e => y'build e _ (e'build e).1
-  exact o'correct Calculator.operate.Value Calculator.lookup.Value Calculator.eval.Value (fun env n => b'eval env (Expr.Num n)) (fun env x => b'eval env (Expr.Var x)) (fun env o l r_2 => b'eval env (Expr.Bin o l r_2)) (fun env x_2 bound body => b'eval env (Expr.Let x_2 bound body)) Calculator.exec.Value (fun m => b'exec ([] : List Instr) m) (fun n rest m => b'exec (Instr.Push n :: rest) m) (fun x rest m => b'exec (Instr.Load x :: rest) m) (fun o rest m => b'exec (Instr.Apply o :: rest) m) (fun x_2 rest m => b'exec (Instr.Bind x_2 :: rest) m) (fun rest m => b'exec (Instr.Unbind :: rest) m) l'exec'1'1 Calculator.compile.Value l'compile'1'1 Calculator.fold.Value l'fold'1'1 Calculator.build.Value b'build
+  exact o'correct Calculator.operate.Value Calculator.lookup.Value Calculator.eval.Value (fun env n => b'eval env (Expr.Num n)) (fun env x => b'eval env (Expr.Var x)) (fun env o l r_2 => b'eval env (Expr.Bin o l r_2)) (fun env x_2 bound body => b'eval env (Expr.Let x_2 bound body)) Calculator.exec.Value (fun m => b'exec ([] : List Instr) m) (fun n rest m => b'exec (Instr.Push n :: rest) m) (fun x_2 rest m => b'exec (Instr.Load x_2 :: rest) m) (fun o rest m => b'exec (Instr.Apply o :: rest) m) (fun x_3 rest m => b'exec (Instr.Bind x_3 :: rest) m) (fun rest m => b'exec (Instr.Unbind :: rest) m) l'exec'1'1 Calculator.compile.Value l'compile'1'1 Calculator.fold.Value l'fold'1'1 Calculator.build.Value b'build
 
 end Calculator

@@ -132,8 +132,15 @@ proved this way. By hand, `leafel_split` names the variables as the theorem does
 - Expressions: `if`, `let x := e`, `match xs with | [] => a | x :: rest => b`,
   `assert name: p`, and calls such as `gcd a (b - 1)`. A call's arguments stay on its line.
 - A `match` can omit a case that is impossible, which then has to be proved. Cases on
-  separate lines must line up. On one line, a case belongs to the innermost `match` that
-  doesn't have it yet. A last case `_ => e` is the case of every form that has none of its own.
+  separate lines must line up. On one line, a case belongs to the innermost `match` whose
+  cases don't already cover it. A last case `_ => e` is the case of every form that has none
+  of its own.
+- A case can take apart the parts of a form too, as in `| b :: a :: rest => ...`,
+  `| Bin o (Num a) r => ...`, `| Some x :: _ => ...` or `| [x] => ...`. The first case that
+  fits is the one, so `| [x] => a | _ => b` is `a` for a list of one. A case that the cases
+  before it cover is an error. The theorems see a `match` for each part that a case takes
+  apart, so the case `[]` that `| _ :: y :: _ => y` leaves out of the list after the first
+  element is omitted, and has to be proved impossible, like any other.
 - Contracts, laws and predicates can use `match` too, as in
   `ensures a: match result with | None => true | Some x => x > 0`, with a case for every form.
   A call in a case may rely on which form the value has there,

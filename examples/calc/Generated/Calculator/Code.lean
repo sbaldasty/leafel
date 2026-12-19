@@ -176,13 +176,13 @@ def exec (p : List Instr) (m : Machine) : Leafel.Run (Option Machine) := do
   | [] => do
     let some : Option Machine := (Option.some m : Option Machine)
     pure some
-  | i :: rest => do
-    match i with
+  | x :: rest => do
+    match x with
     | Instr.Push n => do
       let machine : Machine := Machine.mk m.env (n :: m.stack)
       exec rest machine
-    | Instr.Load x => do
-      let xs ← lookup m.env x
+    | Instr.Load x_2 => do
+      let xs ← lookup m.env x_2
       match xs with
       | Option.none => do
         pure (Option.none : Option Machine)
@@ -193,25 +193,25 @@ def exec (p : List Instr) (m : Machine) : Leafel.Run (Option Machine) := do
       match m.stack with
       | [] => do
         pure (Option.none : Option Machine)
-      | b :: s1 => do
-        match s1 with
+      | b :: rest_2 => do
+        match rest_2 with
         | [] => do
           pure (Option.none : Option Machine)
-        | a :: s2 => do
+        | a :: s => do
           let xs_2 ← operate o a b
           match xs_2 with
           | Option.none => do
             pure (Option.none : Option Machine)
           | Option.some v_2 => do
-            let machine_3 : Machine := Machine.mk m.env (v_2 :: s2)
+            let machine_3 : Machine := Machine.mk m.env (v_2 :: s)
             exec rest machine_3
-    | Instr.Bind x_2 => do
+    | Instr.Bind x_3 => do
       match m.stack with
       | [] => do
         pure (Option.none : Option Machine)
-      | v_3 :: s => do
-        let binding : Binding := Binding.mk x_2 v_3
-        let machine_4 : Machine := Machine.mk (binding :: m.env) s
+      | v_3 :: s_2 => do
+        let binding : Binding := Binding.mk x_3 v_3
+        let machine_4 : Machine := Machine.mk (binding :: m.env) s_2
         exec rest machine_4
     | Instr.Unbind => do
       match m.env with

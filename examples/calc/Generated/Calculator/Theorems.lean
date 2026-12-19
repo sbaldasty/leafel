@@ -151,59 +151,59 @@ def exec.terminates : Prop :=
   ∃ measure : List Instr → Machine → Nat,
   ∀ p : List Instr,
   ∀ m : Machine,
-  (∀ i : Instr,
+  (∀ x : Instr,
     ∀ rest : List Instr,
-    p = i :: rest →
+    p = x :: rest →
     ∀ n : Int,
-    i = Instr.Push n →
+    x = Instr.Push n →
     ∀ machine : Machine,
     machine = Machine.mk m.env (n :: m.stack) →
     measure rest machine < measure p m) ∧
-  (∀ i : Instr,
+  (∀ x : Instr,
     ∀ rest : List Instr,
-    p = i :: rest →
-    ∀ x : String,
-    i = Instr.Load x →
+    p = x :: rest →
+    ∀ x_2 : String,
+    x = Instr.Load x_2 →
     ∀ xs : Option Int,
     ∀ v : Int,
     xs = (Option.some v : Option Int) →
     ∀ machine_2 : Machine,
     machine_2 = Machine.mk m.env (v :: m.stack) →
     measure rest machine_2 < measure p m) ∧
-  (∀ i : Instr,
+  (∀ x : Instr,
     ∀ rest : List Instr,
-    p = i :: rest →
+    p = x :: rest →
     ∀ o : Op,
-    i = Instr.Apply o →
+    x = Instr.Apply o →
     ∀ b : Int,
-    ∀ s1 : List Int,
-    m.stack = b :: s1 →
+    ∀ rest_2 : List Int,
+    m.stack = b :: rest_2 →
     ∀ a : Int,
-    ∀ s2 : List Int,
-    s1 = a :: s2 →
+    ∀ s : List Int,
+    rest_2 = a :: s →
     ∀ xs_2 : Option Int,
     ∀ v_2 : Int,
     xs_2 = (Option.some v_2 : Option Int) →
     ∀ machine_3 : Machine,
-    machine_3 = Machine.mk m.env (v_2 :: s2) →
+    machine_3 = Machine.mk m.env (v_2 :: s) →
     measure rest machine_3 < measure p m) ∧
-  (∀ i : Instr,
+  (∀ x : Instr,
     ∀ rest : List Instr,
-    p = i :: rest →
-    ∀ x_2 : String,
-    i = Instr.Bind x_2 →
+    p = x :: rest →
+    ∀ x_3 : String,
+    x = Instr.Bind x_3 →
     ∀ v_3 : Int,
-    ∀ s : List Int,
-    m.stack = v_3 :: s →
+    ∀ s_2 : List Int,
+    m.stack = v_3 :: s_2 →
     ∀ binding : Binding,
-    binding = Binding.mk x_2 v_3 →
+    binding = Binding.mk x_3 v_3 →
     ∀ machine_4 : Machine,
-    machine_4 = Machine.mk (binding :: m.env) s →
+    machine_4 = Machine.mk (binding :: m.env) s_2 →
     measure rest machine_4 < measure p m) ∧
-  (∀ i : Instr,
+  (∀ x : Instr,
     ∀ rest : List Instr,
-    p = i :: rest →
-    i = Instr.Unbind →
+    p = x :: rest →
+    x = Instr.Unbind →
     ∀ _unused : Binding,
     ∀ env : List Binding,
     m.env = _unused :: env →
@@ -222,9 +222,9 @@ def exec.append : Prop :=
   ∀ exec : List Instr → Machine → Option Machine,
   (∀ m : Machine, exec ([] : List Instr) m = (Option.some m : Option Machine)) →
   (∀ n : Int, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Push n :: rest) m = exec rest (Machine.mk m.env (n :: m.stack))) →
-  (∀ x : String, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Load x :: rest) m = (match lookup m.env x with | Option.none => (Option.none : Option Machine) | Option.some v => exec rest (Machine.mk m.env (v :: m.stack)) : Option Machine)) →
-  (∀ o : Op, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Apply o :: rest) m = (match m.stack with | [] => (Option.none : Option Machine) | b :: s1 => (match s1 with | [] => (Option.none : Option Machine) | a :: s2 => (match operate o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => exec rest (Machine.mk m.env (v_2 :: s2)) : Option Machine) : Option Machine) : Option Machine)) →
-  (∀ x_2 : String, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Bind x_2 :: rest) m = (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s => exec rest (Machine.mk (Binding.mk x_2 v_3 :: m.env) s) : Option Machine)) →
+  (∀ x_2 : String, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Load x_2 :: rest) m = (match lookup m.env x_2 with | Option.none => (Option.none : Option Machine) | Option.some v => exec rest (Machine.mk m.env (v :: m.stack)) : Option Machine)) →
+  (∀ o : Op, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Apply o :: rest) m = (match m.stack with | [] => (Option.none : Option Machine) | b :: rest_2 => (match rest_2 with | [] => (Option.none : Option Machine) | a :: s => (match operate o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => exec rest (Machine.mk m.env (v_2 :: s)) : Option Machine) : Option Machine) : Option Machine)) →
+  (∀ x_3 : String, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Bind x_3 :: rest) m = (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s_2 => exec rest (Machine.mk (Binding.mk x_3 v_3 :: m.env) s_2) : Option Machine)) →
   (∀ rest : List Instr, ∀ m : Machine, exec (Instr.Unbind :: rest) m = (match m.env with | [] => (Option.none : Option Machine) | _unused :: env => exec rest (Machine.mk env m.stack) : Option Machine)) →
   ∀ p : List Instr, ∀ q : List Instr, ∀ m : Machine, exec (p ++ q) m = (Option.cases' (exec p m) ((Option.none : Option Machine)) (fun m2 => exec q m2) : Option Machine)
 
@@ -278,9 +278,9 @@ def compile.correct : Prop :=
   ∀ exec : List Instr → Machine → Option Machine,
   (∀ m : Machine, exec ([] : List Instr) m = (Option.some m : Option Machine)) →
   (∀ n : Int, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Push n :: rest) m = exec rest (Machine.mk m.env (n :: m.stack))) →
-  (∀ x : String, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Load x :: rest) m = (match lookup m.env x with | Option.none => (Option.none : Option Machine) | Option.some v => exec rest (Machine.mk m.env (v :: m.stack)) : Option Machine)) →
-  (∀ o : Op, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Apply o :: rest) m = (match m.stack with | [] => (Option.none : Option Machine) | b :: s1 => (match s1 with | [] => (Option.none : Option Machine) | a :: s2 => (match operate o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => exec rest (Machine.mk m.env (v_2 :: s2)) : Option Machine) : Option Machine) : Option Machine)) →
-  (∀ x_2 : String, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Bind x_2 :: rest) m = (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s => exec rest (Machine.mk (Binding.mk x_2 v_3 :: m.env) s) : Option Machine)) →
+  (∀ x_2 : String, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Load x_2 :: rest) m = (match lookup m.env x_2 with | Option.none => (Option.none : Option Machine) | Option.some v => exec rest (Machine.mk m.env (v :: m.stack)) : Option Machine)) →
+  (∀ o : Op, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Apply o :: rest) m = (match m.stack with | [] => (Option.none : Option Machine) | b :: rest_2 => (match rest_2 with | [] => (Option.none : Option Machine) | a :: s => (match operate o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => exec rest (Machine.mk m.env (v_2 :: s)) : Option Machine) : Option Machine) : Option Machine)) →
+  (∀ x_3 : String, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Bind x_3 :: rest) m = (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s_2 => exec rest (Machine.mk (Binding.mk x_3 v_3 :: m.env) s_2) : Option Machine)) →
   (∀ rest : List Instr, ∀ m : Machine, exec (Instr.Unbind :: rest) m = (match m.env with | [] => (Option.none : Option Machine) | _unused :: env => exec rest (Machine.mk env m.stack) : Option Machine)) →
   (∀ p : List Instr, ∀ q : List Instr, ∀ m : Machine, exec (p ++ q) m = (Option.cases' (exec p m) ((Option.none : Option Machine)) (fun m2 => exec q m2) : Option Machine)) →
   ∀ compile : Expr → List Instr,
@@ -367,9 +367,9 @@ def build.correct : Prop :=
   ∀ exec : List Instr → Machine → Option Machine,
   (∀ m : Machine, exec ([] : List Instr) m = (Option.some m : Option Machine)) →
   (∀ n : Int, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Push n :: rest) m = exec rest (Machine.mk m.env (n :: m.stack))) →
-  (∀ x : String, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Load x :: rest) m = (match lookup m.env x with | Option.none => (Option.none : Option Machine) | Option.some v => exec rest (Machine.mk m.env (v :: m.stack)) : Option Machine)) →
-  (∀ o : Op, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Apply o :: rest) m = (match m.stack with | [] => (Option.none : Option Machine) | b :: s1 => (match s1 with | [] => (Option.none : Option Machine) | a :: s2 => (match operate o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => exec rest (Machine.mk m.env (v_2 :: s2)) : Option Machine) : Option Machine) : Option Machine)) →
-  (∀ x_2 : String, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Bind x_2 :: rest) m = (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s => exec rest (Machine.mk (Binding.mk x_2 v_3 :: m.env) s) : Option Machine)) →
+  (∀ x_2 : String, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Load x_2 :: rest) m = (match lookup m.env x_2 with | Option.none => (Option.none : Option Machine) | Option.some v => exec rest (Machine.mk m.env (v :: m.stack)) : Option Machine)) →
+  (∀ o : Op, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Apply o :: rest) m = (match m.stack with | [] => (Option.none : Option Machine) | b :: rest_2 => (match rest_2 with | [] => (Option.none : Option Machine) | a :: s => (match operate o a b with | Option.none => (Option.none : Option Machine) | Option.some v_2 => exec rest (Machine.mk m.env (v_2 :: s)) : Option Machine) : Option Machine) : Option Machine)) →
+  (∀ x_3 : String, ∀ rest : List Instr, ∀ m : Machine, exec (Instr.Bind x_3 :: rest) m = (match m.stack with | [] => (Option.none : Option Machine) | v_3 :: s_2 => exec rest (Machine.mk (Binding.mk x_3 v_3 :: m.env) s_2) : Option Machine)) →
   (∀ rest : List Instr, ∀ m : Machine, exec (Instr.Unbind :: rest) m = (match m.env with | [] => (Option.none : Option Machine) | _unused :: env => exec rest (Machine.mk env m.stack) : Option Machine)) →
   (∀ p : List Instr, ∀ q : List Instr, ∀ m : Machine, exec (p ++ q) m = (Option.cases' (exec p m) ((Option.none : Option Machine)) (fun m2 => exec q m2) : Option Machine)) →
   ∀ compile : Expr → List Instr,
