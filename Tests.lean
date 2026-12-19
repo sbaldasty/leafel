@@ -193,7 +193,10 @@ def rejected : List (String × String) := [
   ("type Shape\n  | Circle (r : Int)\n  | Circle (x : Int)", "3:5: `Circle` is already a form of `Shape`"),
   ("record Circle\n  r : Int\ntype Shape\n  | Circle (r : Int)\n", "4:5: `Circle` is already defined"),
   ("type Shape\n  | Circle (r : Int)\nrecord Circle\n  r : Int", "3:1: `Circle` is already defined"),
-  ("type Shape\n  | Circle (s : Shape)", "2:13: `Shape` can't contain itself"),
+  ("type Shape\n  | Circle (s : Shape)", "1:1: `Shape` needs a form that doesn't contain a `Shape`"),
+  ("type Tree\n  | Leaf\n  | Node (kids : List Tree)", "3:11: `Tree` can contain itself only as a field of type `Tree`"),
+  ("type Tree {T}\n  | Leaf\n  | Node (left : Tree Int) (v : T)", "3:11: `Tree` can contain itself only as a field of type `Tree T`"),
+  ("type Tree\n  | Leaf\n  | Node (f : Int → Tree)", "3:11: `Tree` can contain itself only as a field of type `Tree`"),
   ("type Maybe {T}\n  | Nothing", "1:13: `Maybe` needs a field whose type mentions `T`"),
   ("type Maybe {T}\n  | Nothing\n  | Just (value : T)\nroutine f (x : Int) : Int := match Nothing with | _ => 0",
     "4:36: can't tell what `T` stands for in this `Nothing`"),
@@ -299,6 +302,9 @@ def main : IO UInt32 := do
       ("Variants", "orElse Nothing 3", "3"), ("Variants", "isRound (Circle 1)", "true"), ("Variants", "sameShape Dot (Rect 1 1)", "false"),
       ("Variants", "find [1, 2] 2", "Some 2"), ("Variants", "find [1, 2] 3", "None"), ("Variants", "halves 5", "Halves 5 2"),
       ("Variants", "match Just 1 with | Nothing => 0 | Just x => x", "1"),
+      ("Variants", "insert (insert Leaf 2) 1", "Node (Node Leaf 1 Leaf) 2 Leaf"),
+      ("Variants", "size (mirror (insert (insert Leaf 2) 1))", "2"),
+      ("Variants", "Join Empty (-1) Empty", "contract violation: the expression makes a Join, which requires nonneg: count ≥ 0"),
       ("Records", "swapPair (pairUp 1 (point 2))", "{ first := { start := 2, stop := 2 }, second := 1 }"),
       ("Records", "Tagged { tag := \"t\", items := [2], main := 1 }", "contract violation: the expression makes a Tagged, which requires member: main ∈ items"),
       ("Records", "relabel (Pair { first := true, second := [\"a\"] }) 5", "{ first := 5, second := [\"a\"] }"),
@@ -361,8 +367,10 @@ def main : IO UInt32 := do
   f.expectPart "omitted case" "`forgetful` omits the case `[]`, so it must be impossible\n        Matches.forgetful.omits.nil\n        not automatic: the `match` at" status
   f.expectPart "omitted form" "`width` omits the case `Dot`, so it must be impossible\n        Variants.width.omits.Dot" status
   f.expectPart "form invariant" "unproved: `badCircle` makes a `Circle`, which requires `positive: r > 0`" status
-  f.expectPart "form invariant calls" "16 of 18 routines and 1 of 2 types verified" status
+  f.expectPart "form invariant calls" "23 of 27 routines and 1 of 2 types verified" status
   f.expectPart "form invariant calls" "✗ type Careless (0/1 theorems)" status
+  f.expectPart "size measure" "✓ treePerimeter (" status
+  f.expectPart "no smaller part" "`spin` terminates: some measure of its arguments gets smaller whenever it calls itself" status
 
   -- The example verifies, and stops verifying when someone meddles with it.
   let demo := "examples/demo-copy"

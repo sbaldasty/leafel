@@ -460,6 +460,9 @@ structure CheckedRecord where
   ctors : List CheckedCtor := []
   /-- Is this built in, as `Option` is? Then Lean has it already. -/
   builtin : Bool := false
+  /-- Does a form of this variant type contain the type itself, as `Node (left : Tree T) ...`
+  does? Then its validity is a recursive definition. -/
+  recursive : Bool := false
   deriving Inhabited
 
 /-- `Option T`, with the forms `None` and `Some`, which every module has. It is Lean's `Option`. -/

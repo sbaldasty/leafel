@@ -154,3 +154,62 @@ type Careless
   | Halving (x y : Int)
     invariant
       halved: y = half x
+
+-- A type that contains itself. A routine that takes one apart terminates because each part
+-- is smaller than the whole.
+type Tree {T}
+  | Leaf
+  | Node (left : Tree T) (value : T) (right : Tree T)
+
+routine size {T} (t : Tree T) : Int
+  ensures
+    nonneg: result ≥ 0
+  := match t with
+     | Leaf => 0
+     | Node l _ r => size l + 1 + size r
+
+routine insert (t : Tree Int) (x : Int) : Tree Int := match t with
+  | Leaf => Node Leaf x Leaf
+  | Node l v r => if x < v then Node (insert l x) v r else Node l v (insert r x)
+
+routine mirror {T} (t : Tree T) : Tree T := match t with
+  | Leaf => Leaf
+  | Node l v r => Node (mirror r) v (mirror l)
+
+-- Each shape in the tree satisfies its invariant.
+routine treePerimeter (t : Tree Shape) : Int
+  ensures
+    nonneg: result ≥ 0
+  := match t with
+     | Leaf => 0
+     | Node l s r => treePerimeter l + perimeter s + treePerimeter r
+
+-- A generic routine at a type whose values are all valid, and at one whose values aren't.
+routine sizes (a : Tree Int) (b : Tree Shape) : Int
+  ensures
+    nonneg: result ≥ 0
+  := size (mirror a) + size (mirror b)
+
+-- An invariant on a form that contains the type.
+type Sized
+  | Empty
+  | Join (left : Sized) (count : Int) (right : Sized)
+    invariant
+      nonneg: count ≥ 0
+
+routine count (s : Sized) : Int
+  ensures
+    nonneg: result ≥ 0
+  := match s with
+     | Empty => 0
+     | Join _ c _ => c
+
+routine join (a b : Sized) : Sized := Join a (count a + count b) b
+
+-- ✗ Wrong: the count can be negative.
+routine badJoin (a : Sized) (c : Int) : Sized := Join a c Empty
+
+-- ✗ Not automatic: nothing gets smaller.
+routine spin (t : Tree Int) : Int := match t with
+  | Leaf => 0
+  | Node l v r => spin (Node r v l)

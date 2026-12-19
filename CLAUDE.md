@@ -58,7 +58,10 @@ routines at the end of a module.
    type is the exception: its validity stays `Leafel.valid x`, because Lean can't tell that
    `match`es made at different types agree. Its instance has the `match`
    (`CheckedRecord.formValidity`), and a `rfl` lemma for each form, `Shape.valid'Circle`,
-   is what the proofs use (`Eq.mp`/`Eq.mpr`, in `Soundness`).
+   is what the proofs use (`Eq.mp`/`Eq.mpr`, in `Soundness`). A variant type that contains
+   itself (`recursive`) has the recursive definition `Tree.valid'` behind its instance, and
+   `Ty.validity` leaves the type itself out while it looks at the forms, so it ends. Where
+   that makes every value valid, `Leafel.AllValid` says so, by induction.
 4. `Translator/Guard.lean`: which `requires` of the calls in a contract or law it may assume,
    and which it must show (the `Duty`s).
 5. `Translator/Check.lean`: type checking, and lowering source to `Core`.
@@ -124,6 +127,8 @@ Leafel identifiers can't contain `'`, so names with `'` never clash with source 
 | `q'i` | part `i` of what `f` ensures |
 | `measure'`, `main'`, `k'`, `ih'`, `k'lt` | the induction for a recursive routine |
 | `R.valid'def` (in `Theorems.lean`) | what it takes for a value of the record `R` to be valid, for `grind` |
+| `T.valid'F` (in `Theorems.lean`) | what it takes for the form `F` of the variant type `T` to be valid |
+| `T.valid'`, `T.repr'` | what it takes for a value of a variant type that contains itself to be valid, and how a value of a variant type prints |
 | `dom'f` (in `Theorems.lean`) | the domain of `f`, in the check that a definition from Lean has its declared type |
 | `a'n` (in `Theorems.lean`) | argument `n` of a function in `allows f`, which says that `f` is defined at every valid argument |
 

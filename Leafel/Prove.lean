@@ -94,8 +94,9 @@ private partial def intLiterals (e : Expr) : StateM (Array Int) Unit := do
   | _ => pure ()
 
 /-- Measures worth trying, of type `τ`, for a theorem that says `p` of some measure:
-the length of a list argument, the lengths of all of them together, an integer argument,
-or the distance from an integer argument to a number in `p`. -/
+the length of a list argument or the size of an argument of a type that contains itself (as
+a tree does), all of those together, an integer argument, or the distance from an integer
+argument to a number in `p`. -/
 private def guesses (τ p : Expr) : MetaM (Array Term) := forallTelescope τ fun xs _ => do
   let names := (List.range xs.size).toArray.map fun i => mkIdent (.mkSimple s!"x'{i}")
   let mut ints : Array Ident := #[]
@@ -104,6 +105,9 @@ private def guesses (τ p : Expr) : MetaM (Array Term) := forallTelescope τ fun
     let t ← whnf (← inferType x)
     if t.isConstOf ``Int then ints := ints.push name
     else if t.isAppOfArity ``List 1 then bodies := bodies.push (← `(List.length $name))
+    else if let some n := t.getAppFn.constName? then
+      if let some (.inductInfo i) := (← getEnv).find? n then
+        if i.isRec then bodies := bodies.push (← `(sizeOf $name))
   if bodies.size > 1 then
     bodies := bodies.push (← bodies.pop.foldrM (init := bodies.back!) fun a b => `($a + $b))
   for x in ints do bodies := bodies.push (← `(Int.toNat $x))

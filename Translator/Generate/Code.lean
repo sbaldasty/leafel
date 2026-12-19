@@ -83,14 +83,18 @@ def CheckedRecord.code (rd : CheckedRecord) : Array String :=
     let ty := Ty.record rd.name (rd.types.map .var)
     let derives := if rd.holdsFn then "  deriving Nonempty" else "  deriving Nonempty, DecidableEq"
     -- Values print as the source writes them, as in `Just Dot`.
+    -- A part of the same type prints with the same function.
     let shown (c : CheckedCtor) : String :=
-      if c.fields.isEmpty then s!"    | .{c.name}, _ => {c.name.quote}" else
-      let parts := (s!"Std.Format.text {c.name.quote}" :: c.fields.map fun (f, _) => s!"reprArg {f}")
-      s!"    | .{applied c.name (c.fields.map (·.1))}, prec => Repr.addAppParen (Std.Format.group (Std.Format.nest 2 (Std.Format.joinSep [{", ".intercalate parts}] Std.Format.line))) prec"
+      if c.fields.isEmpty then s!"  | .{c.name}, _ => {c.name.quote}" else
+      let parts := (s!"Std.Format.text {c.name.quote}" :: c.fields.map fun (f, t) =>
+        if t == ty then s!"{rd.name}.repr' {f} max_prec" else s!"reprArg {f}")
+      s!"  | .{applied c.name (c.fields.map (·.1))}, prec => Repr.addAppParen (Std.Format.group (Std.Format.nest 2 (Std.Format.joinSep [{", ".intercalate parts}] Std.Format.line))) prec"
+    let reprs := String.join (rd.types.map fun x => s!"\{{x} : Type} [Repr {x}] ")
     #[s!"inductive {applied rd.name (rd.types.map fun x => s!"({x} : Type)")} where"] ++
       rd.ctors.toArray.map (fun c => s!"  | {applied c.name (c.fields.map fun (f, t) => s!"({f} : {t.lean})")}") ++ #[derives, ""] ++
-      #[s!"instance {String.join (rd.types.map fun x => s!"\{{x} : Type} [Repr {x}] ")}: Repr {ty.leanArg} where", "  reprPrec"] ++
-      rd.ctors.toArray.map shown
+      #[s!"protected def {rd.name}.repr' {reprs}: {ty.lean} → Nat → Std.Format"] ++
+      rd.ctors.toArray.map shown ++
+      #[s!"instance {reprs}: Repr {ty.leanArg} := ⟨{rd.name}.repr'⟩"]
   else
   #[s!"structure {applied rd.name (rd.types.map fun x => s!"({x} : Type)")} where"] ++
     rd.fields.toArray.map (fun (f, t) => s!"  {f} : {t.lean}") ++ #[derives]

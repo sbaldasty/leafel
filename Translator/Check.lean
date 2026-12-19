@@ -947,6 +947,7 @@ private def checkVariant (v : Variant) : M CheckedRecord := do
   for (pos, x) in v.types do
     unless v.ctors.any (·.fields.any (·.2.2.vars.contains x)) do
       err pos s!"`{v.name}` needs a field whose type mentions `{x}`"
+  let self := Ty.record v.name (types.map .var)
   let mut ctors : List CheckedCtor := []
   for c in v.ctors do
     unless c.name.front.isUpper do err c.pos s!"`{c.name}` must start with a capital letter, because it is a form of a type"
@@ -956,7 +957,10 @@ private def checkVariant (v : Variant) : M CheckedRecord := do
     for (pos, f, t) in c.fields do
       checkName pos f
       if fields.any (·.1 == f) then err pos s!"`{f}` is already a field of `{c.name}`"
-      if t.records.contains v.name then err pos s!"`{v.name}` can't contain itself"
+      -- Lean's lemmas about a type that contains itself inside another, as in
+      -- `List Tree`, are harder to use, so that isn't supported yet.
+      if t != self && t.records.contains v.name then
+        err pos s!"`{v.name}` can contain itself only as a field of type `{self.show}`"
       checkRuns pos t
       checkTy pos t
       fields := fields ++ [(f, t)]
@@ -969,7 +973,11 @@ private def checkVariant (v : Variant) : M CheckedRecord := do
       checkClauseName cl (invariant.map (·.name))
       invariant := invariant ++ [← checkSpec env cl]
     ctors := ctors ++ [{ name := c.name, fields, invariant }]
-  return { name := v.name, pos := v.pos, types, fields := [], invariant := [], after := s.sigs.length, ctors,
+  let recursive := ctors.any (·.fields.any (·.2 == self))
+  -- Otherwise it would have no values.
+  if recursive && ctors.all (·.fields.any (·.2 == self)) then
+    err v.pos s!"`{v.name}` needs a form that doesn't contain a `{v.name}`"
+  return { name := v.name, pos := v.pos, types, fields := [], invariant := [], after := s.sigs.length, ctors, recursive,
            holdsFn := ctors.any (·.fields.any (·.2.holdsFn (fnRecords s.records))) }
 
 private def checkRoutine (module : String) (sigs : List Signature) (leanTypes : List CheckedLeanType)

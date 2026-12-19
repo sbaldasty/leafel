@@ -230,8 +230,12 @@ end of `examples/demo/Proofs/Demo.lean`.
   `match s with | Circle r => ... | Rect w h => ... | Dot => ...` takes them apart. Making one
   has to prove the invariant of its form, as `Demo.f.makes_Circle.positive`, and each case
   of a `match` knows it. A form without fields has no invariant. A variant type can have type
-  parameters, as in `type Maybe {T}` with forms `Nothing` and `Just (value : T)`, and can't
-  contain itself yet.
+  parameters, as in `type Maybe {T}` with forms `Nothing` and `Just (value : T)`.
+- A variant type can contain itself, as in `type Tree {T}` with the forms `Leaf` and
+  `Node (left : Tree T) (value : T) (right : Tree T)`, but only as a field of that very
+  type: not in a list, as `List (Tree T)`, nor with other types, as `Tree Int`. It needs a
+  form that doesn't contain it. A routine that takes one apart and calls itself on the parts
+  terminates because each part is smaller: `leafel prove` tries `sizeOf` as the measure.
 - `Option T`, with the forms `None` and `Some (value : T)`, is built in. It is Lean's
   `Option`.
 - Theorems say that a value of a variant type is valid with `Leafel.valid s`, and for each
@@ -347,8 +351,9 @@ a sandbox. `verify` isn't hardened against proof files written to deceive it.
 ## Not supported yet
 
 Type inference for parameters, loops, mutable state, input and output, mutual recursion,
-functions that take functions, partial application, anonymous functions, records and variant
-types that contain themselves, `match` in contracts, and imports between source files.
+functions that take functions, partial application, anonymous functions, records that contain
+themselves, variant types that contain themselves inside other types, `match` in contracts,
+and imports between source files.
 
 ## This repository
 

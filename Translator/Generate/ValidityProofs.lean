@@ -68,6 +68,7 @@ partial def trivialProof (gen : Gen) : Ty → String
   | .record r args =>
     let rd := gen.record r
     -- A variant type: each form is valid, whatever it is.
+    if rd.recursive then "(Leafel.AllValid.all _)" else
     if rd.isVariant then s!"(by first | trivial | (rw [{r}.valid'def]; split <;> trivial))" else
     let parts := rd.fields.filterMap fun (_, t) =>
       if !gen.canBeInvalid t then none else some (trivialProof gen (t.inst (rd.types.zip args)))

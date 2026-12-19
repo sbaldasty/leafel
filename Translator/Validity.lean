@@ -29,8 +29,10 @@ partial def Ty.validity (recs : List CheckedRecord) (t : Ty) (e : Pure) : Option
     let τ := rd.types.zip args
     -- A variant type: its `Leafel.Valid` instance says what each form needs, which is what
     -- a record of its fields would. Lean can't always see that two `match`es are the same.
+    -- In a recursive type, a part of the same type is valid if the rest is.
     if rd.isVariant then
-      return ← if (rd.formValidity recs args).all (·.1) then none else some (.valid e)
+      let inner := if rd.recursive then recs.filter (·.name != r) else recs
+      return ← if (rd.formValidity inner args).all (·.1) then none else some (.valid e)
     let fields := rd.fields.map fun (f, ft) => (f, Pure.field e r f (ft.inst τ))
     -- A part for each field whose declared type can be invalid, so that this has the shape
     -- that `Leafel.Valid` gives the record whatever its type parameters stand for. Where the
