@@ -1,0 +1,130 @@
+-- Arithmetic expressions with variables, a stack machine, and a compiler from one to
+-- the other. The law `compile.correct` says that running the compiled code pushes the
+-- value of the expression, and fails where evaluating it fails.
+
+type Op
+  | Plus
+  | Minus
+  | Times
+  | Divide
+
+type Expr
+  | Num (n : Int)
+  | Var (x : String)
+  | Bin (o : Op) (l r : Expr)
+  | Let (x : String) (bound body : Expr)
+
+record Binding
+  name : String
+  value : Int
+
+-- `None` for division by zero.
+routine operate (o : Op) (a b : Int) : Option Int
+  := match o with
+     | Plus => Some (a + b)
+     | Minus => Some (a - b)
+     | Times => Some (a * b)
+     | Divide => if b = 0 then None else Some (a / b)
+
+-- The value of the newest binding of `x`.
+routine lookup (env : List Binding) (x : String) : Option Int
+  := match env with
+     | [] => None
+     | b :: rest => if b.name = x then Some b.value else lookup rest x
+
+routine eval (env : List Binding) (e : Expr) : Option Int
+  := match e with
+     | Num n => Some n
+     | Var x => lookup env x
+     | Bin o l r =>
+       match eval env l with
+       | None => None
+       | Some a =>
+         match eval env r with
+         | None => None
+         | Some b => operate o a b
+     | Let x bound body =>
+       match eval env bound with
+       | None => None
+       | Some v => eval (Binding { name := x, value := v } :: env) body
+
+type Instr
+  | Push (n : Int)
+  | Load (x : String)
+  | Apply (o : Op)
+  | Bind (x : String)
+  | Unbind
+
+-- The stack's top is its head.
+record Machine
+  env : List Binding
+  stack : List Int
+
+-- Runs a program. `None` if an instruction finds too few values on the stack or
+-- bindings in the environment, divides by zero, or loads a variable that isn't bound.
+routine exec (p : List Instr) (m : Machine) : Option Machine
+  satisfies
+    append: ∀ p : List Instr, ∀ q : List Instr, ∀ m : Machine, exec (p ++ q) m = (match exec p m with | None => None | Some m2 => exec q m2)
+  := match p with
+     | [] => Some m
+     | i :: rest =>
+       match i with
+       | Push n => exec rest { m with stack := n :: m.stack }
+       | Load x =>
+         match lookup m.env x with
+         | None => None
+         | Some v => exec rest { m with stack := v :: m.stack }
+       | Apply o =>
+         match m.stack with
+         | [] => None
+         | b :: s1 =>
+           match s1 with
+           | [] => None
+           | a :: s2 =>
+             match operate o a b with
+             | None => None
+             | Some v => exec rest { m with stack := v :: s2 }
+       | Bind x =>
+         match m.stack with
+         | [] => None
+         | v :: s => exec rest (Machine { env := Binding { name := x, value := v } :: m.env, stack := s })
+       | Unbind =>
+         match m.env with
+         | [] => None
+         | _ :: env => exec rest { m with env := env }
+
+routine compile (e : Expr) : List Instr
+  satisfies
+    correct: ∀ e : Expr, ∀ m : Machine, exec (compile e) m = (match eval m.env e with | None => None | Some v => Some { m with stack := v :: m.stack })
+  := match e with
+     | Num n => [Push n]
+     | Var x => [Load x]
+     | Bin o l r => compile l ++ compile r ++ [Apply o]
+     | Let x bound body => compile bound ++ [Bind x] ++ compile body ++ [Unbind]
+
+-- Replaces operations on numbers by their results, except those that fail.
+routine fold (e : Expr) : Expr
+  satisfies
+    same: ∀ env : List Binding, ∀ e : Expr, eval env (fold e) = eval env e
+  := match e with
+     | Num n => Num n
+     | Var x => Var x
+     | Bin o l r =>
+       let l2 := fold l
+       let r2 := fold r
+       match l2 with
+       | Num a =>
+         match r2 with
+         | Num b =>
+           match operate o a b with
+           | None => Bin o l2 r2
+           | Some v => Num v
+         | _ => Bin o l2 r2
+       | _ => Bin o l2 r2
+     | Let x bound body => Let x (fold bound) (fold body)
+
+-- Compiles an expression after folding its constants.
+routine build (e : Expr) : List Instr
+  satisfies
+    correct: ∀ e : Expr, ∀ m : Machine, exec (build e) m = (match eval m.env e with | None => None | Some v => Some { m with stack := v :: m.stack })
+  := compile (fold e)

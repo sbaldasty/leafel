@@ -93,6 +93,9 @@ routines at the end of a module.
      `Leafel.Fn1`, `Leafel.Fn2`, ... (in `Leafel/Runtime.lean`): its code, the same object in
      code and theorems, where `f x` is what the code returns. A routine that is a value
      somewhere in the module (`Gen.valued`) is one in every theorem that knows it.
+     A theorem knows the body of a routine that a law names as equations (`Equation`): one,
+     unless the routine calls itself, and then one for each form that a `match` on a
+     parameter takes apart (`Core.equations`), each proved from `b'f` at that form.
    - `Soundness`: `walk`, which goes down each path of a body collecting obligations and
      writing the soundness proof; the statements of correctness; laws.
    - `Records`: the theorems that belong to a record, and its `Leafel.Valid` instance.
@@ -133,7 +136,7 @@ Leafel identifiers can't contain `'`, so names with `'` never clash with source 
 | `c'f` | hypothesis that `f` is correct (`f.Correct`) |
 | `l'f` | hypothesis that `f` satisfies its laws (`f.Lawful`); `l'f'i'j` is path `j` of law `i` |
 | `e'f` | that the code of `f` returns `f.Value` and meets its contract |
-| `b'f` | that `f.Value` equals what the body of `f` says |
+| `b'f` | that `f.Value` equals what the body of `f` says; the theorem's equations for each form come from it |
 | `y'f` | that the code of `f` yields the body's value (`Leafel.Yields`) |
 | `v'f` | that `f`, as a value, is defined wherever its arguments are valid and meet its `requires` |
 | `h'n` | a fact on the current path: a condition, an equation, a validity; in `T.decEq'`, that field `n` is equal |

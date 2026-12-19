@@ -151,7 +151,11 @@ end of `examples/demo/Proofs/Demo.lean`.
   `fusion {A B C}: ∀ f : A → B, ∀ g : B → C, ...`. It holds for all types, and each call in
   it may be at different ones.
 - A law sees the body of every routine it names, and only the contracts and laws of the
-  routines those call.
+  routines those call. The theorem has the body as an equation. For a routine that calls
+  itself, it is one equation for each form that a `match` on a parameter takes apart, as in
+  `∀ n rest m, exec (Push n :: rest) m = exec rest ...`, so `simp [*]` can rewrite with them
+  without going on forever. A proof by induction can start with `leafel_split`, which names
+  the variables as the theorem does, as `examples/calc/Proofs/Calculator.lean` shows.
 - A law assumes a call's `requires` where that is about values the law quantifies over, so
   `∀ x : Int, half x ≤ x` needs no `x ≥ 0 →`. The rest must be proved: in
   `decode (encode x)`, that `decode` allows what `encode` returns, and in `half 3`, that

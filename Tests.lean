@@ -399,7 +399,7 @@ def main : IO UInt32 := do
   f.expectPart "omitted case" "`forgetful` omits the case `[]`, so it must be impossible\n        Matches.forgetful.omits.nil\n        not automatic: the `match` at" status
   f.expectPart "omitted form" "`width` omits the case `Dot`, so it must be impossible\n        Variants.width.omits.Dot" status
   f.expectPart "form invariant" "unproved: `badCircle` makes a `Circle`, which requires `positive: r > 0`" status
-  f.expectPart "form invariant calls" "36 of 41 routines and 1 of 2 types verified" status
+  f.expectPart "form invariant calls" "37 of 42 routines and 1 of 2 types verified" status
   f.expectPart "form invariant calls" "✗ type Careless (0/1 theorems)" status
   f.expectPart "size measure" "✓ treePerimeter (" status
   f.expectPart "size through a list" "✓ evalAll (" status

@@ -319,3 +319,12 @@ routine sumOf (es : List Expr) : Expr
 
 -- A generic routine at a type whose values are all valid, by induction through the lists.
 routine flatInts (ts : List (Rose Int)) : List Int := flatten ts
+
+-- Forms whose names, in lowercase, are Lean keywords: the values made aren't named `let`
+-- or `in`.
+type Binder
+  | Let (x : Int)
+  | In
+
+routine binders (x : Int) : List Binder
+  := [Let x, In]

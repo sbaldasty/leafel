@@ -53,10 +53,15 @@ private def checkClauseName (c : Clause) (others : List String) : M Unit := do
   if isTakenByLean c.name then err c.pos s!"`{c.name}` is reserved: choose another name"
   if others.contains c.name then err c.pos s!"there is already a clause named `{c.name}`"
 
-/-- A name based on `x` that nothing else in the routine uses. -/
+/-- Lean's keywords that are Leafel's too, so `reserved` leaves them out. A name made
+from a form's, as `let` from `Let`, can still be one. -/
+private def sharedKeywords : List String :=
+  ["if", "then", "else", "let", "match", "with", "in", "forall", "exists"]
+
+/-- A name based on `x` that nothing else in the routine uses, and that isn't a keyword. -/
 private def fresh (x : String) : M String := do
   let x := if x == "_" then "_unused" else x
-  let used := (← get).used
+  let used := (← get).used ++ sharedKeywords
   let rec go (fuel i : Nat) : String :=
     let y := s!"{x}_{i}"
     match fuel with
