@@ -144,13 +144,157 @@ elab "leafel_terminates" : tactic => withMainContext do
   throwError "leafel_terminates: no measure I tried gets smaller on every path. \
     Choose one with `leafel_measure fun ... => ...`."
 
+/-! ## Induction
+
+A law about a routine that calls itself has the routine's body as one equation for each form
+of the argument it takes apart, as in `∀ n rest m, exec (Push n :: rest) m = ...`. Proving it
+usually takes induction on an argument of that type, for every value of the others. -/
+
+/-- The `cases'` functions that `e` uses, which write a `match` of a contract or law. -/
+private def casesFunctions (e : Expr) : Array Name :=
+  e.foldConsts #[] fun n out => match n with
+    | .str _ "cases'" => if out.contains n then out else out.push n
+    | _ => out
+
+/-- Simplify the goal with every fact, and with the `cases'` functions unfolded. -/
+private def simpAll : TacticM Unit := withMainContext do
+  let mut names := #[``Option.cases', ``List.cases']
+  for e in (← getMainTarget) :: (← getLCtx).decls.toList.filterMap (·.map (·.type)) do
+    for n in casesFunctions (← instantiateMVars e) do
+      unless names.contains n do names := names.push n
+  let lemmas ← names.mapM fun n => `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident)
+  evalTactic (← `(tactic| simp_all [$lemmas,*]))
+
+/-- A value that a `match` in `e` is on, and that isn't a form yet, from the innermost `match`
+out: deciding it may decide the `match`es around it. -/
+private partial def undecided (e : Expr) : MetaM (Option Expr) := do
+  if let some app ← matchMatcherApp? e then
+    for d in app.discrs do
+      if let some d' ← undecided d then return d'
+    for d in app.discrs do
+      if !d.hasLooseBVars && !(← isConstructorApp d) then return d
+    for a in app.alts do
+      if let some d ← undecided a then return d
+    return none
+  match e with
+  | .app f a => match ← undecided f with
+    | some d => return d
+    | none => undecided a
+  | .lam _ t b _ | .forallE _ t b _ => match ← undecided t with
+    | some d => return d
+    | none => undecided b
+  | .letE _ _ v b _ => match ← undecided v with
+    | some d => return d
+    | none => undecided b
+  | .mdata _ b | .proj _ _ b => undecided b
+  | _ => return none
+
+/-- Is `t` a type with more than one form? Its forms then decide which equation applies. -/
+private def hasForms (t : Expr) : MetaM Bool := do
+  let some n := (← whnf t).getAppFn.constName? | return false
+  let some (.inductInfo i) := (← getEnv).find? n | return false
+  return i.ctors.length > 1
+
+/-- A variable in the goal whose type has more than one form. -/
+private def variableWithForms (goal : MVarId) : MetaM (Option Expr) := goal.withContext do
+  let target ← instantiateMVars (← goal.getType)
+  for d in ← getLCtx do
+    if d.isImplementationDetail || !target.containsFVar d.fvarId then continue
+    if !(← isProp d.type) && (← hasForms d.type) then return d.toExpr
+  return none
+
+/-- The goals for each form of `d`. A value that isn't a variable is named first, with an
+equation that says what it is. -/
+private def casesOn (goal : MVarId) (d : Expr) : MetaM (List MVarId) := do
+  if d.isFVar then return (← goal.cases d.fvarId!).toList.map (·.mvarId)
+  let (xs, goal) ← goal.generalize #[{ expr := d, xName? := `x, hName? := `h }]
+  return (← goal.cases xs[0]!).toList.map (·.mvarId)
+
+/-- Simplify, and split the goal by the forms of what decides it, at most `fuel` deep. -/
+private partial def leafelCases (fuel : Nat) : TacticM Unit := do
+  try simpAll catch _ => pure ()
+  if (← getUnsolvedGoals).isEmpty then return
+  let goal ← getMainGoal
+  let next ← match ← goal.withContext do undecided (← instantiateMVars (← goal.getType)) with
+    | some d => pure (some d)
+    | none => variableWithForms goal
+  match fuel, next with
+  | fuel + 1, some d =>
+    let goals ← goal.withContext (casesOn goal d)
+    for g in goals do
+      setGoals [g]
+      leafelCases fuel
+    setGoals []
+  | _, _ => evalTactic (← `(tactic| leafel_solve))
+
+/-- Prove the goal by simplifying it with every fact, and splitting it by the forms of the
+values that decide it, as a `match` on them does; `leafel_solve` proves what is left. -/
+elab "leafel_cases" : tactic => leafelCases 8
+
+/-- The types of which some equation among the facts is about a form, as
+`∀ n rest m, exec (Push n :: rest) m = ...` is about a list. -/
+private def formTypes (goal : MVarId) : MetaM (Array Name) := goal.withContext do
+  let mut out := #[]
+  for d in ← getLCtx do
+    if d.isImplementationDetail || !(← isProp d.type) then continue
+    out ← forallTelescopeReducing d.type fun _ conclusion => do
+      let mut out := out
+      let some (_, lhs, _) := conclusion.eq? | return out
+      for a in lhs.getAppArgs do
+        if ← isConstructorApp a then
+          if let some n := (← whnf (← inferType a)).getAppFn.constName? then
+            unless out.contains n do out := out.push n
+      return out
+  return out
+
+/-- Is the variable a value, rather than a type, an instance, a function or a fact? -/
+private def isValue (d : LocalDecl) : MetaM Bool := do
+  if d.isImplementationDetail || (← isProp d.type) then return false
+  let t ← whnf d.type
+  return !t.isForall && !t.isSort && !(← isClass? t).isSome
+
+/-- Prove the goal by induction on `x`, for every value of the other variables, and
+`leafel_solve` or else `leafel_cases` in each case. -/
+private def inductionOn (x : LocalDecl) : TacticM Unit := withMainContext do
+  let others ← (← getLCtx).decls.toList.filterMapM fun
+    | some d => do
+      if d.fvarId != x.fvarId && (← isValue d) then return some (mkIdent d.userName) else return none
+    | none => return none
+  let x := mkIdent x.userName
+  if others.isEmpty then evalTactic (← `(tactic| induction $x:ident <;> first | leafel_solve | leafel_cases))
+  else evalTactic (← `(tactic| induction $x:ident generalizing $(others.toArray)* <;> first | leafel_solve | leafel_cases))
+
+/-- Prove the goal by induction on a variable of a type that contains itself, which some
+equation among the facts takes apart, for every value of the other variables. With a
+variable named, by induction on that one. -/
+syntax "leafel_induction" (ppSpace ident)? : tactic
+
+elab_rules : tactic
+  | `(tactic| leafel_induction $x:ident) => withMainContext do
+    inductionOn (← getLocalDeclFromUserName x.getId)
+  | `(tactic| leafel_induction) => withMainContext do
+    let goal ← getMainGoal
+    let types ← formTypes goal
+    for d in ← getLCtx do
+      unless ← isValue d do continue
+      let t ← whnf d.type
+      let some n := t.getAppFn.constName? | continue
+      unless types.contains n && (t.isAppOfArity ``List 1 || (← isRecursive t)) do continue
+      let saved ← saveState
+      try
+        inductionOn d
+        return
+      catch _ => saved.restore
+    throwError "leafel_induction: no induction I tried proves the goal"
+
 /-- Prove one path of a theorem, or fail. The theorem that a routine terminates is the
 only one with `∃ measure`, because Leafel doesn't let anything else be called `measure`. -/
 elab "leafel_path" : tactic => withMainContext do
   let measured := match (← instantiateMVars (← getMainTarget)).consumeMData with
     | .app (.app (.const ``Exists _) _) (.lam `measure ..) => true
     | _ => false
-  evalTactic (← if measured then `(tactic| leafel_terminates) else `(tactic| leafel_solve))
+  evalTactic (← if measured then `(tactic| leafel_terminates)
+    else `(tactic| first | leafel_solve | leafel_induction))
 
 end Leafel
 

@@ -160,3 +160,11 @@ routine everything (x : Int) : Int
   satisfies
     calls: ∀ x : Int, chain x = chain x ∧ swap x x = swap x x ∧ careful x [] = x
   := x
+
+-- Proved by induction on `xs`, for every `ys`.
+routine total (xs : List Int) : Int
+  satisfies
+    appends: ∀ xs : List Int, ∀ ys : List Int, total (xs ++ ys) = total xs + total ys
+  := match xs with
+     | [] => 0
+     | x :: rest => x + total rest

@@ -328,3 +328,10 @@ type Binder
 
 routine binders (x : Int) : List Binder
   := [Let x, In]
+
+-- Proved by induction on the tree.
+routine mirrored (t : Tree Int) : Tree Int
+  satisfies
+    involution: ∀ t : Tree Int, mirror (mirror t) = t
+    sameSize {T}: ∀ t : Tree T, size (mirror t) = size t
+  := mirror (mirror t)

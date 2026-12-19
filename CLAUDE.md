@@ -7,13 +7,18 @@ translator's insides.
 
 - `lake build` builds the tool (`.lake/build/bin/leafel`) and the `Leafel` library.
 - `lake test` runs `Tests.lean`: rejected programs, `eval` results, and `status`/`verify`
-  on copies of `tests/project` and `examples/demo`. It takes several minutes.
+  on copies of `tests/project`, `examples/demo` and `examples/calc`. It takes several minutes.
   It runs `.lake/build/bin/leafel` but doesn't rebuild it: run `lake build` first.
 - `cd editors/vscode && npm test` tests the plugin.
 
-`examples/demo/Generated/` is committed, and `lake test` fails if it isn't what the
-source generates. After changing the generator, run `../../.lake/build/bin/leafel gen`
-in `examples/demo` and commit the result. `tests/project/Generated/` is not committed.
+`examples/demo/Generated/` and `examples/calc/Generated/` are committed, and `lake test`
+fails if they aren't what the source generates. After changing the generator, run
+`../../.lake/build/bin/leafel gen` in each and commit the result. `tests/project/Generated/`
+is not committed.
+
+`examples/calc` is a compiler from expressions to a stack machine, whose laws are proved
+by induction. `lake test` checks that `leafel prove` proves all of it with an empty proofs
+file, so a change to the automation in `Leafel/Prove.lean` that loses one fails there.
 
 `Tests.lean` matches the text that `leafel status` prints.
 
@@ -109,7 +114,7 @@ routines at the end of a module.
    `Bridge/<Module>.lean` is missing or leaves as `sorry` (`#leafel_bridge`).
 
 The generated output depends only on the source text, never on positions. A refactor
-of the translator should leave the output for `examples/demo` and `tests/project`
+of the translator should leave the output for `examples/demo`, `examples/calc` and `tests/project`
 unchanged, byte for byte, so compare them before and after.
 
 ## Adding to the language

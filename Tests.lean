@@ -399,7 +399,7 @@ def main : IO UInt32 := do
   f.expectPart "omitted case" "`forgetful` omits the case `[]`, so it must be impossible\n        Matches.forgetful.omits.nil\n        not automatic: the `match` at" status
   f.expectPart "omitted form" "`width` omits the case `Dot`, so it must be impossible\n        Variants.width.omits.Dot" status
   f.expectPart "form invariant" "unproved: `badCircle` makes a `Circle`, which requires `positive: r > 0`" status
-  f.expectPart "form invariant calls" "37 of 42 routines and 1 of 2 types verified" status
+  f.expectPart "form invariant calls" "38 of 43 routines and 1 of 2 types verified" status
   f.expectPart "form invariant calls" "✗ type Careless (0/1 theorems)" status
   f.expectPart "size measure" "✓ treePerimeter (" status
   f.expectPart "size through a list" "✓ evalAll (" status
@@ -495,7 +495,24 @@ def main : IO UInt32 := do
   edit s!"{demo}/src/Demo.leafel" "    divides_a: a" "    at_least_one: result ≥ 1\n    divides_a: a"
   discard <| run demo ["prove"]
   f.expectPart "new branch" "all 25 routines are correct, and the calls in 1 invariant are allowed" (← run demo ["verify"])
-  for dir in [odd, demo] do discard <| IO.Process.run { cmd := "rm", args := #["-rf", dir] }
+
+  -- The calculator verifies, with laws that take induction, all proved automatically. A
+  -- wrong compiler or optimizer breaks the law that says it is right.
+  let calculator := "examples/calc-copy"
+  let reset := copyProject "examples/calc" calculator
+  let source := s!"{calculator}/src/Calculator.leafel"
+  reset
+  f.expectPart "calc verify" "leanchecker accepts" (← run calculator ["verify"])
+  IO.FS.writeFile s!"{calculator}/Proofs/Calculator.lean" "import Generated.Calculator.Theorems\nimport Leafel.Prove\n"
+  f.expectPart "calc prove" "added 10 proof(s); 0 left for you" (← run calculator ["prove"])
+  f.expectPart "calc proved" "all 7 routines are correct" (← run calculator ["verify"])
+  reset
+  edit source "compile l ++ compile r ++ [Apply o]" "compile r ++ compile l ++ [Apply o]"
+  f.expectPart "calc, operands swapped" "broken: `compile` satisfies `correct:" (← run calculator ["status"])
+  reset
+  edit source "           | None => Bin o l2 r2" "           | None => Num 0"
+  f.expectPart "calc, failure folded" "broken: `fold` satisfies `same:" (← run calculator ["status"])
+  for dir in [odd, demo, calculator] do discard <| IO.Process.run { cmd := "rm", args := #["-rf", dir] }
 
   let n ← f.count.get
   IO.println (if n == 0 then "all tests passed" else s!"{n} test(s) failed")

@@ -112,6 +112,14 @@ proves the easy ones and leaves you the rest, so a proof that starts with it sur
 changes to the easy paths. Refer to facts by what they say, as in `‹r = a % b›`. See the
 end of `examples/demo/Proofs/Demo.lean`.
 
+Where `grind` alone fails, `leafel_auto` tries induction, which a law about a routine that
+calls itself usually needs: `leafel_induction` chooses a variable of a type that contains
+itself, such as a list or a tree, that the routine takes apart, and proves the law for every
+value of the others. In each case, `leafel_cases` simplifies with every fact and splits by
+the forms of what a `match` is on, innermost first. All three laws in `examples/calc` are
+proved this way. By hand, `leafel_split` names the variables as the theorem does, and
+`leafel_induction e` chooses `e`.
+
 ## The language
 
 - Types: `Int`, `Bool`, `String`, `List T`, `Option T`, records, variant types and functions, such as `Int → Int`. Type errors are reported at once, and
@@ -154,8 +162,7 @@ end of `examples/demo/Proofs/Demo.lean`.
   routines those call. The theorem has the body as an equation. For a routine that calls
   itself, it is one equation for each form that a `match` on a parameter takes apart, as in
   `∀ n rest m, exec (Push n :: rest) m = exec rest ...`, so `simp [*]` can rewrite with them
-  without going on forever. A proof by induction can start with `leafel_split`, which names
-  the variables as the theorem does, as `examples/calc/Proofs/Calculator.lean` shows.
+  without going on forever.
 - A law assumes a call's `requires` where that is about values the law quantifies over, so
   `∀ x : Int, half x ≤ x` needs no `x ≥ 0 →`. The rest must be proved: in
   `decode (encode x)`, that `decode` allows what `encode` returns, and in `half 3`, that
